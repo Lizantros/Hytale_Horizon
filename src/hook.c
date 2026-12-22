@@ -15,10 +15,15 @@
 #include <time.h>
 #include "common.h"
 #include "framegen.h"
+#include "gl41.h"
 #include "horizons.h"
 #include "horizon_voxels.h"
 
+#ifdef _WIN32
+#define EXPORT // src/windows/exports.def
+#else
 #define EXPORT __attribute__((visibility("default")))
+#endif
 __attribute__((used)) static const char marker[] = "HYTALE_HORIZON_PROXY_V1";
 enum { SCENE = 208, HORIZON_UNIT = 32, NATIVE_RADIUS = 384 };
 
@@ -27,7 +32,7 @@ enum { SCENE = 208, HORIZON_UNIT = 32, NATIVE_RADIUS = 384 };
 static void *sdl(const char *name)
 {
     static void *library;
-    if (!library) library = dlopen("libSDL3.horizon-original.so", RTLD_NOW | RTLD_NOLOAD);
+    if (!library) library = dlopen(ORIGINAL_SDL, RTLD_NOW | RTLD_NOLOAD);
     void *found = library ? dlsym(library, name) : NULL;
     if (!found) log_line("SDL3 has no %s", name);
     return found;
@@ -84,6 +89,7 @@ static int gl_ready(void)
     if (!(r_gl##name = (type)real_proc("gl" #name))) { log_line("OpenGL has no gl" #name); state = -1; }
     GL_USED(LOAD)
 #undef LOAD
+    if (state > 0 && gl41_needed(real_proc)) r_glGetIntegeri_v = (PFNGLGETINTEGERI_VPROC)gl41_proc("glGetIntegeri_v");
     return state > 0;
 }
 
@@ -410,7 +416,7 @@ static int scene_read(const Program *p, int again)
 static void *window;
 static int swapInterval = 1, generating, generatorState, outputWidth, outputHeight, renderWidth, renderHeight;
 
-static int wants_vulkan(void) { return setting[SET_FRAMEGEN] || setting[SET_REFLEX]; }
+static int wants_vulkan(void) { return HAS_VULKAN && (setting[SET_FRAMEGEN] || setting[SET_REFLEX]); }
 
 static unsigned frame_interval(int generated)
 {
@@ -496,7 +502,7 @@ static void lighting(Program *p)
     float end = scene[205]; // the fog ends where the game's own terrain does
     nearRadius = end >= 32 && end <= 2048 ? (int)end : NATIVE_RADIUS;
     horizonImage = setting[SET_TERRAIN] ? hz_render(frame, scene, p->depthUnit, nearRadius, setting[SET_DISTANCE]) : 0;
-    if (!setting[SET_FRAMEGEN] || menu_compares()) return;
+    if (!HAS_VULKAN || !setting[SET_FRAMEGEN] || menu_compares()) return;
     renderWidth = viewport[2];
     renderHeight = viewport[3];
     if (!generator_ready(renderWidth, renderHeight) || p->depthUnit < 0) return;
@@ -733,7 +739,7 @@ EXPORT bool SDL_GL_SwapWindow(void *target)
     outputHeight = height;
 
     double now = seconds();
-    MenuFacts facts = {.shown = generating ? (int)hf_shown() : 1, .generated = generatorState > 0 ? hf_max_generated() : -1,
+    MenuFacts facts = {.shown = generating ? (int)hf_shown() : 1, .generated = !HAS_VULKAN ? 0 : generatorState > 0 ? hf_max_generated() : -1,
                        .status = wants_vulkan() ? hf_status() : "", .world = worldName};
     measure(&facts, now);
     if (generating && litFrame == frame && hudlessFrame != frame) hf_hudless();
