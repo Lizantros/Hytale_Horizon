@@ -422,6 +422,10 @@ static void fill(uint8_t *state, const uint8_t *faces, int *queue)
     }
 }
 
+// The surface of a lake keeps its height at every level. Rounded up to whole voxels it would make a
+// step from one level to the next, and one would see below the water there.
+int hv_water_top(int y, int top) { return ((y & 1) * 255 + top + 1) / 2; }
+
 int hv_parent(HvNode *out, const HvNode *const part[8])
 {
     List list = {0};
@@ -432,8 +436,8 @@ int hv_parent(HvNode *out, const HvNode *const part[8])
     Sum *leaf = calloc(CELLS, sizeof *leaf), *water = calloc(CELLS, sizeof *water);
     uint8_t *solid = calloc(CELLS, 1), *border = calloc(CELLS, 1), *thin = calloc(CELLS, 1), *kept = calloc(CELLS, 1);
     Sum *post = calloc(CELLS, sizeof *post);
-    int *waterEffect = calloc(CELLS, sizeof *waterEffect), ok = 0;
-    if (!state || !faces || !queue || !sum || !leaf || !water || !solid || !border || !thin || !kept || !post || !waterEffect)
+    int *waterEffect = calloc(CELLS, sizeof *waterEffect), *waterTop = calloc(CELLS, sizeof *waterTop), ok = 0;
+    if (!state || !faces || !queue || !sum || !leaf || !water || !solid || !border || !thin || !kept || !post || !waterEffect || !waterTop)
         goto done;
     static const int step[6] = {-1, 1, -WIDE, WIDE, -WIDE * WIDE, WIDE * WIDE};
     for (int k = 0; k < 8; k++) {
@@ -451,6 +455,8 @@ int hv_parent(HvNode *out, const HvNode *const part[8])
             if (kind == HV_WATER) {
                 accumulate(&water[coarse], rgb, sky, 1);
                 waterEffect[coarse] = (int)(s->place >> 22);
+                int top = hv_water_top(p[1], (int)(s->color >> 24));
+                waterTop[coarse] = top > waterTop[coarse] ? top : waterTop[coarse];
                 continue;
             }
             state[at] = SOLID;
@@ -549,7 +555,7 @@ int hv_parent(HvNode *out, const HvNode *const part[8])
         if (water[i].weight >= 2) {
             const Sum *s = &water[i];
             float rgb[3] = {s->r / s->weight, s->g / s->weight, s->b / s->weight};
-            push(&list, p[0], p[1], p[2], HV_WATER, s->sky / s->weight, waterEffect[i], rgb, 255);
+            push(&list, p[0], p[1], p[2], HV_WATER, s->sky / s->weight, waterEffect[i], rgb, waterTop[i]);
         }
         // Coverage from here on is the share of the voxel's surface: four of its blocks fill it.
         if (leaf[i].weight > 0) {
@@ -585,5 +591,6 @@ done:
     free(kept);
     free(post);
     free(waterEffect);
+    free(waterTop);
     return ok;
 }

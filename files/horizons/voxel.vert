@@ -49,9 +49,11 @@ void main() {
     // The game draws its water after everything else, and one sees through it to a ground that may
     // lie beyond the end of its terrain. There this water stays behind the game's, seen from above.
     bool water = kind == 7u && length(way) < end;
+    // The height of the surface: 0.1 below that of the block, whatever the size of the voxel.
+    float top = float(s.y>>24)/255.0*scale-0.1;
     if (hidden || water) {
         share = smoothstep(min(end*fade,end-48.0),end-24.0,length(way));
-        hidden = water ? p.y+scale-0.1 > 0.0 : share <= 0.0;
+        hidden = water ? p.y+top > 0.0 : share <= 0.0;
         info |= 1u<<17;
     }
     if (kind == 6u && s.x>>22 == 1023u) {
@@ -81,7 +83,7 @@ void main() {
         vec2 at = uv+(uv-0.5)*0.0004*length(p)/scale;
         vec3 local = axis == 0u ? vec3(0,at.y,at.x) : axis == 1u ? vec3(at.x,0,at.y) : vec3(at.x,at.y,0);
         local[axis] = float(face&1u);
-        if (kind == 7u) local.y -= 0.1/scale;
+        if (kind == 7u) local.y = top/scale;
         hidden = hidden || (kind != 7u && ((face&1u) == 1u ? p[axis]+scale > 0.0 : p[axis] < 0.0));
         p += local*scale;
     }
