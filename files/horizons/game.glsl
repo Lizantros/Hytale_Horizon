@@ -15,13 +15,29 @@ bool horizonCovers()
 #ifdef HORIZON_FOG
 #if USE_FOG // without it, as for the blocks shown in menus, the game has no FogParams
 // The game's fog hides the end of its terrain. Move it to where the known terrain ends.
-vec4 horizonFog(vec3 ray)
+float horizonScale(vec3 ray)
 {
     float sector = atan(ray.z, ray.x) * (32.0 / 6.28318531) + 31.5;
     int first = int(floor(sector));
     float end = mix(uHookHorizonReach[first & 31], uHookHorizonReach[(first + 1) & 31], fract(sector));
-    float scale = max(end / max(FogParams.y, 1.0), 1.0);
-    return vec4(FogParams.xyz * scale, FogParams.w);
+    return max(end / max(FogParams.y, 1.0), 1.0);
+}
+vec4 horizonFog(vec3 ray)
+{
+    float scale = horizonScale(ray), far = clamp(scale - 1.0, 0.0, 1.0);
+    // The end is so far away along the ground: from high above, the ground below is not at the end.
+    scale *= mix(1.0, length(ray) / max(length(ray.xz), 1.0), far);
+    // The second fog thickens all the way. Leave little of it: the first one hides the end.
+    return vec4(FogParams.xy * scale, FogParams.z * scale * (1.0 + far), FogParams.w);
+}
+// The fog of the place is made for the few blocks the game shows. Near by it stays as it is, and
+// further away it stops growing.
+vec4 horizonMood(vec3 ray)
+{
+    float far = clamp(horizonScale(ray) - 1.0, 0.0, 1.0), near = max(FogParams.y, 192.0) * 0.25;
+    float distance = max(length(ray), 0.001), beyond = max(distance - near, 0.0);
+    float seen = min(distance, near) + beyond / (1.0 + beyond * far / near);
+    return vec4(FogMoodParamsA.x, FogMoodParamsA.y * seen / distance, FogMoodParamsA.zw);
 }
 #endif
 #endif
@@ -47,7 +63,7 @@ void horizonShade(vec2 uv, out vec4 result, out vec3 ray)
     result.rgb = albedo * light;
 #if USE_FOG
     vec4 fog = computeFog(ray, CameraPosition, SunPositionWS, FogTopColor.rgb, FogFrontColor.rgb, FogBackColor.rgb,
-                          horizonFog(ray), FogMoodParamsA, FogHeightDensityAtViewer, uFogNoiseTexture, SceneBrightness.r);
+                          horizonFog(ray), horizonMood(ray), FogHeightDensityAtViewer, uFogNoiseTexture, SceneBrightness.r);
     result.rgb = mix(result.rgb, fog.rgb, fog.a);
 #endif
     result.a = packGBufferMeta(false, false);
