@@ -4,6 +4,20 @@
 
 typedef void (*Proc)(void);
 
+// The game's own SDL3, which the installer has put beside the mod.
+#if defined(_WIN32)
+#define ORIGINAL_SDL "SDL3_horizon.dll"
+#elif defined(__APPLE__)
+#define ORIGINAL_SDL "@loader_path/libSDL3.horizon-original.dylib"
+#else
+#define ORIGINAL_SDL "libSDL3.horizon-original.so"
+#endif
+#ifdef __linux__
+enum { HAS_VULKAN = 1 }; // framegen.c: frame generation and Reflex
+#else
+enum { HAS_VULKAN = 0 };
+#endif
+
 // ---- settings.c
 enum { SET_TERRAIN, SET_DISTANCE, SET_FRAMEGEN, SET_REFLEX, SET_COUNTER, SET_KEY, SET_LANGUAGE, SETTINGS };
 typedef struct {
