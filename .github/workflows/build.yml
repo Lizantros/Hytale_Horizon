@@ -1,0 +1,64 @@
+# Builds what players on Windows and Mac download, and tries it there with a stand-in for the game.
+name: Windows and macOS
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  SDL: https://github.com/libsdl-org/SDL/releases/download/release-3.2.26 # the version Hytale has
+jobs:
+  build-windows:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq gcc-mingw-w64-x86-64
+      - run: ./build-windows.sh && ./build-windows.sh tests && tools/package.sh Windows
+      - uses: actions/upload-artifact@v4
+        with: {name: windows-build, path: build, retention-days: 3}
+  windows:
+    needs: build-windows
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: windows-build, path: build}
+      - name: Get SDL3 and Mesa
+        shell: pwsh
+        run: |
+          function Get-Checked($url, $file, $sum) {
+            Invoke-WebRequest $url -OutFile $file
+            if ((Get-FileHash $file).Hash -ne $sum) { throw "$file is not the expected file" }
+          }
+          Get-Checked "$env:SDL/SDL3-3.2.26-win32-x64.zip" sdl.zip 866bd702f16cc767420ed401e8c5663679833a0de56892f03e4ef3e9c0a5a333
+          Get-Checked https://github.com/pal1000/mesa-dist-win/releases/download/26.3.2/mesa3d-26.3.2-release-msvc.7z mesa.7z c84f03ab5732298821e9d72c9d459f5301a1f1a98ce9a195f0e5fabfc8056d08
+          Expand-Archive sdl.zip sdl
+          7z x mesa.7z -omesa | Out-Null
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\windows.ps1 -Sdl sdl\SDL3.dll -Mesa mesa\x64
+        shell: cmd
+        timeout-minutes: 15
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: windows-test, path: build/test}
+      - uses: actions/upload-artifact@v4
+        with: {name: Hytale-Horizon-Windows, path: build/release, include-hidden-files: true}
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./build-macos.sh && tools/package.sh macOS
+      - name: Get SDL3
+        run: |
+          curl -fsSLo sdl.dmg "$SDL/SDL3-3.2.26.dmg"
+          echo '9ef49e4bd2a1345e1e11432612985385b5325a7eb441fc54d2596db9d323c703  sdl.dmg' | shasum -a 256 -c
+          hdiutil attach -quiet -nobrowse -mountpoint "$PWD/sdl" sdl.dmg
+          cp sdl/SDL3.xcframework/macos-arm64_x86_64/SDL3.framework/Versions/A/SDL3 libSDL3.dylib
+      - run: tests/macos.sh "$PWD/libSDL3.dylib" "$PWD/build/test"
+        timeout-minutes: 15
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: macos-test, path: build/test}
+      - run: cd build/release && zip -qry Hytale-Horizon-macOS.zip Hytale-Horizon-macOS
+      - uses: actions/upload-artifact@v4
+        with: {name: Hytale-Horizon-macOS, path: build/release/Hytale-Horizon-macOS.zip}
