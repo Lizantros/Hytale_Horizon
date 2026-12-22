@@ -226,7 +226,7 @@ int main(int argc, char **argv)
         multiply(scene + 64, projection, view);
         float back[16] = {[0] = 1 / 0.9f, [5] = 1 / 1.6f, [11] = 1 / projection[14], [14] = -1, [15] = projection[10] / projection[14]};
         multiply(scene + 96, inverse, back);
-        scene[132] = 16; scene[133] = 80; scene[134] = 16 - (float)now * 4;
+        scene[132] = 16; scene[133] = 80; scene[134] = 16 - (float)(now / length) * 32;
         scene[136] = -inverse[8]; scene[137] = -inverse[9]; scene[138] = -inverse[10];
         scene[140] = W; scene[141] = H; scene[142] = 1.0f / W; scene[143] = 1.0f / H; scene[144] = 0.1f; scene[145] = 1000;
         for (int i = 176; i < 180; i++) scene[i] = 1;
