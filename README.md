@@ -17,6 +17,9 @@ with a small stand-in for the game, but nobody has played with them yet. If some
 uninstall and tell us in the [issues](https://github.com/Lizantros/Hytale_Horizon/issues), with the
 file `horizon.log` (see [Something is wrong](#something-is-wrong)).
 
+**The downloads for Windows and Mac are not out yet.** They will appear on the
+[releases page](https://github.com/Lizantros/Hytale_Horizon/releases). The steps below are for them.
+
 ## Install on Windows
 
 1. Download `Hytale-Horizon-Windows.zip` from the [releases](https://github.com/Lizantros/Hytale_Horizon/releases).
