@@ -266,7 +266,8 @@ static void add_leaves(List *out, const Sum *leaf, const uint8_t *solid)
                 }
         const Sum *s = &leaf[i];
         float rgb[3] = {s->r / s->weight, s->g / s->weight, s->b / s->weight};
-        push(out, p[0], p[1], p[2], HV_LEAF, s->sky / s->weight, octahedral(d[0], d[1] + 2, d[2]), rgb,
+        int normal = octahedral(d[0], d[1] + 2, d[2]);
+        push(out, p[0], p[1], p[2], HV_LEAF, s->sky / s->weight, normal == HV_POST ? 0 : normal, rgb, // 0 is down as well
              (int)(fminf(s->weight, 1) * 255));
     }
 }
@@ -293,6 +294,7 @@ int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas)
         free(model);
         return 0;
     }
+    int looked = 0, blank = 0; // surfaces, and those without a visible texel
     for (int kind = 0; kind < HV_MESHES; kind++) {
         const HvMesh *m = &mesh[kind];
         for (int i = 0; m->indices && i + 6 <= m->indexCount; i += 6) {
@@ -317,13 +319,15 @@ int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas)
                         push(&list, p[0], p[1], p[2], HV_WATER, q.sky, effect, rgb, 255);
                     continue;
                 }
-                float quarter[4], sum[3] = {0};
+                float quarter[4], sum[3] = {0}, seen = 0;
                 for (int k = 0; k < 4; k++) {
-                    surface(atlas, &q, (k & 1) * 0.5f, (k >> 1) * 0.5f, (k & 1) * 0.5f + 0.5f, (k >> 1) * 0.5f + 0.5f, rgb);
+                    seen += surface(atlas, &q, (k & 1) * 0.5f, (k >> 1) * 0.5f, (k & 1) * 0.5f + 0.5f, (k >> 1) * 0.5f + 0.5f, rgb);
                     quarter[k] = luminance(rgb);
                     for (int c = 0; c < 3; c++)
                         sum[c] += rgb[c] / 4;
                 }
+                looked++;
+                blank += seen <= 0;
                 solid[cell(p[0], p[1], p[2])] = 1;
                 push(&list, p[0], p[1], p[2], face, q.sky, 0, sum, detail(quarter));
                 continue;
@@ -331,6 +335,8 @@ int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas)
             // Models tell their block.
             int c = v->block & 0x7fff;
             float share = surface(atlas, &q, 0, 0, 1, 1, rgb);
+            looked++;
+            blank += share <= 0;
             if (share <= 0)
                 continue;
             if (kind == HV_MESH_MODELS && effect <= 15) // bending in the wind: plants, as one, or leaves
@@ -362,6 +368,10 @@ int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas)
     free(solid);
     free(leaf);
     free(model);
+    if (blank * 4 > looked) { // the textures of these blocks have not come yet
+        free(list.list);
+        return 0;
+    }
     return finish(out, &list);
 }
 
@@ -418,9 +428,10 @@ int hv_parent(HvNode *out, const HvNode *const part[8])
     // Per coarse voxel: six faces with four quarters each, leaves, water.
     Sum(*sum)[6][4] = calloc(CELLS, sizeof *sum);
     Sum *leaf = calloc(CELLS, sizeof *leaf), *water = calloc(CELLS, sizeof *water);
-    uint8_t *solid = calloc(CELLS, 1), *border = calloc(CELLS, 1);
+    uint8_t *solid = calloc(CELLS, 1), *border = calloc(CELLS, 1), *thin = calloc(CELLS, 1), *kept = calloc(CELLS, 1);
+    Sum *post = calloc(CELLS, sizeof *post);
     int *waterEffect = calloc(CELLS, sizeof *waterEffect), ok = 0;
-    if (!state || !faces || !queue || !sum || !leaf || !water || !solid || !border || !waterEffect)
+    if (!state || !faces || !queue || !sum || !leaf || !water || !solid || !border || !thin || !kept || !post || !waterEffect)
         goto done;
     static const int step[6] = {-1, 1, -WIDE, WIDE, -WIDE * WIDE, WIDE * WIDE};
     for (int k = 0; k < 8; k++) {
@@ -432,7 +443,7 @@ int hv_parent(HvNode *out, const HvNode *const part[8])
             float rgb[3] = {(s->color & 255) / 255.f, (s->color >> 8 & 255) / 255.f, (s->color >> 16 & 255) / 255.f};
             float sky = (s->place >> 18 & 15) / 15.f;
             if (kind == HV_LEAF) {
-                accumulate(&leaf[coarse], rgb, sky, (s->color >> 24) / 255.f);
+                accumulate(s->place >> 22 == HV_POST ? &post[coarse] : &leaf[coarse], rgb, sky, (s->color >> 24) / 255.f);
                 continue;
             }
             if (kind == HV_WATER) {
@@ -465,7 +476,35 @@ int hv_parent(HvNode *out, const HvNode *const part[8])
         // Ground that starts at the bottom of this node cannot be left to the one below, which
         // may have no surface of its own.
         solid[i] = n >= 4 || (rests && (y == 0 || (y == 32 && !part[(x >> 5) | (z >> 5) << 2])));
+        thin[i] = (uint8_t)(solid[i] ? 0 : n);
     }
+    // Too little for a voxel. Beside the ground or a cliff it is only a bump, but what stands free,
+    // such as trunks, branches and beams, has nothing else in its place and goes on as posts.
+    for (int y = 31; y >= 0; y--)
+        for (int c = 0; c < 32 * 32; c++) {
+            int x = c & 31, z = c >> 5, i = cell(x, y, z), above = y < 31 && kept[i + 32], beside = 0;
+            if (!thin[i])
+                continue;
+            for (int k = 0; k < 18 && !above && !beside; k++) {
+                int a = x + k % 3 - 1, b = z + k / 3 % 3 - 1, h = y + k / 9;
+                beside = !((a | b | h) & ~31) && solid[cell(a, h, b)];
+            }
+            if (!above && (beside || (y && solid[i - 32])))
+                continue;
+            kept[i] = 1;
+            Sum all = {0};
+            for (int k = 0; k < 24; k++) {
+                const Sum *s = &sum[i][k / 4][k % 4];
+                all.r += s->r, all.g += s->g, all.b += s->b, all.sky += s->sky, all.weight += s->weight;
+            }
+            if (all.weight <= 0 || all.sky < all.weight * 0.2f) // nobody sees caves from afar
+                continue;
+            float size = (float)thin[i] / all.weight;
+            // Green ones are crowns that players build of blocks.
+            Sum *to = all.g > all.r * 1.1f && all.g > all.b * 1.1f ? &leaf[i] : &post[i];
+            to->r += all.r * size, to->g += all.g * size, to->b += all.b * size;
+            to->sky += all.sky * size, to->weight += all.weight * size;
+        }
     for (int i = 0; i < CELLS; i++) {
         int p[3] = {i & 31, i >> 5 & 31, i >> 10};
         for (int k = 0; solid[i] && k < 6; k++) {
@@ -514,8 +553,16 @@ int hv_parent(HvNode *out, const HvNode *const part[8])
         if (leaf[i].weight > 0) {
             float full = fminf(leaf[i].weight / 4, 1) / leaf[i].weight;
             leaf[i].r *= full, leaf[i].g *= full, leaf[i].b *= full, leaf[i].sky *= full, leaf[i].weight *= full;
-            if (leaf[i].weight < 0.2f)
+            // Grass fades away with the distance; thin crowns must not.
+            int ground = solid[i] || ((i >> 5 & 31) && solid[i - 32]);
+            if (leaf[i].weight < (ground ? 0.2f : 0.03f))
                 leaf[i].weight = 0;
+        }
+        float width = fminf(post[i].weight / 4, 1);
+        if (width >= 0.03f && !solid[i] && post[i].weight / 4 > leaf[i].weight * 0.5f) {
+            const Sum *s = &post[i];
+            float rgb[3] = {s->r / s->weight, s->g / s->weight, s->b / s->weight};
+            push(&list, p[0], p[1], p[2], HV_LEAF, s->sky / s->weight, HV_POST, rgb, (int)(width * 255));
         }
     }
     add_leaves(&list, leaf, solid);
@@ -532,6 +579,9 @@ done:
     free(water);
     free(solid);
     free(border);
+    free(thin);
+    free(kept);
+    free(post);
     free(waterEffect);
     return ok;
 }

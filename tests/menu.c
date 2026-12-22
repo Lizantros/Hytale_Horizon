@@ -108,6 +108,9 @@ int main(int argc, char **argv)
     assert(keys[W] && !keys[CTRL] && settle(1920, 1080).alpha < 0.5f);
     assert(key(CTRL, 0) && menu_captures() && !key(W, 0));
 
+    // F9 hides distant terrain and Ctrl+F9 compares, with the menu open or not; the game sees neither.
+    assert(key(66, 1) && key(66, 0) && menu_hides() && !menu_compares() && key(66, 1) && key(66, 0) && !menu_hides());
+
     // The mouse: arrows of a choice, a page, a switch.
     settle(1920, 1080);
     double middle = PANEL + PANEL_W - 32 - CONTROL_W / 2.0, distance = ROWS + ROW * 1.5;
@@ -125,7 +128,7 @@ int main(int argc, char **argv)
 
     // The keyboard: pages, choices, the limit of the graphics card, default.
     tap(43); tap(43);
-    assert(menu.page == 1 && menu.selected[1] == 4);
+    assert(menu.page == 1 && menu.selected[1] == 5);
     facts.generated = 1;
     settle(1920, 1080);
     tap(79); tap(79);
@@ -137,7 +140,7 @@ int main(int argc, char **argv)
     tap(76);
     assert(setting[SET_FRAMEGEN] == 0);
     tap(81);
-    assert(menu.selected[1] == 5);
+    assert(menu.selected[1] == 6);
     tap(79);
     assert(setting[SET_REFLEX] == 1);
 

@@ -9,6 +9,10 @@ enum { HV_SIDE = 32 }; // voxels along a node, at every level
 // What a surfel is. The first six are cube faces, in this order.
 enum { HV_XN, HV_XP, HV_YN, HV_YP, HV_ZN, HV_ZP, HV_LEAF, HV_WATER, HV_KINDS };
 
+// Leaves with this in place of a normal are a post: trunks, branches and beams too thin for a
+// voxel. Their coverage is the width.
+enum { HV_POST = 1023 };
+
 typedef struct {
     uint32_t place; // x 5, y 5, z 5, kind 3, sky light 4, then 10 bits: the octahedral normal of
                     // leaves, or for faces 1 when they come from a model rather than a block

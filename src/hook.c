@@ -471,6 +471,7 @@ static int generator_ready(int width, int height)
 // ---- Draws
 
 static unsigned horizonImage;
+static int hidden; // distant terrain, for a look at the game alone
 static int litFrame, hudlessFrame, followed, nearRadius;
 static char worldName[160];
 
@@ -479,6 +480,7 @@ static void follow_world(void)
 {
     if (followed == frame) return;
     followed = frame;
+    hidden = menu_hides(); // for the whole frame
     static int ready;
     if (!ready) {
         char directory[4200];
@@ -502,6 +504,7 @@ static void lighting(Program *p)
     float end = scene[205]; // the fog ends where the game's own terrain does
     nearRadius = end >= 32 && end <= 2048 ? (int)end : NATIVE_RADIUS;
     horizonImage = setting[SET_TERRAIN] ? hz_render(frame, scene, p->depthUnit, nearRadius, setting[SET_DISTANCE]) : 0;
+    if (hidden) horizonImage = 0; // drawn all the same, so that it is back at once
     if (!HAS_VULKAN || !setting[SET_FRAMEGEN] || menu_compares()) return;
     renderWidth = viewport[2];
     renderHeight = viewport[3];
@@ -540,7 +543,7 @@ static void before_draw(GLsizei count, GLenum type, const void *indices, int ele
     if (p->kind == SHADER_LIGHTING) lighting(p);
     if (p->reach >= 0 && p->reachFrame != frame) {
         static const float none[HZ_SECTORS];
-        int on = setting[SET_TERRAIN] != 0;
+        int on = setting[SET_TERRAIN] && !hidden;
         p->reachFrame = frame;
         if (on || p->reachSet) r_glProgramUniform1fv(currentId, p->reach, HZ_SECTORS, on ? hz_reach() : none);
         p->reachSet = on;
@@ -740,7 +743,7 @@ EXPORT bool SDL_GL_SwapWindow(void *target)
 
     double now = seconds();
     MenuFacts facts = {.shown = generating ? (int)hf_shown() : 1, .generated = !HAS_VULKAN ? 0 : generatorState > 0 ? hf_max_generated() : -1,
-                       .status = wants_vulkan() ? hf_status() : "", .world = worldName};
+                       .status = wants_vulkan() ? hf_status() : "", .world = worldName, .hidden = menu_hides()};
     measure(&facts, now);
     if (generating && litFrame == frame && hudlessFrame != frame) hf_hudless();
     // The view of the recorded terrain covers the game: nothing to generate pictures between.

@@ -177,7 +177,7 @@ int main(int argc, char **argv)
     struct timespec begin, time;
     clock_gettime(CLOCK_MONOTONIC, &begin);
     double length = atof(argv[2]), now = 0;
-    int frames = 0, polled = 0, beyond = 0, checked = 0;
+    int frames = 0, polled = 0, hidden = 0, bare = 0, looks = 0, beyond = 0, checked = 0;
     unsigned worst = 0;
     while (now < length) {
         clock_gettime(CLOCK_MONOTONIC, &time);
@@ -192,6 +192,19 @@ int main(int argc, char **argv)
             PushEvent(&event);
         }
         if (frames == 45 && GetWindowRelativeMouseMode(window)) { puts("FAIL: the menu did not get the mouse"); return 1; }
+
+        // F9 shows the game alone for a while, then distant terrain is back at once.
+        if ((!hidden && now > length * 0.7) || (hidden == 1 && now > length * 0.8)) {
+            for (int down = 1; down >= 0; down--) {
+                memset(&event, 0, sizeof event);
+                event.type = down ? 0x300 : 0x301;
+                *(uint32_t *)(event.room + 24) = 66;
+                event.room[36] = (char)down;
+                PushEvent(&event);
+            }
+            hidden++;
+            while (PollEvent(&event)) polled += event.type == 0x300;
+        }
 
         // Walks forward and turns a little, 40 blocks above the ground.
         float scene[SCENE] = {0}, turn = (float)sin(now * 0.8) * 0.2f, c = cosf(turn), s = sinf(turn);
@@ -238,10 +251,14 @@ int main(int argc, char **argv)
         glUseProgram(program[1]);
         glBindVertexArray(array[1]);
         glDrawArrays(GL_TRIANGLES, 0, 3);
-        if (now > length * 0.8 && frames % 4 == 0) { // the ground 250 blocks away, where only the near chunks (112) are drawn
+        if (hidden && frames % 4 == 0) { // the ground 250 blocks away, where only the near chunks (112) are drawn
             static unsigned char pixel[W * 4];
             glReadPixels(0, H / 2 - 92, W, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
-            for (int x = W * 3 / 4; x < W; x++) beyond += pixel[x * 4] > 100 && pixel[x * 4 + 2] < 100, checked++;
+            for (int x = W * 3 / 4; x < W; x++) {
+                int far = pixel[x * 4] > 100 && pixel[x * 4 + 2] < 100;
+                if (hidden == 1) bare += far, looks++;
+                else beyond += far, checked++;
+            }
         }
         glUseProgram(program[2]);
         glEnable(GL_SCISSOR_TEST);
@@ -257,10 +274,10 @@ int main(int argc, char **argv)
         nanosleep(&(struct timespec){0, 8000000}, NULL); // gentle on whatever else uses the graphics card
     }
     int count;
-    printf("%d frames, %.0f fps, distant terrain in %d of %d pixels, menu key seen %d times, GL error %x\n", frames, frames / now, beyond, checked,
+    printf("%d frames, %.0f fps, distant terrain in %d of %d pixels, %d of %d with F9, keys of the mod seen %d times, GL error %x\n", frames, frames / now, beyond, checked, bare, looks,
            polled, worst);
     int off = getenv("NO_TERRAIN") != NULL;
-    if (worst || polled || GetKeyboardState(&count)[74] || !checked || (off ? beyond : beyond < checked * 9 / 10)) { puts("FAIL"); return 1; }
+    if (worst || polled || GetKeyboardState(&count)[74] || !checked || !looks || bare || (off ? beyond : beyond < checked * 9 / 10)) { puts("FAIL"); return 1; }
     puts("PASS: game");
     fflush(stdout);
     _Exit(0);

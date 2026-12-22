@@ -22,7 +22,7 @@ enum { MENU_W = 800, MENU_H = 640, TOP = 24, RAIL = 62, RADIUS = 31, STEP = 118,
 typedef const char *Text[2]; // English, French
 #define SAME(text) {text, text}
 enum { CHOICE, SWITCH, FACT };
-enum { FACT_WORLD, FACT_VIEW, FACT_FRAMES, FACT_STATUS };
+enum { FACT_WORLD, FACT_HIDE, FACT_VIEW, FACT_FRAMES, FACT_STATUS };
 typedef struct {
     int page, kind, which; // SET_* or FACT_*
     Text name, help;
@@ -43,6 +43,7 @@ static const Row rows[] = {
       "Jusqu'où le terrain déjà vu est affiché. Plus loin demande plus de mémoire graphique."},
      {{"1,024 blocks", "1 024 blocs"}, {"2,048 blocks", "2 048 blocs"}, {"4,096 blocks", "4 096 blocs"}}},
     {0, FACT, FACT_WORLD, {"World", "Monde"}, SAME(""), {SAME("")}},
+    {0, FACT, FACT_HIDE, {"With / without", "Avec / sans"}, SAME(""), {SAME("")}},
     {0, FACT, FACT_VIEW, {"Compare view", "Vue comparée"}, SAME(""), {SAME("")}},
     {1, CHOICE, SET_FRAMEGEN, {"Frame generation", "Génération d'images"},
      {"NVIDIA DLSS draws pictures between those of the game. Motion looks smoother, but the game does not react faster. "
@@ -66,21 +67,11 @@ static const Row rows[] = {
      {{"Home", "Début"}, {"Insert", "Inser"}, SAME("F8"), SAME("F10")}},
     {2, CHOICE, SET_LANGUAGE, {"Language", "Langue"},
      {"The language of this menu.", "La langue de ce menu."},
-     {{"System", "Système"}, SAME("English"), SAME("Français")}},
+     {SAME("English"), SAME("Français")}},
 };
 enum { ROWS_COUNT = sizeof rows / sizeof *rows };
 
-static int french(void)
-{
-    static int system = -1;
-    if (system < 0) {
-        const char *name = getenv("LC_ALL");
-        if (!name || !*name) name = getenv("LC_MESSAGES");
-        if (!name || !*name) name = getenv("LANG");
-        system = name && !strncmp(name, "fr", 2);
-    }
-    return setting[SET_LANGUAGE] ? setting[SET_LANGUAGE] == 2 : system;
-}
+static int french(void) { return setting[SET_LANGUAGE] == 2; }
 #define SAY(text) ((text)[french()])
 
 // ---- State, shared by the thread of the events and the one that draws
@@ -91,13 +82,13 @@ typedef struct {
     int part, index;
 } Hit;
 static struct {
-    int open, lent, compares, page, selected[PAGES], dirty, most; // lent: Ctrl gives the controls back to the game
+    int open, lent, compares, hides, page, selected[PAGES], dirty, most; // lent: Ctrl gives the controls back to the game
     float windowW, windowH, x, y;                       // of the window; the pointer in it
     int width, height;                                  // the window in pixels
     double scale, left, top;                            // of the menu, in pixels
     Hit hover;
     uint8_t keys[512], buttons[32]; // pressed for the menu: the game sees neither press nor release
-} menu = {.selected = {0, 4, 8}, .dirty = 1, .most = -1};
+} menu = {.selected = {0, 5, 9}, .dirty = 1, .most = -1};
 
 static int first_row(int page)
 {
@@ -251,6 +242,12 @@ static int event_locked(const Event *event)
             menu.compares = !menu.compares;
             return 1;
         }
+        if (key == 66 && !(event->key.modifiers & 0xFC3)) { // F9 alone
+            menu.keys[key] = 1;
+            menu.hides = !menu.hides;
+            menu.dirty = 1;
+            return 1;
+        }
         if (!menu.open) return 0;
         if (key == 224 || key == 228) {
             menu.keys[key] = 1;
@@ -305,6 +302,14 @@ int menu_captures(void)
     int captures = menu.open && !menu.lent;
     pthread_mutex_unlock(&lock);
     return captures;
+}
+
+int menu_hides(void)
+{
+    pthread_mutex_lock(&lock);
+    int hides = menu.hides;
+    pthread_mutex_unlock(&lock);
+    return hides;
 }
 
 int menu_compares(void)
@@ -525,6 +530,8 @@ static void draw_row(int row, const MenuFacts *facts)
             snprintf(text, sizeof text, "%s", *facts->world ? facts->world : none);
             char *hash = strrchr(text, '-'); // tells apart worlds of the same name, not for people
             if (hash && strlen(hash) == 9) *hash = 0;
+        } else if (it->which == FACT_HIDE) {
+            snprintf(text, sizeof text, "F9   %s", facts->hidden ? (french() ? "masqué" : "hidden") : (french() ? "affiché" : "shown"));
         } else if (it->which == FACT_VIEW) snprintf(text, sizeof text, "Ctrl + F9");
         else (it->which == FACT_FRAMES ? frames_text : status_text)(text, sizeof text, facts);
         write_line(SAY(it->name), x + 16, middle, 220, 15, 500, MUTED, LEFT_OF);

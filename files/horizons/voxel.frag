@@ -14,7 +14,8 @@ float hash(uint n) {
 void main() {
     uint kind = info&7u, detail = info>>8;
     vec3 rgb = color, n = normal;
-    if (kind == 6u) {
+    if ((info&65536u) != 0u) rgb *= 0.9+0.2*hash(seed); // a post
+    else if (kind == 6u) {
         // A ragged clump of about eight leaves across, solid once it is only some pixels wide.
         vec2 p = uv*2.0-1.0;
         float pixel = max(length(dFdx(uv)),length(dFdy(uv)));

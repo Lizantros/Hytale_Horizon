@@ -46,13 +46,15 @@ static struct {
     Seen seen[1 << 15];
     int recorded;
     uint32_t mask[MASK * MASK * MASK_HIGH / 32]; // chunks Hytale has drawn in this frame, repeating every 64
+    uint32_t models[MASK * MASK * MASK_HIGH / 32]; // the same for meshes of models, such as leaves
+    int bare, bareNear; // chunks drawn without the leaves known there, and the nearest
     int x, z; // origin of the window, in blocks
     // The block textures, copied one page every few frames.
     GLuint atlas, atlasBuffer;
     int atlasW, atlasH, atlasPages, atlasPage, atlasNext, atlasTries;
     GLsync atlasFence;
     uint8_t *atlasCopy, *atlasMapped;
-    int atlasReady, atlasChanged;
+    int atlasReady, atlasChanged, atlasRow; // rows of the page already compared
     // Free ranges of the pool, sorted.
     HwRange *free;
     int freeCount, freeCapacity;
@@ -443,7 +445,7 @@ static void read_atlas(GLuint texture)
         hz.atlasW = w;
         hz.atlasH = h;
         hz.atlasPages = pages;
-        hz.atlasPage = hz.atlasTries = 0;
+        hz.atlasPage = hz.atlasTries = hz.atlasRow = 0;
         hz.atlasNext = hz.frame;
         hz.atlasReady = 0;
         const GLbitfield flags = GL_MAP_READ_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
@@ -452,7 +454,7 @@ static void read_atlas(GLuint texture)
         hz.atlasMapped = glMapNamedBufferRange(hz.atlasBuffer, 0, (GLsizeiptr)w * h * 4, flags);
         hz.atlasCopy = calloc((size_t)(w / 4) * (h / 4) * pages, 4);
     }
-    if (!hz.atlasMapped || !hz.atlasCopy || hz.atlasTries >= 4 || hz.frame < hz.atlasNext)
+    if (!hz.atlasMapped || !hz.atlasCopy || hz.frame < hz.atlasNext)
         return;
     if (!hz.atlasFence) {
         GLint buffer, row, rows, images, skip[3], alignment;
@@ -475,26 +477,43 @@ static void read_atlas(GLuint texture)
     GLenum state = glClientWaitSync(hz.atlasFence, 0, 0);
     if (state == GL_TIMEOUT_EXPIRED)
         return;
-    glDeleteSync(hz.atlasFence);
-    hz.atlasFence = NULL;
-    gl41_fetch(hz.atlasBuffer, (GLsizeiptr)hz.atlasW * hz.atlasH * 4);
-    HvAtlas page;
-    if (state == GL_WAIT_FAILED || !hv_atlas(&page, hz.atlasMapped, hz.atlasW, hz.atlasH, 1))
+    if (!hz.atlasRow)
+        gl41_fetch(hz.atlasBuffer, (GLsizeiptr)hz.atlasW * hz.atlasH * 4);
+    // Later readings are done in small parts: a whole page would be felt as a hitch.
+    int rows = hz.atlasReady ? (hz.atlasH / 32 + 3) / 4 * 4 : hz.atlasH / 4 * 4, left = hz.atlasH / 4 * 4 - hz.atlasRow;
+    HvAtlas part;
+    if (rows > left)
+        rows = left;
+    if (state == GL_WAIT_FAILED ||
+        !hv_atlas(&part, hz.atlasMapped + (size_t)hz.atlasRow * hz.atlasW * 4, hz.atlasW, rows, 1)) {
+        glDeleteSync(hz.atlasFence);
+        hz.atlasFence = NULL;
+        hz.atlasRow = 0;
         return;
-    size_t bytes = (size_t)page.width * page.height * 4;
-    uint8_t *to = hz.atlasCopy + bytes * hz.atlasPage;
-    if (memcmp(to, page.texels, bytes)) {
-        memcpy(to, page.texels, bytes);
+    }
+    size_t line = (size_t)part.width * 4, bytes = line * (hz.atlasH / 4);
+    uint8_t *to = hz.atlasCopy + bytes * hz.atlasPage + line * (hz.atlasRow / 4);
+    if (memcmp(to, part.texels, line * part.height)) {
+        memcpy(to, part.texels, line * part.height);
         hz.atlasChanged = 1;
     }
-    free(page.texels);
+    free(part.texels);
+    hz.atlasRow += rows;
+    if (rows < left)
+        return;
+    glDeleteSync(hz.atlasFence);
+    hz.atlasFence = NULL;
+    hz.atlasRow = 0;
     if (++hz.atlasPage < hz.atlasPages)
         return;
     hz.atlasPage = 0;
-    hz.atlasNext = hz.frame + (900 << hz.atlasTries++);
+    // Servers send textures of their own, that may come late: never stop looking.
+    hz.atlasNext = hz.frame + (300 << hz.atlasTries);
+    if (hz.atlasTries < 5)
+        hz.atlasTries++;
     if (!hz.atlasChanged)
         return;
-    HvAtlas all = {malloc(bytes * hz.atlasPages), page.width, page.height, hz.atlasPages};
+    HvAtlas all = {malloc(bytes * hz.atlasPages), hz.atlasW / 4, hz.atlasH / 4, hz.atlasPages};
     if (!all.texels)
         return;
     memcpy(all.texels, hz.atlasCopy, bytes * hz.atlasPages);
@@ -605,6 +624,7 @@ void hz_mesh(int frame, int kind, const float *scene, const float *model, unsign
         close_stage();
         hz.frame = frame;
         memset(hz.mask, 0, sizeof hz.mask);
+        memset(hz.models, 0, sizeof hz.models);
         poll_stages();
         read_atlas(atlas);
     }
@@ -619,6 +639,8 @@ void hz_mesh(int frame, int kind, const float *scene, const float *model, unsign
     int bit = mask_bit(chunk[0], chunk[1], chunk[2]);
     if (chunk[1] >= 0 && chunk[1] < MASK_HIGH)
         hz.mask[bit >> 5] |= 1u << (bit & 31);
+    if (kind == HV_MESH_MODELS && chunk[1] >= 0 && chunk[1] < MASK_HIGH)
+        hz.models[bit >> 5] |= 1u << (bit & 31);
     if (!hz.atlasReady)
         return;
     // Hytale leaves out the first indices of a mesh when it is far (plants): take them all.
@@ -733,6 +755,15 @@ static void restart(const char *known)
     hz.started = 0;
     if (!hz.slot || hz.away)
         return;
+    if (!known) {
+        // The game fills the same texture with the blocks of the next world or server.
+        hz.atlasReady = hz.atlasPage = hz.atlasRow = hz.atlasTries = 0;
+        hz.atlasNext = 0;
+        hz.atlasChanged = 1;
+        if (hz.atlasFence)
+            glDeleteSync(hz.atlasFence);
+        hz.atlasFence = NULL;
+    }
     open_world(known);
     hz.started = 1;
 }
@@ -824,6 +855,10 @@ static void visit(HwNode *n)
         return;
     if (!n->level && !view.all && in_mask(n->x, n->y, n->z)) {
         n->gpuUsed = hz.lastRender;
+        int bit = mask_bit(n->x, n->y, n->z);
+        if (n->data.count[HV_LEAF] > 40 && !(hz.models[bit >> 5] >> (bit & 31) & 1) && visible(lo, side)) {
+            hz.bareNear = hz.bare++ && hz.bareNear < (int)d ? hz.bareNear : (int)d;
+        }
         return; // Hytale's
     }
     if (n->level && n->childMask && d < (float)(view.base << (n->level - 1))) {
@@ -1069,7 +1104,10 @@ unsigned hz_render(int frame, const float *scene, int depthUnit, int nearRadius,
     State state;
     save_state(&state);
     int comparing = hz.comparing && frame - hz.comparing <= 2;
+    hz.bare = 0;
     choose(scene, h, nearRadius, farRadius, comparing);
+    if (hz.bare && frame % 3000 == 0)
+        hz.log("horizons: Hytale leaves out the leaves of %d chunks, the nearest %d blocks away", hz.bare, hz.bareNear);
     hw_focus(scene[132], scene[134], nearRadius, farRadius, view.base);
     draw_view(scene, depthUnit);
     restore_state(&state);

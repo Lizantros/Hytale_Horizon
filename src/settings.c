@@ -17,9 +17,9 @@ const Setting settingInfo[SETTINGS] = {
     [SET_REFLEX] = {"reflex", 0, 3, {0, 1, 2}},            // off, on, on with boost
     [SET_COUNTER] = {"counter", 0, 2, {0, 1}},
     [SET_KEY] = {"menu_key", 74, 4, {74, 73, 65, 67}},     // scancodes: Home, Insert, F8, F10
-    [SET_LANGUAGE] = {"language", 0, 3, {0, 1, 2}},        // of the system, English, French
+    [SET_LANGUAGE] = {"language", 1, 2, {1, 2}},           // English, French
 };
-int setting[SETTINGS] = {2, 2048, 0, 0, 0, 74, 0};
+int setting[SETTINGS] = {2, 2048, 0, 0, 0, 74, 1};
 
 const char *mod_directory(void)
 {
