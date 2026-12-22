@@ -12,6 +12,7 @@ layout(location=5) uniform ivec2 wrap; // chunk of the world at the corner of th
 flat out vec3 color;
 flat out uint info;   // kind, sky light, detail
 flat out uint seed;
+layout(location=6) uniform float fade; // from this part of the way to its end the game's terrain turns into this one
 flat out vec3 normal; // leaves
 flat out float share; // of this terrain, where the game has its own
 out vec2 uv;
@@ -73,7 +74,9 @@ void main() {
     } else {
         uint face = kind == 7u ? 3u : kind;
         uint axis = face>>1;
-        vec3 local = axis == 0u ? vec3(0,uv.y,uv.x) : axis == 1u ? vec3(uv.x,0,uv.y) : vec3(uv.x,uv.y,0);
+        // Faces overlap by a fraction of a pixel, or pinholes show between them.
+        vec2 at = uv+(uv-0.5)*0.0004*length(p)/scale;
+        vec3 local = axis == 0u ? vec3(0,at.y,at.x) : axis == 1u ? vec3(at.x,0,at.y) : vec3(at.x,at.y,0);
         local[axis] = float(face&1u);
         if (kind == 7u) local.y -= 0.1/scale;
         hidden = hidden || (kind != 7u && ((face&1u) == 1u ? p[axis]+scale > 0.0 : p[axis] < 0.0));
