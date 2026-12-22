@@ -1,0 +1,93 @@
+// What must not get lost or go wrong between a mesh and the coarsest level.
+#include "../src/horizon_voxels.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static HvVertex vertex[4096];
+static uint32_t indices[6144];
+static int vertices, count;
+
+static void cube(int x, int y, int z) // six faces of one block
+{
+    static const int8_t n[6][3] = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
+    for (int f = 0; f < 6; f++) {
+        int axis = f / 2, u = (axis + 1) % 3, v = (axis + 2) % 3;
+        for (int k = 0; k < 4; k++) {
+            HvVertex *o = &vertex[vertices + k];
+            int p[3] = {x, y, z};
+            p[axis] += f & 1;
+            p[u] += k == 1 || k == 2;
+            p[v] += k >= 2;
+            *o = (HvVertex){.uv = {(uint16_t)((k == 1 || k == 2) * 32), (uint16_t)((k >= 2) * 32), 0, 0}, .tint = 0xffffff, .light = 0xff000000u};
+            for (int c = 0; c < 3; c++) {
+                o->position[c] = (int16_t)(p[c] * 512);
+                o->normal |= (uint32_t)(n[f][c] * 127 + 128) << (c * 8);
+            }
+        }
+        static const int order[6] = {0, 1, 2, 0, 2, 3};
+        for (int k = 0; k < 6; k++) indices[count++] = (uint32_t)(vertices + order[k]);
+        vertices += 4;
+    }
+}
+
+int main(void)
+{
+    static uint8_t green[32 * 32 * 4], empty[32 * 32 * 4];
+    for (int i = 0; i < 32 * 32; i++) green[i * 4 + 1] = green[i * 4 + 3] = 255;
+    HvAtlas atlas, none;
+    assert(hv_atlas(&atlas, green, 32, 32, 1) && hv_atlas(&none, empty, 32, 32, 1));
+
+    // A sparse crown of blocks, high in the air: every third block of a ball.
+    for (int z = -3; z <= 3; z++)
+        for (int y = -3; y <= 3; y++)
+            for (int x = -3; x <= 3; x++)
+                if (x * x + y * y + z * z < 11 && (x + y * 5 + z * 7 + 300) % 3 == 0) cube(16 + x, 16 + y, 16 + z);
+    HvMesh mesh[HV_MESHES] = {{vertex, indices, vertices, count}};
+    HvNode node;
+    assert(!hv_chunk(&node, mesh, &none)); // no textures yet: wait, rather than keep black blocks
+    assert(hv_chunk(&node, mesh, &atlas) && node.total == count / 6);
+    for (int level = 1; level <= 4; level++) {
+        const HvNode *part[8] = {&node};
+        HvNode up;
+        assert(hv_parent(&up, part));
+        printf("level %d: %d surfels, %d of them leaves\n", level, up.total, up.count[HV_LEAF]);
+        assert(up.total > 0);
+        for (int i = 0; i < up.total; i++) assert((up.surfels[i].color & 0xffffff) == 0x00ff00);
+        hv_free(&node);
+        node = up;
+    }
+    hv_free(&node);
+
+    // A bare trunk stays, as a post on every level.
+    for (int i = 0; i < 32 * 32; i++) green[i * 4] = 200, green[i * 4 + 1] = 120;
+    assert(hv_atlas(&atlas, green, 32, 32, 1));
+    vertices = count = 0;
+    for (int y = 4; y < 24; y++) cube(13, y, 9);
+    mesh[0].vertexCount = vertices;
+    mesh[0].indexCount = count;
+    assert(hv_chunk(&node, mesh, &atlas));
+    for (int level = 1; level <= 3; level++) {
+        const HvNode *part[8] = {&node};
+        HvNode up;
+        assert(hv_parent(&up, part) && up.count[HV_LEAF] >= (20 >> level) && up.total == up.count[HV_LEAF]);
+        for (int i = 0; i < up.total; i++) assert(up.surfels[i].place >> 22 == HV_POST);
+        hv_free(&node);
+        node = up;
+    }
+    hv_free(&node);
+
+    // A lone block on flat ground is only a bump, and goes.
+    vertices = count = 0;
+    for (int z = 0; z < 8; z++)
+        for (int x = 0; x < 8; x++) cube(8 + x, 7, 8 + z);
+    cube(12, 8, 12);
+    mesh[0].vertexCount = vertices;
+    mesh[0].indexCount = count;
+    assert(hv_chunk(&node, mesh, &atlas));
+    const HvNode *part[8] = {&node};
+    HvNode up;
+    assert(hv_parent(&up, part) && !up.count[HV_LEAF] && up.total > 0);
+    puts("PASS: voxels");
+}
