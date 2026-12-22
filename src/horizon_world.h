@@ -46,4 +46,5 @@ int hw_try_lock(void);
 void hw_lock(void);
 void hw_unlock(void);
 HwNode *hw_nodes(int level);
+HwNode *hw_find(int level, int x, int y, int z);
 int hw_released(HwRange *out, int capacity); // pool ranges of nodes that are gone

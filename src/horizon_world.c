@@ -666,6 +666,7 @@ void hw_lock(void) { pthread_mutex_lock(&hw.lock); }
 int hw_try_lock(void) { return pthread_mutex_trylock(&hw.lock) == 0; }
 void hw_unlock(void) { pthread_mutex_unlock(&hw.lock); }
 HwNode *hw_nodes(int level) { return hw.list[level]; }
+HwNode *hw_find(int level, int x, int y, int z) { return find(level, x, y, z); }
 
 int hw_released(HwRange *out, int capacity)
 {
