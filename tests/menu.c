@@ -1,0 +1,146 @@
+// The menu without a game: events, what the game sees of them, and pictures of every page.
+// Usage: menu <folder of the mod> [folder for PNG files]
+#include <assert.h>
+#include "../src/menu.c"
+
+typedef union { Event event; char room[128]; } Any;
+static double now = 1;
+static MenuFacts facts = {.fps = 72, .low = 58, .ms = 13.9f, .shown = 2, .generated = 5, .status = "Reflex + DLSS",
+                          .world = "solo-Mon_monde-default-1a2b3c4d"};
+
+static int key(int code, int down)
+{
+    Any any = {.event = {.type = down ? KEY_DOWN : KEY_UP, .key = {.code = (uint32_t)code, .down = (uint8_t)down}}};
+    return menu_event(&any);
+}
+static void tap(int code) { assert(key(code, 1) && key(code, 0)); }
+static int mouse(uint32_t type, double x, double y) // in units of the menu
+{
+    Any any = {.event = {.type = type}};
+    float px = (float)(menu.left + x * menu.scale), py = (float)(menu.top + y * menu.scale);
+    if (type == MOUSE_MOTION) any.event.motion.x = px, any.event.motion.y = py;
+    else any.event.button.button = 1, any.event.button.x = px, any.event.button.y = py;
+    return menu_event(&any);
+}
+static MenuPicture settle(int w, int h)
+{
+    MenuPicture picture = {0};
+    menu_window((float)w, (float)h);
+    for (int i = 0; i < 30; i++) picture = menu_draw(w, h, &facts, now += 0.016);
+    return picture;
+}
+static void save(const char *folder, const char *name, int w, int h)
+{
+    MenuPicture picture = settle(w, h);
+    if (!folder) return;
+    cairo_surface_t *image = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+    cairo_t *to = cairo_create(image);
+    cairo_pattern_t *sky = cairo_pattern_create_linear(0, 0, 0, h); // a stand-in for the game
+    cairo_pattern_add_color_stop_rgb(sky, 0, 0.38, 0.6, 0.84);
+    cairo_pattern_add_color_stop_rgb(sky, 0.55, 0.8, 0.88, 0.93);
+    cairo_pattern_add_color_stop_rgb(sky, 0.56, 0.42, 0.56, 0.36);
+    cairo_pattern_add_color_stop_rgb(sky, 1, 0.24, 0.38, 0.2);
+    cairo_set_source(to, sky);
+    cairo_paint(to);
+    if (picture.pixels) {
+        cairo_set_source_surface(to, surface, picture.x + picture.shift, picture.y);
+        cairo_paint_with_alpha(to, picture.alpha);
+    }
+    char path[4200];
+    snprintf(path, sizeof path, "%s/%s.png", folder, name);
+    assert(cairo_surface_write_to_png(image, path) == CAIRO_STATUS_SUCCESS);
+    cairo_pattern_destroy(sky);
+    cairo_destroy(to);
+    cairo_surface_destroy(image);
+}
+
+int main(int argc, char **argv)
+{
+    assert(argc > 1 && sizeof(Event) <= 128);
+    const char *folder = argc > 2 ? argv[2] : NULL;
+    setenv("HORIZON_DIR", argv[1], 1);
+    enum { HOME = 74, W = 26, CTRL = 224, ESC = 41 };
+    unsigned char keys[512] = {[W] = 1};
+
+    // Closed: everything is the game's.
+    assert(!settle(1920, 1080).pixels && !key(W, 1) && !menu_captures() && !mouse(BUTTON_DOWN, 0, 0));
+    // Open: the game sees nothing, except the release of what it saw pressed.
+    tap(HOME);
+    assert(menu_captures() && settle(1920, 1080).alpha == 1 && !key(W, 0) && !mouse(BUTTON_UP, 0, 0));
+    assert(key(W, 1) && mouse(MOUSE_MOTION, 300, 300));
+    menu_keys(keys, 512);
+    assert(!keys[W]);
+    // Held Ctrl lends the controls to the game, which never sees Ctrl.
+    assert(key(CTRL, 1) && !menu_captures() && key(W, 0) && !key(W, 1) && !mouse(BUTTON_DOWN, 300, 300));
+    keys[W] = keys[CTRL] = 1;
+    menu_keys(keys, 512);
+    assert(keys[W] && !keys[CTRL] && settle(1920, 1080).alpha < 0.5f);
+    assert(key(CTRL, 0) && menu_captures() && !key(W, 0));
+
+    // The mouse: arrows of a choice, a page, a switch.
+    settle(1920, 1080);
+    double middle = PANEL + PANEL_W - 32 - CONTROL_W / 2.0, distance = ROWS + ROW * 1.5;
+    mouse(BUTTON_DOWN, middle + 100, distance);
+    assert(setting[SET_DISTANCE] == 4096);
+    mouse(BUTTON_DOWN, middle + 100, distance);
+    assert(setting[SET_DISTANCE] == 4096); // the last one
+    mouse(BUTTON_DOWN, middle - 100, distance);
+    assert(setting[SET_DISTANCE] == 2048);
+    mouse(BUTTON_DOWN, RAIL, rail_y(2));
+    assert(menu.page == 2);
+    mouse(BUTTON_DOWN, middle, ROWS + ROW * 0.5);
+    assert(setting[SET_COUNTER] == 1);
+    mouse(BUTTON_UP, 0, 0);
+
+    // The keyboard: pages, choices, the limit of the graphics card, default.
+    tap(43); tap(43);
+    assert(menu.page == 1 && menu.selected[1] == 4);
+    facts.generated = 1;
+    settle(1920, 1080);
+    tap(79); tap(79);
+    assert(setting[SET_FRAMEGEN] == 1);
+    facts.generated = 5;
+    settle(1920, 1080);
+    tap(79);
+    assert(setting[SET_FRAMEGEN] == 2);
+    tap(76);
+    assert(setting[SET_FRAMEGEN] == 0);
+    tap(81);
+    assert(menu.selected[1] == 5);
+    tap(79);
+    assert(setting[SET_REFLEX] == 1);
+
+    // Everything is on disk.
+    int kept[SETTINGS];
+    memcpy(kept, setting, sizeof kept);
+    memset(setting, 0, sizeof setting);
+    settings_load();
+    setting[SET_FRAMEGEN] = kept[SET_FRAMEGEN];
+    assert(setting[SET_DISTANCE] == 2048 && setting[SET_REFLEX] == 1 && setting[SET_KEY] == HOME);
+    setting[SET_FRAMEGEN] = 1;
+
+    mouse(MOUSE_MOTION, 0, 0);
+    for (int language = 1; language < 3; language++)
+        for (int page = 0; page < PAGES; page++) {
+            char name[32];
+            setting[SET_LANGUAGE] = language;
+            menu.page = page;
+            menu.dirty = 1;
+            snprintf(name, sizeof name, "%s-%d", language == 1 ? "en" : "fr", page + 1);
+            save(folder, name, 1920, 1080);
+        }
+    // It fits every window.
+    const int sizes[][2] = {{800, 600}, {1280, 720}, {2560, 1440}, {3440, 1440}, {1080, 1920}, {3840, 2160}};
+    for (int i = 0; i < 6; i++) {
+        MenuPicture picture = settle(sizes[i][0], sizes[i][1]);
+        assert(picture.x >= 0 && picture.y >= 0 && picture.x + picture.width <= sizes[i][0] + 1 && picture.y + picture.height <= sizes[i][1] + 1);
+    }
+    save(folder, "small", 800, 600);
+    // Escape closes it, and the game does not see that Escape.
+    assert(key(ESC, 1) && !menu_captures());
+    keys[ESC] = 1;
+    menu_keys(keys, 512);
+    assert(!keys[ESC] && key(ESC, 0) && !key(ESC, 1));
+    save(folder, "counter", 1920, 1080);
+    puts("PASS: menu");
+}
