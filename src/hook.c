@@ -518,6 +518,12 @@ static void lighting(Program *p)
     litFrame = frame;
     float end = scene[205]; // the fog ends where the game's own terrain does
     nearRadius = end >= 32 && end <= 2048 ? (int)end : NATIVE_RADIUS;
+    static char fogWorld[sizeof worldName];
+    if (frame % 512 == 0 && strcmp(fogWorld, worldName)) {
+        strcpy(fogWorld, worldName);
+        log_line("fog of the game: from %.0f to %.0f, depth %.0f ^ %.1f, eye at %.0f", scene[204], scene[205], scene[206], scene[207],
+                 scene[133]);
+    }
     horizonImage = setting[SET_TERRAIN] ? hz_render(frame, scene, p->depthUnit, nearRadius, setting[SET_DISTANCE]) : 0;
     if (hidden) horizonImage = 0; // drawn all the same, so that it is back at once
     if (!HAS_VULKAN || !setting[SET_FRAMEGEN] || menu_compares()) return;

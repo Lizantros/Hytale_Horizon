@@ -61,7 +61,7 @@ static const char *last(const char *text, const char *wanted)
 
 char *shader_patch(const char *source, int kind, const char *extra)
 {
-    static const char fogOld[] = "FogBackColor.rgb, FogParams,", sky[] = "discard;";
+    static const char fogOld[] = "FogBackColor.rgb, FogParams, FogMoodParamsA,", sky[] = "discard;";
     const char *entry = last(source, "void main()"), *open = entry ? strchr(entry, '{') : NULL;
     if (!extra || !open || kind < SHADER_TERRAIN || kind > SHADER_QUAD) return NULL;
     // Blocks shown in menus have neither a scene nor its fog.
@@ -81,7 +81,7 @@ char *shader_patch(const char *source, int kind, const char *extra)
     if (fogged) {
         const char *fog = strstr(open, fogOld), *miss = lit ? last(open, sky) : NULL; // the branch for the sky
         if (!fog || !strstr(source, "vec4 FogParams;") || (lit && (!miss || miss < fog))) goto done;
-        edit[edits++] = (Edit){AT(fog), sizeof fogOld - 1, "FogBackColor.rgb, horizonFog(positionFromCameraWS),"};
+        edit[edits++] = (Edit){AT(fog), sizeof fogOld - 1, "FogBackColor.rgb, horizonFog(positionFromCameraWS), horizonMood(positionFromCameraWS),"};
         if (lit) {
             // At the end of the branch before the one for the sky.
             const char *end = miss;
