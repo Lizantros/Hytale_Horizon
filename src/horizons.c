@@ -416,11 +416,17 @@ static Seen *seen(int x, int y, int z, int kind)
 // they are read again later, and everything is recorded anew if they changed.
 static void read_atlas(GLuint texture)
 {
-    if (texture != hz.atlas) {
-        GLint w = 0, h = 0, pages = 0;
+    if (texture == hz.atlas && !hz.atlasFence && hz.frame < hz.atlasNext)
+        return;
+    GLint w = hz.atlasW, h = hz.atlasH, pages = hz.atlasPages;
+    if (texture != hz.atlas || !hz.atlasFence) {
+        // Behind a portal or on another server the game may make its texture anew, with another
+        // size but the same name.
         glGetTextureLevelParameteriv(texture, 0, GL_TEXTURE_WIDTH, &w);
         glGetTextureLevelParameteriv(texture, 0, GL_TEXTURE_HEIGHT, &h);
         glGetTextureLevelParameteriv(texture, 0, GL_TEXTURE_DEPTH, &pages);
+    }
+    if (texture != hz.atlas || w != hz.atlasW || h != hz.atlasH || pages != hz.atlasPages) {
         if (w < 32 || h < 32 || w > 16384 || h > 16384 || pages < 1 || pages > 16)
             return;
         if (hz.atlasFence)
@@ -452,12 +458,18 @@ static void read_atlas(GLuint texture)
         glGetIntegerv(GL_PACK_SKIP_ROWS, &skip[1]);
         glGetIntegerv(GL_PACK_SKIP_IMAGES, &images);
         glGetIntegerv(GL_PACK_ALIGNMENT, &alignment);
-        if (row || rows || images || skip[0] || skip[1] || alignment > 4)
-            return; // the game is in the middle of something
+        static const GLenum pack[] = {GL_PACK_ROW_LENGTH, GL_PACK_IMAGE_HEIGHT, GL_PACK_SKIP_PIXELS, GL_PACK_SKIP_ROWS, GL_PACK_SKIP_IMAGES};
+        const GLint before[] = {row, rows, skip[0], skip[1], images};
+        for (int i = 0; i < 5; i++)
+            glPixelStorei(pack[i], 0);
+        glPixelStorei(GL_PACK_ALIGNMENT, 4);
         glBindBuffer(GL_PIXEL_PACK_BUFFER, hz.atlasBuffer);
         glGetTextureSubImage(hz.atlas, 0, 0, 0, hz.atlasPage, hz.atlasW, hz.atlasH, 1, GL_RGBA, GL_UNSIGNED_BYTE,
                              hz.atlasW * hz.atlasH * 4, NULL);
         glBindBuffer(GL_PIXEL_PACK_BUFFER, buffer);
+        for (int i = 0; i < 5; i++)
+            glPixelStorei(pack[i], before[i]);
+        glPixelStorei(GL_PACK_ALIGNMENT, alignment);
         hz.atlasFence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
         return;
     }
