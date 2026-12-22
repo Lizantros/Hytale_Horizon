@@ -2,7 +2,7 @@
 #extension GL_ARB_explicit_uniform_location : require
 #extension GL_ARB_shader_storage_buffer_object : require
 #extension GL_ARB_shading_language_420pack : require
-// One quad for each surfel of hook/horizon_voxels.h: the face of a voxel, or a tuft of leaves.
+// One quad for each surfel of src/horizon_voxels.h: the face of a voxel, a tuft of leaves, or a post.
 layout(std430,binding=1) readonly buffer Surfels { uvec2 surfels[]; };
 layout(std430,binding=2) readonly buffer Native { uint native[]; };
 layout(location=0) in ivec4 node; // origin in blocks, relative to the window; blocks for one voxel
@@ -34,7 +34,15 @@ void main() {
     ivec2 from = abs(chunk.xz-ivec2(floor(eye.xz/32.0)));
     bool hidden = max(from.x,from.y) < 32 && chunk.y >= 0 && chunk.y < 32
         && (native[((chunk.z+wrap.y)&63)*64+((chunk.x+wrap.x)&63)] & (1u<<chunk.y)) != 0u;
-    if (kind == 6u) {
+    if (kind == 6u && s.x>>22 == 1023u) {
+        // As wide as what it stands for, and upright, so that those of a trunk make one.
+        info |= 1u<<16;
+        p += scale*0.5;
+        vec2 ahead = normalize(p.xz+vec2(1e-5,0));
+        normal = normalize(vec3(-ahead.x,0.5,-ahead.y));
+        float across = (uv.x-0.5)*scale*max(float(s.y>>24)/255.0,0.2);
+        p += vec3(-ahead.y*across,(uv.y-0.5)*scale,ahead.x*across);
+    } else if (kind == 6u) {
         vec2 o = vec2((s.x>>22)&31u,(s.x>>27)&31u)/15.5-1.0;
         normal = vec3(o.x,1.0-abs(o.x)-abs(o.y),o.y);
         if (normal.y < 0.0) normal.xz = (1.0-abs(normal.zx))*vec2(normal.x < 0.0 ? -1.0 : 1.0,normal.z < 0.0 ? -1.0 : 1.0);
