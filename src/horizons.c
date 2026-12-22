@@ -45,6 +45,8 @@ static struct {
     Seen seen[1 << 15];
     int recorded;
     uint32_t mask[MASK * MASK * MASK_HIGH / 32]; // chunks Hytale has drawn in this frame, repeating every 64
+    uint32_t models[MASK * MASK * MASK_HIGH / 32]; // the same for meshes of models, such as leaves
+    int bare, bareNear; // chunks drawn without the leaves known there, and the nearest
     int x, z; // origin of the window, in blocks
     // The block textures, copied one page every few frames.
     GLuint atlas, atlasBuffer;
@@ -606,6 +608,7 @@ void hz_mesh(int frame, int kind, const float *scene, const float *model, unsign
         close_stage();
         hz.frame = frame;
         memset(hz.mask, 0, sizeof hz.mask);
+        memset(hz.models, 0, sizeof hz.models);
         poll_stages();
         read_atlas(atlas);
     }
@@ -620,6 +623,8 @@ void hz_mesh(int frame, int kind, const float *scene, const float *model, unsign
     int bit = mask_bit(chunk[0], chunk[1], chunk[2]);
     if (chunk[1] >= 0 && chunk[1] < MASK_HIGH)
         hz.mask[bit >> 5] |= 1u << (bit & 31);
+    if (kind == HV_MESH_MODELS && chunk[1] >= 0 && chunk[1] < MASK_HIGH)
+        hz.models[bit >> 5] |= 1u << (bit & 31);
     if (!hz.atlasReady)
         return;
     // Hytale leaves out the first indices of a mesh when it is far (plants): take them all.
@@ -834,6 +839,10 @@ static void visit(HwNode *n)
         return;
     if (!n->level && !view.all && in_mask(n->x, n->y, n->z)) {
         n->gpuUsed = hz.lastRender;
+        int bit = mask_bit(n->x, n->y, n->z);
+        if (n->data.count[HV_LEAF] > 40 && !(hz.models[bit >> 5] >> (bit & 31) & 1) && visible(lo, side)) {
+            hz.bareNear = hz.bare++ && hz.bareNear < (int)d ? hz.bareNear : (int)d;
+        }
         return; // Hytale's
     }
     if (n->level && n->childMask && d < (float)(view.base << (n->level - 1))) {
@@ -1073,7 +1082,10 @@ unsigned hz_render(int frame, const float *scene, int depthUnit, int nearRadius,
     State state;
     save_state(&state);
     int comparing = hz.comparing && frame - hz.comparing <= 2;
+    hz.bare = 0;
     choose(scene, h, nearRadius, farRadius, comparing);
+    if (hz.bare && frame % 3000 == 0)
+        hz.log("horizons: Hytale leaves out the leaves of %d chunks, the nearest %d blocks away", hz.bare, hz.bareNear);
     hw_focus(scene[132], scene[134], nearRadius, farRadius, view.base);
     draw_view(scene, depthUnit);
     restore_state(&state);
