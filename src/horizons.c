@@ -1,4 +1,4 @@
-// Optional Linux terrain path with OpenGL 4.1 extensions. GL entry points come from the game's
+// Distant terrain, with OpenGL 4.5 or what gl41.c makes of 4.1. GL entry points come from the game's
 // current context, never from a second device or a linked GL implementation.
 #include <GL/glcorearb.h>
 #include <math.h>
@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include "gl41.h"
 #include "horizons.h"
 #include "horizon_world.h"
 #include <sys/stat.h>
@@ -34,7 +35,7 @@ typedef struct {
 } Seen;
 
 static struct {
-    int legacyGLSL, slot, available, width, height, lastRender, frame;
+    int legacyGLSL, plain, slot, available, width, height, lastRender, frame;
     GLuint buf[NBUF], vao, nodeVao, fbo, color, depth;
     GLuint terrain, cover, compare;
     GLuint shot, shotFbo;
@@ -274,7 +275,8 @@ void hz_setup(HzProc (*get)(const char *), char *(*read)(const char *, size_t *)
     if (strlen(directory) >= sizeof hz.directory)
         return;
     strcpy(hz.directory, directory);
-    if (!load_gl(get)) {
+    hz.plain = gl41_needed(get);
+    if (!load_gl(hz.plain ? gl41_proc : get)) {
         log("horizons: GL 4.5 entry points unavailable");
         return;
     }
@@ -283,7 +285,7 @@ void hz_setup(HzProc (*get)(const char *), char *(*read)(const char *, size_t *)
     glGetIntegerv(GL_MINOR_VERSION, &minor);
     // Hytale requests 4.1 even when the driver exposes modern features.
     hz.legacyGLSL = major * 10 + minor < 42;
-    if (major * 10 + minor < 45) {
+    if (major * 10 + minor < 45 && !hz.plain) {
         PFNGLGETSTRINGIPROC ext = (PFNGLGETSTRINGIPROC)get("glGetStringi");
         const char *required[] = {"GL_ARB_direct_state_access",
                                   "GL_ARB_buffer_storage",
@@ -322,8 +324,19 @@ void hz_setup(HzProc (*get)(const char *), char *(*read)(const char *, size_t *)
     if (!hz.terrain || !hz.cover)
         return;
     glCreateBuffers(NBUF, hz.buf);
-    const int sizes[NBUF] = {POOL * (int)sizeof(HvSurfel), sizeof hz.mask, sizeof hz.mask, MAX_DRAWS * 16,
+    int sizes[NBUF] = {POOL * (int)sizeof(HvSurfel), sizeof hz.mask, sizeof hz.mask, MAX_DRAWS * 16,
                              MAX_DRAWS * 4 * 16, 16};
+    int pool = POOL;
+    if (hz.plain) {
+        GLint most = 0;
+        glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &most);
+        if (most < 1 << 20) {
+            log("horizons: this driver reads only %d cells of a buffer", most);
+            return;
+        }
+        pool = most < POOL ? most / GRAIN * GRAIN : POOL;
+        sizes[SURFELS] = pool * (int)sizeof(HvSurfel);
+    }
     for (int i = 0; i < NBUF; i++) {
         static const uint32_t nothing[MASK * MASK * MASK_HIGH / 32];
         glNamedBufferStorage(hz.buf[i], sizes[i], i == NONE ? nothing : NULL, GL_DYNAMIC_STORAGE_BIT);
@@ -344,7 +357,7 @@ void hz_setup(HzProc (*get)(const char *), char *(*read)(const char *, size_t *)
             return;
         }
     }
-    give_back((HwRange){0, POOL});
+    give_back((HwRange){0, pool});
     glCreateVertexArrays(1, &hz.vao);
     glCreateVertexArrays(1, &hz.nodeVao);
     glVertexArrayVertexBuffer(hz.nodeVao, 0, hz.buf[NODES], 0, 16);
@@ -355,7 +368,7 @@ void hz_setup(HzProc (*get)(const char *), char *(*read)(const char *, size_t *)
     glCreateFramebuffers(1, &hz.fbo);
     hz.stageAt = -1;
     hz.available = 1;
-    log("horizons: GPU terrain pipeline ready");
+    log("horizons: GPU terrain pipeline ready%s", hz.plain ? ", for OpenGL 4.1" : "");
 }
 
 void hz_select(int mode)
@@ -464,6 +477,7 @@ static void read_atlas(GLuint texture)
         return;
     glDeleteSync(hz.atlasFence);
     hz.atlasFence = NULL;
+    gl41_fetch(hz.atlasBuffer, (GLsizeiptr)hz.atlasW * hz.atlasH * 4);
     HvAtlas page;
     if (state == GL_WAIT_FAILED || !hv_atlas(&page, hz.atlasMapped, hz.atlasW, hz.atlasH, 1))
         return;
@@ -502,6 +516,7 @@ static void poll_stages(void)
                 continue;
             glDeleteSync(s->fence);
             s->fence = NULL;
+            gl41_fetch(s->buffer, s->used);
             __atomic_store_n(&s->pending, state == GL_WAIT_FAILED ? 0 : s->count, __ATOMIC_RELEASE);
             for (int k = 0; state != GL_WAIT_FAILED && k < s->count; k++) {
                 HwJob job = {.x = s->mesh[k].x, .y = s->mesh[k].y, .z = s->mesh[k].z, .kind = s->mesh[k].kind,
@@ -973,6 +988,8 @@ static void choose(const float *scene, int h, int nativeRadius, int farRadius, i
         evict(1200);
     update_reach();
     hw_unlock();
+    if (hz.plain)
+        return;
     glNamedBufferSubData(hz.buf[NODES], 0, view.nodes * 16, view.node);
     glNamedBufferSubData(hz.buf[COMMANDS], 0, view.commands * 16, view.command);
 }
@@ -1011,6 +1028,10 @@ static void draw_view(const float *scene, int depthUnit)
     glUniform3f(4, scene[132] - (float)hz.x, scene[133], scene[134] - (float)hz.z);
     glUniform2i(5, hz.x / 32, hz.z / 32);
     glBindVertexArray(hz.nodeVao);
+    if (hz.plain) {
+        gl41_draw(view.command, view.node, view.commands);
+        return;
+    }
     glBindBuffer(GL_DRAW_INDIRECT_BUFFER, hz.buf[COMMANDS]);
     glMultiDrawArraysIndirect(GL_TRIANGLES, NULL, view.commands, 0);
 }

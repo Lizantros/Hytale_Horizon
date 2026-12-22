@@ -2,19 +2,84 @@
 // from vertex buffers, the worker, coarser levels, files, native chunks, drawing and GL state.
 #include <assert.h>
 #include <stdarg.h>
+#ifdef __APPLE__
+#include <OpenGL/CGLTypes.h>
+#include <dlfcn.h>
+#else
 #include <EGL/egl.h>
+#endif
 #include <unistd.h>
 #include "../src/horizons.c"
 
 enum { W = 161, H = 97, TILES = 40, MESHES = 4 };
-static PFNGLCLEARTEXIMAGEPROC clear;
 static PFNGLGETERRORPROC error;
-static PFNGLGETTEXTUREIMAGEPROC readTexture;
+static PFNGLBINDTEXTUREPROC bindTexture;
+static PFNGLTEXSUBIMAGE2DPROC texSubImage;
+static PFNGLGETTEXIMAGEPROC getTexImage;
 static PFNGLDELETEVERTEXARRAYSPROC deleteArrays;
 static PFNGLVERTEXATTRIBIPOINTERPROC attribute;
 static GLuint atlas, depth, fixture, array[MESHES], vertices[MESHES], elements[MESHES];
 static int indexCount[MESHES], frame = 1;
 static float scene[208], pixels[H][W][4];
+
+// A 4.1 context without a window.
+static HzProc proc(const char *name)
+{
+#ifdef __APPLE__
+    static void *library;
+    if (!library) library = dlopen("/System/Library/Frameworks/OpenGL.framework/OpenGL", RTLD_NOW);
+    return (HzProc)dlsym(library, name);
+#else
+    return eglGetProcAddress(name);
+#endif
+}
+static int context(void)
+{
+#ifdef __APPLE__
+    CGLError (*choose)(const CGLPixelFormatAttribute *, CGLPixelFormatObj *, GLint *) = (void *)proc("CGLChoosePixelFormat");
+    CGLError (*create)(CGLPixelFormatObj, CGLContextObj, CGLContextObj *) = (void *)proc("CGLCreateContext");
+    CGLError (*use)(CGLContextObj) = (void *)proc("CGLSetCurrentContext");
+    const CGLPixelFormatAttribute wanted[] = {99 /* kCGLPFAOpenGLProfile */, 0x4100 /* 4.1 core */, 0};
+    CGLPixelFormatObj format = NULL;
+    CGLContextObj made = NULL;
+    GLint count = 0;
+    return !choose(wanted, &format, &count) && format && !create(format, NULL, &made) && !use(made);
+#else
+    EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    if (!eglInitialize(display, NULL, NULL) || !eglBindAPI(EGL_OPENGL_API))
+        return 0;
+    EGLint wanted[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT, EGL_NONE};
+    EGLConfig config;
+    EGLint count;
+    if (!eglChooseConfig(display, wanted, &config, 1, &count) || !count)
+        return 0;
+    EGLint args[] = {EGL_CONTEXT_MAJOR_VERSION, 4, EGL_CONTEXT_MINOR_VERSION, 1, EGL_NONE};
+    EGLContext made = eglCreateContext(display, config, EGL_NO_CONTEXT, args);
+    return made && eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, made);
+#endif
+}
+
+// These work with OpenGL 4.1 alone.
+static void clear(GLuint texture, int w, int h, GLenum format, GLenum type, const void *value)
+{
+    static unsigned char all[640 * 360 * 4];
+    GLint before;
+    assert(w * h * 4 <= (int)sizeof all);
+    for (int i = 0; i < w * h; i++)
+        memcpy(all + i * 4, value, 4);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &before);
+    bindTexture(GL_TEXTURE_2D, texture);
+    texSubImage(GL_TEXTURE_2D, 0, 0, 0, w, h, format, type, all);
+    bindTexture(GL_TEXTURE_2D, (GLuint)before);
+}
+static void readTexture(GLuint texture, GLenum type, void *to)
+{
+    GLint before;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &before);
+    bindTexture(GL_TEXTURE_2D, texture);
+    getTexImage(GL_TEXTURE_2D, 0, GL_RGBA, type, to);
+    bindTexture(GL_TEXTURE_2D, (GLuint)before);
+}
 
 static void report(const char *format, ...)
 {
@@ -86,15 +151,14 @@ static void hills(int kind)
 {
     ground(3, 0, 32);
     HvVertex *v = calloc(1024 * 4, sizeof *v);
-    PFNGLGETNAMEDBUFFERSUBDATAPROC get = (void *)eglGetProcAddress("glGetNamedBufferSubData");
-    get(vertices[3], 0, 1024 * 4 * (int)sizeof *v, v);
+    glBindBuffer(GL_ARRAY_BUFFER, vertices[3]);
+    ((PFNGLGETBUFFERSUBDATAPROC)proc("glGetBufferSubData"))(GL_ARRAY_BUFFER, 0, 1024 * 4 * (int)sizeof *v, v);
     for (int i = 0; i < 1024; i++)
         for (int k = 0; k < 4; k++)
             v[i * 4 + k].position[1] = (int16_t)((4 + (i % 32 * kind + i / 32 * (kind + 2)) % 23) * 512);
-    PFNGLNAMEDBUFFERDATAPROC data = (void *)eglGetProcAddress("glNamedBufferData");
     GLuint fresh;
     glCreateBuffers(1, &fresh);
-    data(fresh, 1024 * 4 * (int)sizeof *v, v, GL_STATIC_DRAW);
+    glNamedBufferStorage(fresh, 1024 * 4 * (int)sizeof *v, v, 0);
     glBindVertexArray(array[3]);
     glBindBuffer(GL_ARRAY_BUFFER, fresh);
     static const GLenum types[3] = {GL_SHORT, GL_UNSIGNED_SHORT, GL_UNSIGNED_INT};
@@ -138,7 +202,7 @@ static void settle(void)
 
 static int count_pixels(void)
 {
-    readTexture(hz.color, 0, GL_RGBA, GL_FLOAT, sizeof pixels, pixels);
+    readTexture(hz.color, GL_FLOAT, pixels);
     int hits = 0;
     for (int i = 0; i < H; i++)
         for (int j = 0; j < W; j++)
@@ -150,24 +214,15 @@ int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     assert(argc == 2);
-    EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-    if (!eglInitialize(display, NULL, NULL) || !eglBindAPI(EGL_OPENGL_API))
+    if (!context())
         return 77;
-    EGLint wanted[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT, EGL_NONE};
-    EGLConfig config;
-    EGLint count;
-    if (!eglChooseConfig(display, wanted, &config, 1, &count) || !count)
-        return 77;
-    EGLint args[] = {EGL_CONTEXT_MAJOR_VERSION, 4, EGL_CONTEXT_MINOR_VERSION, 1, EGL_NONE};
-    EGLContext context = eglCreateContext(display, config, EGL_NO_CONTEXT, args);
-    if (!context || !eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context))
-        return 77;
-    error = (void *)eglGetProcAddress("glGetError");
-    readTexture = (void *)eglGetProcAddress("glGetTextureImage");
-    clear = (void *)eglGetProcAddress("glClearTexImage");
-    deleteArrays = (void *)eglGetProcAddress("glDeleteVertexArrays");
-    attribute = (void *)eglGetProcAddress("glVertexAttribIPointer");
-    hz_setup(eglGetProcAddress, load, report, argv[1]);
+    error = (void *)proc("glGetError");
+    bindTexture = (void *)proc("glBindTexture");
+    texSubImage = (void *)proc("glTexSubImage2D");
+    getTexImage = (void *)proc("glGetTexImage");
+    deleteArrays = (void *)proc("glDeleteVertexArrays");
+    attribute = (void *)proc("glVertexAttribIPointer");
+    hz_setup(proc, load, report, argv[1]);
     assert(hz.available == 1);
     HpPlace here = {.known = 1, .ready = 1, .visit = 1, .name = "solo-one"};
     hz_place(&here);
@@ -178,11 +233,12 @@ int main(int argc, char **argv)
     assert(vertex);
     glAttachShader(fixture, vertex);
     glLinkProgram(fixture);
-    PFNGLTEXTURESTORAGE3DPROC storage = (void *)eglGetProcAddress("glTextureStorage3D");
+    static unsigned char white[32 * 32 * 4];
+    memset(white, 255, sizeof white);
     glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &atlas);
-    storage(atlas, 1, GL_RGBA8, 32, 32, 1);
-    const unsigned white = 0xffffffff;
-    clear(atlas, 0, GL_RGBA, GL_UNSIGNED_BYTE, &white);
+    bindTexture(GL_TEXTURE_2D_ARRAY, atlas);
+    ((PFNGLTEXIMAGE3DPROC)proc("glTexImage3D"))(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, 32, 32, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, white);
+    ((PFNGLTEXPARAMETERIPROC)proc("glTexParameteri"))(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_LEVEL, 0);
     ground(0, 8, 32);
     ground(1, 4, 16); // the same chunk after an edit
     ground(2, 8, 31);
@@ -206,7 +262,7 @@ int main(int argc, char **argv)
     glTextureStorage2D(depth, 1, GL_R32F, W, H);
     glBindTextureUnit(2, depth);
     float one = 1, zero = 0;
-    clear(depth, 0, GL_RED, GL_FLOAT, &one);
+    clear(depth, W, H, GL_RED, GL_FLOAT, &one);
     glViewport(0, 0, W, H);
 
     // Many chunks in one frame: each mesh is recorded once, also when it comes without its start.
@@ -281,9 +337,9 @@ int main(int argc, char **argv)
     assert(glIsEnabled(GL_CULL_FACE) && glIsEnabledi(GL_SCISSOR_TEST, 0) && glIsEnabledi(GL_BLEND, 0));
 
     // Nothing in front of the scene.
-    clear(depth, 0, GL_RED, GL_FLOAT, &zero);
+    clear(depth, W, H, GL_RED, GL_FLOAT, &zero);
     assert(render() && count_pixels() == 0);
-    clear(depth, 0, GL_RED, GL_FLOAT, &one);
+    clear(depth, W, H, GL_RED, GL_FLOAT, &one);
 
     // The fog may move out to the end of the known terrain, about 600 blocks away.
     for (int i = 0; i < 200; i++)
@@ -341,19 +397,19 @@ int main(int argc, char **argv)
     glTextureStorage2D(windowTexture, 1, GL_RGBA8, CW, CH);
     glNamedFramebufferTexture(window, GL_COLOR_ATTACHMENT0, windowTexture, 0);
     const unsigned blue = 0xffff0000;
-    clear(windowTexture, 0, GL_RGBA, GL_UNSIGNED_BYTE, &blue);
+    clear(windowTexture, CW, CH, GL_RGBA, GL_UNSIGNED_BYTE, &blue);
     glGetIntegeri_v(GL_TEXTURE_BINDING_2D, 1, &bound);
-    clear(depth, 0, GL_RED, GL_FLOAT, &zero);
+    clear(depth, W, H, GL_RED, GL_FLOAT, &zero);
     for (int i = 0; i < 3; i++) {
         render();
-        clear(windowTexture, 0, GL_RGBA, GL_UNSIGNED_BYTE, &blue);
+        clear(windowTexture, CW, CH, GL_RGBA, GL_UNSIGNED_BYTE, &blue);
         assert(hz_compare(window, frame - 1, scene, CW, CH, 96, 4096) && !error());
     }
     glGetIntegeri_v(GL_TEXTURE_BINDING_2D, 1, &after);
     glGetIntegerv(GL_VIEWPORT, port);
     assert(after == bound && port[2] == W && port[3] == H);
     assert(glIsEnabled(GL_CULL_FACE) && glIsEnabledi(GL_SCISSOR_TEST, 0) && glIsEnabledi(GL_BLEND, 0));
-    readTexture(windowTexture, 0, GL_RGBA, GL_UNSIGNED_BYTE, sizeof view_, view_);
+    readTexture(windowTexture, GL_UNSIGNED_BYTE, view_);
     int game = 0, cache = 0, map = 0;
     for (int i = 0; i < CH; i++)
         for (int j = 0; j < CW; j++) {
@@ -375,7 +431,7 @@ int main(int argc, char **argv)
     assert(game > 30000 && cache > 5000 && map > 1000);
 
     // The session slot starts empty every time.
-    clear(depth, 0, GL_RED, GL_FLOAT, &one);
+    clear(depth, W, H, GL_RED, GL_FLOAT, &one);
     hz_select(1);
     for (int i = 0; i < 60; i++) {
         chunk(0, 0, 1, -9, 0);

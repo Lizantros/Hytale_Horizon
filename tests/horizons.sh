@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # Recording, files, levels and drawing of distant terrain, on made-up chunks and without a window.
+# With HORIZON_GL41=1 the way for OpenGL 4.1 is tried, which macOS always takes.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 mkdir "$stage/files"
-"${CC:-cc}" -std=gnu11 -O2 "$root/tests/horizons.c" "$root"/src/horizon_{world,voxels,place}.c -o "$stage/test" -lEGL -lpthread -lm
+libraries=(-lEGL)
+[[ $(uname) == Darwin ]] && libraries=(-Wno-deprecated-declarations)
+"${CC:-cc}" -std=gnu11 -O2 "-I$root/src/khronos" "$root/tests/horizons.c" "$root"/src/horizon_{world,voxels,place}.c "$root/src/gl41.c" \
+    -o "$stage/test" "${libraries[@]}" -lpthread -lm
 cd "$root/files"
 EGL_PLATFORM=surfaceless "$stage/test" "$stage/files"
