@@ -50,7 +50,7 @@ static void ground(int mesh, int y, int rows)
         static const int corner[4][2] = {{0, 0}, {0, 1}, {1, 1}, {1, 0}}, order[6] = {0, 1, 2, 0, 2, 3};
         for (int k = 0; k < 4; k++)
             v[i * 4 + k] = (HvVertex){.position = {(int16_t)((i % 32 + corner[k][0]) * 512), (int16_t)(y * 512),
-                                                   (int16_t)((i / 32 + corner[k][1]) * 512)},
+                                                   (int16_t)((i / 32 % 32 + corner[k][1]) * 512)},
                                       .uv = {(uint16_t)(corner[k][0] * 32), (uint16_t)(corner[k][1] * 32)},
                                       .normal = 0x80ff80, .tint = 0x0000ff /* red */, .light = 0xff000000u};
         for (int k = 0; k < 6; k++)
@@ -327,6 +327,47 @@ int main(int argc, char **argv)
     assert(hz.atlasReady);
     render();
     before = hz.recorded;
+
+    // Behind a portal: a texture of another size may have the same name.
+    PFNGLDELETETEXTURESPROC deleteTextures = (void *)eglGetProcAddress("glDeleteTextures");
+    GLuint old = atlas;
+    deleteTextures(1, &atlas);
+    glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &atlas);
+    storage(atlas, 1, GL_RGBA8, 32, 64, 2);
+    clear(atlas, 0, GL_RGBA, GL_UNSIGNED_BYTE, &white);
+    printf("texture %u made anew as %u\n", old, atlas);
+    hz.atlas = atlas; // as if it always got the same name
+    hz.atlasNext = 0;
+    for (int i = 0; i < 300 && (hz.atlasH != 64 || !hz.atlasReady); i++) {
+        chunk(0, 0, 1, 0, 0);
+        render();
+        usleep(1000);
+    }
+    assert(hz.atlasH == 64 && hz.atlasPages == 2 && hz.atlasReady && !error());
+    render();
+    before = hz.recorded;
+
+    // What players build can take far more than the land of the game.
+    ground(3, 8, 1300);
+    for (int i = 0; i < 100 && hz.recorded == before; i++) {
+        chunk(3, 5, 9, 5, 0);
+        render();
+        usleep(1000);
+    }
+    assert(hz.recorded == before + 1 && hz.large == 1 && !error());
+    for (int i = 0; i < 100 && (hz.stage[STAGES].fence || hz.stage[STAGES].submitted); i++)
+        render(), usleep(2000);
+    assert(hw_flush(60));
+    hw_lock();
+    int huge = 0;
+    for (HwNode *n = hw_nodes(0); n; n = n->next)
+        if (n->x == 5 && n->y == 9 && n->z == 5)
+            huge = n->data.total;
+    hw_unlock();
+    printf("mesh of %d MB: %d surfels\n", hz.largest >> 20, huge);
+    assert(huge >= 1024);
+    before = hz.recorded;
+
     for (int i = 0; i < 3; i++) {
         chunk(1, 0, 1, -9, 0);
         render();

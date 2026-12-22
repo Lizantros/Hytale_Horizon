@@ -22,7 +22,7 @@ enum { SURFELS, NATIVE, NONE, NODES, COMMANDS, CELLS_MAP, NBUF };
 typedef struct {
     GLuint buffer;
     char *mapped;
-    int used, count, pending, submitted;
+    int size, used, count, pending, submitted;
     GLsync fence;
     struct {
         int x, y, z, kind, vertices, indices, vertexAt, indexAt, last;
@@ -345,6 +345,7 @@ void hz_setup(HzProc (*get)(const char *), char *(*read)(const char *, size_t *)
         glCreateBuffers(1, &hz.stage[i].buffer);
         glNamedBufferStorage(hz.stage[i].buffer, STAGE_BYTES, NULL, flags | GL_CLIENT_STORAGE_BIT);
         hz.stage[i].mapped = glMapNamedBufferRange(hz.stage[i].buffer, 0, STAGE_BYTES, flags);
+        hz.stage[i].size = STAGE_BYTES;
         if (!hz.stage[i].mapped) {
             log("horizons: cannot map the transfer buffers");
             return;
@@ -528,7 +529,7 @@ static void read_atlas(GLuint texture)
 // Hands the batches the GPU has copied to the worker, and frees those it is done with.
 static void poll_stages(void)
 {
-    for (int i = 0; i < STAGES; i++) {
+    for (int i = 0; i <= STAGES; i++) {
         Stage *s = &hz.stage[i];
         if (s->fence) {
             GLenum state = glClientWaitSync(s->fence, 0, 0);
@@ -559,6 +560,22 @@ static void close_stage(void)
     if (s->count)
         s->fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
     hz.stageAt = -1;
+}
+
+static int fits(Stage *s, int bytes)
+{
+    if (s->size >= bytes)
+        return 1;
+    int size = STAGE_BYTES;
+    while (size < bytes)
+        size += size / 2;
+    const GLbitfield flags = GL_MAP_READ_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
+    glDeleteBuffers(1, &s->buffer);
+    glCreateBuffers(1, &s->buffer);
+    glNamedBufferStorage(s->buffer, size, NULL, flags | GL_CLIENT_STORAGE_BIT);
+    s->mapped = glMapNamedBufferRange(s->buffer, 0, size, flags);
+    s->size = s->mapped ? size : 0;
+    return s->mapped != NULL;
 }
 
 // Copies the mesh of the current vertex array. Returns 0 to try again in a later frame.
@@ -595,9 +612,18 @@ static int record(int x, int y, int z, int kind, int count, int last)
     glGetNamedBufferParameteriv(buffer[0], GL_BUFFER_SIZE, &bytes);
     glGetNamedBufferParameteriv(elements, GL_BUFFER_SIZE, &indexBytes);
     int wanted = count * 4;
-    if (!elements || bytes <= 0 || wanted > indexBytes || bytes > STAGE_BYTES - wanted - 32)
+    if (!elements || bytes <= 0 || wanted > indexBytes || bytes > BIG - wanted - 32)
         return 1;
-    if (bytes + wanted + 32 > STAGE_BYTES - s->used)
+    if (bytes + wanted + 32 > STAGE_BYTES) {
+        // What players build on servers can take many times more than the land of the game.
+        s = &hz.stage[STAGES];
+        if (s->fence || s->submitted || !fits(s, bytes + wanted + 32))
+            return 0;
+        hz.large++;
+        if (hz.largest < bytes + wanted)
+            hz.largest = bytes + wanted;
+    }
+    if (bytes + wanted + 32 > s->size - s->used)
         return 0;
     int vertexAt = s->used, indexAt = vertexAt + ((bytes + 15) & ~15);
     glCopyNamedBufferSubData(buffer[0], s->buffer, 0, vertexAt, bytes);
@@ -613,6 +639,8 @@ static int record(int x, int y, int z, int kind, int count, int last)
     s->mesh[s->count].indexAt = indexAt;
     s->mesh[s->count].last = last;
     s->count++;
+    if (s == &hz.stage[STAGES])
+        s->fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
     hz.recorded++;
     return 1;
 }
@@ -657,7 +685,7 @@ void hz_mesh(int frame, int kind, const float *scene, const float *model, unsign
     if (!hz.atlasReady)
         return;
     // Hytale leaves out the first indices of a mesh when it is far (plants): take them all.
-    if (offset > (size_t)STAGE_BYTES)
+    if (offset > (size_t)BIG)
         return;
     count += (int)(offset / 4);
     // A chunk can have several transparent meshes. They are told apart by their size.
@@ -760,7 +788,7 @@ static void restart(const char *known)
     memset(hz.reach, 0, sizeof hz.reach);
     memset(hz.reachTarget, 0, sizeof hz.reachTarget);
     // What is still being copied belongs to the slot before.
-    for (int i = 0; i < STAGES; i++) {
+    for (int i = 0; i <= STAGES; i++) {
         if (hz.stage[i].fence)
             glDeleteSync(hz.stage[i].fence);
         hz.stage[i].fence = NULL;
