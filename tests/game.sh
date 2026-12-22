@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Runs the stand-in for the game with the built mod in a hidden screen (gamescope), once without
+# Vulkan, once with Reflex and once with frame generation. The last two need an NVIDIA card.
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
+"${CC:-cc}" -std=gnu11 -O2 "$root/tests/game.c" -o "$stage/game" -ldl -lm
+cp "$root/build/libhorizon.so" "$stage/libSDL3.so"
+cp -L "${SDL3:-/usr/lib/libSDL3.so.0}" "$stage/libSDL3.horizon-original.so"
+result=0
+run() { # name, driver, settings
+    local mod=$stage/$1
+    mkdir "$mod"
+    cp -r "$root/files" "$mod/files" # a copy: terrain is saved beside it
+    printf '%s\n' "${@:3}" > "$mod/settings.txt"
+    echo "== $1"
+    local card=()
+    if [[ $1 != plain && $1 != off ]]; then
+        card=(__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only
+              __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json)
+    fi
+    HORIZON_DIR=$mod timeout 60 gamescope --backend headless --expose-wayland -W 1280 -H 720 -r 120 -- \
+        env "${card[@]}" SDL_VIDEO_DRIVER="$2" "$stage/game" "$stage/libSDL3.so" "${SECONDS_EACH:-8}" > "$mod/out" 2> "$mod/err" || true
+    grep -vE '^\[gamescope\]' "$mod/out" | tail -6
+    cp "$mod/horizon.log" "${LOGS:-$stage}/$1.log" 2>/dev/null || echo 'no log'
+    if ! grep -q '^PASS' "$mod/out"; then tail -5 "$mod/err"; result=1; fi
+    if [[ -n ${WANT:-} ]] && ! grep -q -- "$WANT" "$mod/horizon.log"; then echo "missing in the log: $WANT"; result=1; fi
+}
+want=${1:-all}
+# On Wayland the mod needs subsurfaces, which gamescope does not have: that way is only tried in the game.
+[[ $want == all || $want == plain ]] && run plain x11 'counter = 1'
+[[ $want == all || $want == reflex ]] && WANT='1 shown for each, Reflex$' run reflex x11 'reflex = 2'
+[[ $want == all || $want == generation ]] && WANT='3 shown for each, Reflex + DLSS$' run generation x11 'frame_generation = 2'
+[[ $want == all || $want == two ]] && WANT='2 shown for each, Reflex + DLSS$' run two x11 'frame_generation = 1'
+[[ $want == all || $want == off ]] && NO_TERRAIN=1 run off x11 'terrain = 0'
+exit $result
