@@ -6,7 +6,7 @@
 #include <string.h>
 #include "gl41.h"
 
-enum { BUFFER_UNIT = 33, SLOTS = 4, LOCATIONS = 8, DECLARED = 12, SHADERS = 16, PROGRAMS = 8, MAPPED = 16, VIEWS = 16 };
+enum { BUFFER_UNIT = 33, SLOTS = 4, LOCATIONS = 9, DECLARED = 12, SHADERS = 16, PROGRAMS = 8, MAPPED = 16, VIEWS = 16 };
 
 #define REAL(X)                                                                                                    \
     X(ActiveTexture, PFNGLACTIVETEXTUREPROC) X(AttachShader, PFNGLATTACHSHADERPROC) X(BindBuffer, PFNGLBINDBUFFERPROC) \
@@ -16,7 +16,7 @@ enum { BUFFER_UNIT = 33, SLOTS = 4, LOCATIONS = 8, DECLARED = 12, SHADERS = 16, 
     X(BufferData, PFNGLBUFFERDATAPROC) X(BufferSubData, PFNGLBUFFERSUBDATAPROC)                                    \
     X(CheckFramebufferStatus, PFNGLCHECKFRAMEBUFFERSTATUSPROC) X(CopyBufferSubData, PFNGLCOPYBUFFERSUBDATAPROC)    \
     X(DeleteBuffers, PFNGLDELETEBUFFERSPROC) X(DeleteTextures, PFNGLDELETETEXTURESPROC)                            \
-    X(DrawArrays, PFNGLDRAWARRAYSPROC) X(EnableVertexAttribArray, PFNGLENABLEVERTEXATTRIBARRAYPROC)                \
+    X(DrawArrays, PFNGLDRAWARRAYSPROC)                \
     X(FramebufferTexture2D, PFNGLFRAMEBUFFERTEXTURE2DPROC) X(FramebufferTextureLayer, PFNGLFRAMEBUFFERTEXTURELAYERPROC) \
     X(GenBuffers, PFNGLGENBUFFERSPROC) X(GenFramebuffers, PFNGLGENFRAMEBUFFERSPROC) X(GenTextures, PFNGLGENTEXTURESPROC) \
     X(GenVertexArrays, PFNGLGENVERTEXARRAYSPROC) X(GetBufferParameteriv, PFNGLGETBUFFERPARAMETERIVPROC)            \
@@ -26,7 +26,8 @@ enum { BUFFER_UNIT = 33, SLOTS = 4, LOCATIONS = 8, DECLARED = 12, SHADERS = 16, 
     X(GetUniformLocation, PFNGLGETUNIFORMLOCATIONPROC) X(LinkProgram, PFNGLLINKPROGRAMPROC)                        \
     X(ProgramUniform1i, PFNGLPROGRAMUNIFORM1IPROC) X(ReadPixels, PFNGLREADPIXELSPROC)                              \
     X(ShaderSource, PFNGLSHADERSOURCEPROC) X(TexBuffer, PFNGLTEXBUFFERPROC) X(TexImage2D, PFNGLTEXIMAGE2DPROC)     \
-    X(TexParameteri, PFNGLTEXPARAMETERIPROC) X(Uniform1i, PFNGLUNIFORM1IPROC) X(Uniform2f, PFNGLUNIFORM2FPROC)     \
+    X(TexParameteri, PFNGLTEXPARAMETERIPROC) X(Uniform1f, PFNGLUNIFORM1FPROC) X(Uniform1fv, PFNGLUNIFORM1FVPROC) X(Uniform1i, PFNGLUNIFORM1IPROC) \
+    X(Uniform2f, PFNGLUNIFORM2FPROC)     \
     X(Uniform2i, PFNGLUNIFORM2IPROC) X(Uniform3f, PFNGLUNIFORM3FPROC) X(Uniform4i, PFNGLUNIFORM4IPROC)             \
     X(Uniform4iv, PFNGLUNIFORM4IVPROC) X(UniformMatrix4fv, PFNGLUNIFORMMATRIX4FVPROC) X(UseProgram, PFNGLUSEPROGRAMPROC)
 #define DECLARE(name, type) static type r_gl##name;
@@ -301,14 +302,8 @@ static void APIENTRY e_glBlitNamedFramebuffer(GLuint from, GLuint to, GLint a, G
 }
 
 // ---- Vertex arrays: the node comes in a uniform, so its array stays empty
-
-static void APIENTRY e_glEnableVertexArrayAttrib(GLuint array, GLuint index)
-{
-    GLint before = integer(GL_VERTEX_ARRAY_BINDING);
-    r_glBindVertexArray(array);
-    r_glEnableVertexAttribArray(index);
-    r_glBindVertexArray((GLuint)before);
-}
+// (an enabled one without a buffer is an error on macOS).
+static void APIENTRY e_glEnableVertexArrayAttrib(GLuint a, GLuint b) { (void)a; (void)b; }
 static void APIENTRY e_glVertexArrayVertexBuffer(GLuint a, GLuint b, GLuint c, GLintptr d, GLsizei e) { (void)a; (void)b; (void)c; (void)d; (void)e; }
 static void APIENTRY e_glVertexArrayAttribIFormat(GLuint a, GLuint b, GLint c, GLenum d, GLuint e) { (void)a; (void)b; (void)c; (void)d; (void)e; }
 static void APIENTRY e_glVertexArrayAttribBinding(GLuint a, GLuint b, GLuint c) { (void)a; (void)b; (void)c; }
@@ -324,9 +319,11 @@ static int number_after(const char *text, const char *end, const char *word)
     return at && at < end ? atoi(at + strlen(word)) : -1;
 }
 
-// The name of what is declared at the end of a line, without its ; or []
+// The name of what is declared at the end of a line, without its ; or [32]
 static void name_of(char *out, size_t size, const char *from, const char *end)
 {
+    const char *bracket = memchr(from, '[', (size_t)(end - from));
+    if (bracket) end = bracket;
     while (end > from && !strchr("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_", end[-1])) end--;
     const char *start = end;
     while (start > from && strchr("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_", start[-1])) start--;
@@ -458,6 +455,8 @@ static void APIENTRY e_glUseProgram(GLuint id)
 }
 static GLint place(GLint at) { return gl.used ? at >= 0 && at < LOCATIONS ? gl.used->at[at] : -1 : at; }
 static void APIENTRY e_glUniform1i(GLint at, GLint a) { r_glUniform1i(place(at), a); }
+static void APIENTRY e_glUniform1f(GLint at, GLfloat a) { r_glUniform1f(place(at), a); }
+static void APIENTRY e_glUniform1fv(GLint at, GLsizei count, const GLfloat *v) { r_glUniform1fv(place(at), count, v); }
 static void APIENTRY e_glUniform2i(GLint at, GLint a, GLint b) { r_glUniform2i(place(at), a, b); }
 static void APIENTRY e_glUniform2f(GLint at, GLfloat a, GLfloat b) { r_glUniform2f(place(at), a, b); }
 static void APIENTRY e_glUniform3f(GLint at, GLfloat a, GLfloat b, GLfloat c) { r_glUniform3f(place(at), a, b, c); }
@@ -543,7 +542,7 @@ GlProc gl41_proc(const char *name)
         E(glGetTextureLevelParameteriv), E(glGetTextureSubImage), E(glNamedFramebufferTexture), E(glCheckNamedFramebufferStatus),
         E(glBlitNamedFramebuffer), E(glEnableVertexArrayAttrib), E(glVertexArrayVertexBuffer), E(glVertexArrayAttribIFormat),
         E(glVertexArrayAttribBinding), E(glVertexArrayBindingDivisor), E(glMultiDrawArraysIndirect), E(glMemoryBarrier), E(glShaderSource),
-        E(glAttachShader), E(glLinkProgram), E(glUseProgram), E(glUniform1i), E(glUniform2i), E(glUniform2f), E(glUniform3f),
+        E(glAttachShader), E(glLinkProgram), E(glUseProgram), E(glUniform1f), E(glUniform1fv), E(glUniform1i), E(glUniform2i), E(glUniform2f), E(glUniform3f),
         E(glUniform4i), E(glUniformMatrix4fv), E(glDrawArrays)};
 #undef E
     if (gl.state == 2) {

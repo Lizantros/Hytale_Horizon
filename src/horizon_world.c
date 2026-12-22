@@ -33,6 +33,7 @@ typedef struct {
     double changed;
 } Block;
 
+enum { HW_REFUSED = 1024 };
 static struct {
     pthread_mutex_t lock; // the nodes, for whoever does not own them; the queue; the focus
     pthread_cond_t wake;
@@ -58,6 +59,8 @@ static struct {
     int blockCount, blockCapacity;
     HwNode **rebuild[HW_LEVELS];
     int rebuildCount[HW_LEVELS], rebuildCapacity[HW_LEVELS];
+    HwJob refused[HW_REFUSED];
+    int refusedCount;
 } hw = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER};
 
 static double seconds(void)
@@ -434,9 +437,16 @@ static void take(HwJob *job)
     HvNode fresh, merged;
     HvMesh mesh[HV_MESHES] = {{0}};
     mesh[job->kind] = job->mesh;
-    int ok = hv_chunk(&fresh, mesh, &hw.atlas);
+    int ok = hv_chunk(&fresh, mesh, &hw.atlas, !job->last);
     __atomic_fetch_sub(job->pending, 1, __ATOMIC_ACQ_REL);
-    if (!ok)
+    if (!ok) {
+        pthread_mutex_lock(&hw.lock);
+        if (hw.refusedCount < HW_REFUSED)
+            hw.refused[hw.refusedCount++] = *job;
+        pthread_mutex_unlock(&hw.lock);
+        return;
+    }
+    if (job->last && !fresh.total && n && n->data.total) // nothing to see: keep what is known
         return;
     if (hw.candidates && job->kind == HV_MESH_BLOCKS && !n)
         compare(job, &fresh);
@@ -655,6 +665,17 @@ static void *work(void *unused)
 
 // ---- Interface
 
+int hw_refused(HwJob *out)
+{
+    if (!hw_try_lock())
+        return 0;
+    int any = hw.refusedCount > 0;
+    if (any)
+        *out = hw.refused[--hw.refusedCount];
+    hw_unlock();
+    return any;
+}
+
 void hw_lock(void) { pthread_mutex_lock(&hw.lock); }
 int hw_try_lock(void) { return pthread_mutex_trylock(&hw.lock) == 0; }
 void hw_unlock(void) { pthread_mutex_unlock(&hw.lock); }
@@ -693,7 +714,7 @@ void hw_start(const char *directory, int fresh, char (*candidate)[4200], int can
     mkdir(hw.path, 0755);
     if (fresh)
         clear_folder();
-    hw.quit = hw.focused = hw.discard = hw.compared = 0;
+    hw.quit = hw.focused = hw.discard = hw.compared = hw.refusedCount = 0;
     memset(hw.same, 0, sizeof hw.same);
     memset(hw.different, 0, sizeof hw.different);
     hw.match = -1;

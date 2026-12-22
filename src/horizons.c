@@ -13,25 +13,27 @@
 
 __attribute__((used)) static const char marker[] = "HYTALE_HORIZON_V1";
 
-enum { POOL = 12 << 20, GRAIN = 64, MAX_DRAWS = 8192, STAGES = 6, STAGE_BYTES = 4 << 20, STAGE_MESHES = 64,
+enum { BIG = 96 << 20, TRIES_BLANK = 4, // the largest mesh, in bytes; tries for one without textures
+       POOL = 12 << 20, GRAIN = 64, MAX_DRAWS = 8192, STAGES = 6, STAGE_BYTES = 4 << 20, STAGE_MESHES = 64,
        MAP = 2048, WINDOW = 256, MASK = 64, MASK_HIGH = 32 }; // surfels; surfels; nodes; in flight; bytes; meshes;
                                                               // cells; chunks; chunks; chunks upwards
+#define FADE 0.7f // of the way to the end of the game's terrain, where it begins to turn into the distant one
 enum { SURFELS, NATIVE, NONE, NODES, COMMANDS, CELLS_MAP, NBUF };
 
 // Meshes on their way from the game's buffers to the worker, one batch a frame.
 typedef struct {
     GLuint buffer;
     char *mapped;
-    int used, count, pending, submitted;
+    int size, used, count, pending, submitted;
     GLsync fence;
     struct {
-        int x, y, z, kind, vertices, indices, vertexAt, indexAt;
+        int x, y, z, kind, vertices, indices, vertexAt, indexAt, last;
     } mesh[STAGE_MESHES];
 } Stage;
 
 // What was last recorded of each chunk mesh, to notice changes.
 typedef struct {
-    int x, y, z, kind, count, frame, used; // used: last drawn, 0 = free
+    int x, y, z, kind, count, frame, used, blank; // used: last drawn, 0 = free; blank: tries without textures
 } Seen;
 
 static struct {
@@ -41,7 +43,10 @@ static struct {
     GLuint shot, shotFbo;
     int shotW, shotH;
     float reach[HZ_SECTORS];
-    Stage stage[STAGES];
+    // The farthest chunk drawn by the game for each direction: in this frame, eased, and the least of neighbours.
+    float farthest[HZ_SECTORS], end[HZ_SECTORS], edge[HZ_SECTORS], nearestEdge;
+    Stage stage[STAGES + 1]; // the last one for a single mesh too large for the others
+    int large, refused, largest; // so far in this world
     int stageAt; // being filled this frame, -1 none
     Seen seen[1 << 15];
     int recorded;
@@ -134,6 +139,8 @@ static struct {
     X(glShaderSource, PFNGLSHADERSOURCEPROC)                                                                      \
     X(glTextureStorage2D, PFNGLTEXTURESTORAGE2DPROC)                                                              \
     X(glUniform1i, PFNGLUNIFORM1IPROC)                                                                            \
+    X(glUniform1f, PFNGLUNIFORM1FPROC)                                                                            \
+    X(glUniform1fv, PFNGLUNIFORM1FVPROC)                                                                          \
     X(glUniform2i, PFNGLUNIFORM2IPROC)                                                                            \
     X(glUniform2f, PFNGLUNIFORM2FPROC)                                                                            \
     X(glUniform4i, PFNGLUNIFORM4IPROC)                                                                            \
@@ -354,6 +361,7 @@ void hz_setup(HzProc (*get)(const char *), char *(*read)(const char *, size_t *)
         glCreateBuffers(1, &hz.stage[i].buffer);
         glNamedBufferStorage(hz.stage[i].buffer, STAGE_BYTES, NULL, flags | GL_CLIENT_STORAGE_BIT);
         hz.stage[i].mapped = glMapNamedBufferRange(hz.stage[i].buffer, 0, STAGE_BYTES, flags);
+        hz.stage[i].size = STAGE_BYTES;
         if (!hz.stage[i].mapped) {
             log("horizons: cannot map the transfer buffers");
             return;
@@ -429,11 +437,17 @@ static Seen *seen(int x, int y, int z, int kind)
 // they are read again later, and everything is recorded anew if they changed.
 static void read_atlas(GLuint texture)
 {
-    if (texture != hz.atlas) {
-        GLint w = 0, h = 0, pages = 0;
+    if (texture == hz.atlas && !hz.atlasFence && hz.frame < hz.atlasNext)
+        return;
+    GLint w = hz.atlasW, h = hz.atlasH, pages = hz.atlasPages;
+    if (texture != hz.atlas || !hz.atlasFence) {
+        // Behind a portal or on another server the game may make its texture anew, with another
+        // size but the same name.
         glGetTextureLevelParameteriv(texture, 0, GL_TEXTURE_WIDTH, &w);
         glGetTextureLevelParameteriv(texture, 0, GL_TEXTURE_HEIGHT, &h);
         glGetTextureLevelParameteriv(texture, 0, GL_TEXTURE_DEPTH, &pages);
+    }
+    if (texture != hz.atlas || w != hz.atlasW || h != hz.atlasH || pages != hz.atlasPages) {
         if (w < 32 || h < 32 || w > 16384 || h > 16384 || pages < 1 || pages > 16)
             return;
         if (hz.atlasFence)
@@ -465,12 +479,18 @@ static void read_atlas(GLuint texture)
         glGetIntegerv(GL_PACK_SKIP_ROWS, &skip[1]);
         glGetIntegerv(GL_PACK_SKIP_IMAGES, &images);
         glGetIntegerv(GL_PACK_ALIGNMENT, &alignment);
-        if (row || rows || images || skip[0] || skip[1] || alignment > 4)
-            return; // the game is in the middle of something
+        static const GLenum pack[] = {GL_PACK_ROW_LENGTH, GL_PACK_IMAGE_HEIGHT, GL_PACK_SKIP_PIXELS, GL_PACK_SKIP_ROWS, GL_PACK_SKIP_IMAGES};
+        const GLint before[] = {row, rows, skip[0], skip[1], images};
+        for (int i = 0; i < 5; i++)
+            glPixelStorei(pack[i], 0);
+        glPixelStorei(GL_PACK_ALIGNMENT, 4);
         glBindBuffer(GL_PIXEL_PACK_BUFFER, hz.atlasBuffer);
         glGetTextureSubImage(hz.atlas, 0, 0, 0, hz.atlasPage, hz.atlasW, hz.atlasH, 1, GL_RGBA, GL_UNSIGNED_BYTE,
                              hz.atlasW * hz.atlasH * 4, NULL);
         glBindBuffer(GL_PIXEL_PACK_BUFFER, buffer);
+        for (int i = 0; i < 5; i++)
+            glPixelStorei(pack[i], before[i]);
+        glPixelStorei(GL_PACK_ALIGNMENT, alignment);
         hz.atlasFence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
         return;
     }
@@ -527,7 +547,7 @@ static void read_atlas(GLuint texture)
 // Hands the batches the GPU has copied to the worker, and frees those it is done with.
 static void poll_stages(void)
 {
-    for (int i = 0; i < STAGES; i++) {
+    for (int i = 0; i <= STAGES; i++) {
         Stage *s = &hz.stage[i];
         if (s->fence) {
             GLenum state = glClientWaitSync(s->fence, 0, 0);
@@ -538,7 +558,7 @@ static void poll_stages(void)
             gl41_fetch(s->buffer, s->used);
             __atomic_store_n(&s->pending, state == GL_WAIT_FAILED ? 0 : s->count, __ATOMIC_RELEASE);
             for (int k = 0; state != GL_WAIT_FAILED && k < s->count; k++) {
-                HwJob job = {.x = s->mesh[k].x, .y = s->mesh[k].y, .z = s->mesh[k].z, .kind = s->mesh[k].kind,
+                HwJob job = {.x = s->mesh[k].x, .y = s->mesh[k].y, .z = s->mesh[k].z, .kind = s->mesh[k].kind, .last = s->mesh[k].last,
                              .pending = &s->pending};
                 job.mesh = (HvMesh){(const HvVertex *)(s->mapped + s->mesh[k].vertexAt),
                                     (const uint32_t *)(s->mapped + s->mesh[k].indexAt), s->mesh[k].vertices, s->mesh[k].indices};
@@ -561,8 +581,24 @@ static void close_stage(void)
     hz.stageAt = -1;
 }
 
+static int fits(Stage *s, int bytes)
+{
+    if (s->size >= bytes)
+        return 1;
+    int size = STAGE_BYTES;
+    while (size < bytes)
+        size += size / 2;
+    const GLbitfield flags = GL_MAP_READ_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
+    glDeleteBuffers(1, &s->buffer);
+    glCreateBuffers(1, &s->buffer);
+    glNamedBufferStorage(s->buffer, size, NULL, flags | GL_CLIENT_STORAGE_BIT);
+    s->mapped = glMapNamedBufferRange(s->buffer, 0, size, flags);
+    s->size = s->mapped ? size : 0;
+    return s->mapped != NULL;
+}
+
 // Copies the mesh of the current vertex array. Returns 0 to try again in a later frame.
-static int record(int x, int y, int z, int kind, int count)
+static int record(int x, int y, int z, int kind, int count, int last)
 {
     if (hz.stageAt < 0)
         for (int i = 0; i < STAGES && hz.stageAt < 0; i++)
@@ -595,9 +631,18 @@ static int record(int x, int y, int z, int kind, int count)
     glGetNamedBufferParameteriv(buffer[0], GL_BUFFER_SIZE, &bytes);
     glGetNamedBufferParameteriv(elements, GL_BUFFER_SIZE, &indexBytes);
     int wanted = count * 4;
-    if (!elements || bytes <= 0 || wanted > indexBytes || bytes > STAGE_BYTES - wanted - 32)
+    if (!elements || bytes <= 0 || wanted > indexBytes || bytes > BIG - wanted - 32)
         return 1;
-    if (bytes + wanted + 32 > STAGE_BYTES - s->used)
+    if (bytes + wanted + 32 > STAGE_BYTES) {
+        // What players build on servers can take many times more than the land of the game.
+        s = &hz.stage[STAGES];
+        if (s->fence || s->submitted || !fits(s, bytes + wanted + 32))
+            return 0;
+        hz.large++;
+        if (hz.largest < bytes + wanted)
+            hz.largest = bytes + wanted;
+    }
+    if (bytes + wanted + 32 > s->size - s->used)
         return 0;
     int vertexAt = s->used, indexAt = vertexAt + ((bytes + 15) & ~15);
     glCopyNamedBufferSubData(buffer[0], s->buffer, 0, vertexAt, bytes);
@@ -611,7 +656,10 @@ static int record(int x, int y, int z, int kind, int count)
     s->mesh[s->count].indices = count;
     s->mesh[s->count].vertexAt = vertexAt;
     s->mesh[s->count].indexAt = indexAt;
+    s->mesh[s->count].last = last;
     s->count++;
+    if (s == &hz.stage[STAGES])
+        s->fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
     hz.recorded++;
     return 1;
 }
@@ -627,6 +675,18 @@ void hz_mesh(int frame, int kind, const float *scene, const float *model, unsign
         memset(hz.models, 0, sizeof hz.models);
         poll_stages();
         read_atlas(atlas);
+        // Meshes whose textures had not come: again a little later, the last time as they are.
+        for (HwJob job; hw_refused(&job);) {
+            Seen *s = seen(job.x, job.y, job.z, job.kind == HV_MESH_FLUIDS ? job.kind + job.mesh.indexCount * 4 : job.kind);
+            if (!s)
+                continue;
+            hz.refused++;
+            s->blank++;
+            s->count = -1;
+            s->frame = frame + 100 * s->blank;
+            if (hz.atlasNext > frame + 60) // look at the textures again at once
+                hz.atlasNext = frame + 60, hz.atlasTries = 0;
+        }
     }
     int chunk[3];
     for (int i = 0; i < 3; i++) {
@@ -639,20 +699,25 @@ void hz_mesh(int frame, int kind, const float *scene, const float *model, unsign
     int bit = mask_bit(chunk[0], chunk[1], chunk[2]);
     if (chunk[1] >= 0 && chunk[1] < MASK_HIGH)
         hz.mask[bit >> 5] |= 1u << (bit & 31);
+    if (kind == HV_MESH_BLOCKS)
+    {
+        float *far = &hz.farthest[(int)(((float)atan2(model[14] + 16, model[12] + 16) / 6.28318531f + 1) * HZ_SECTORS) % HZ_SECTORS];
+        *far = fmaxf(*far, hypotf(model[12] + 16, model[14] + 16));
+    }
     if (kind == HV_MESH_MODELS && chunk[1] >= 0 && chunk[1] < MASK_HIGH)
         hz.models[bit >> 5] |= 1u << (bit & 31);
     if (!hz.atlasReady)
         return;
     // Hytale leaves out the first indices of a mesh when it is far (plants): take them all.
-    if (offset > (size_t)STAGE_BYTES)
+    if (offset > (size_t)BIG)
         return;
     count += (int)(offset / 4);
     // A chunk can have several transparent meshes. They are told apart by their size.
     Seen *s = seen(chunk[0], chunk[1], chunk[2], kind == HV_MESH_FLUIDS ? kind + count * 4 : kind);
     // Edits nearly always change the number of indices. The rest is caught by a slow refresh.
-    if (!s || (s->count == count && frame - s->frame < 1800 + (bit & 511)))
+    if (!s || (s->count == count && frame - s->frame < 1800 + (bit & 511)) || (s->count < 0 && frame < s->frame))
         return;
-    if (record(chunk[0], chunk[1], chunk[2], kind, count)) {
+    if (record(chunk[0], chunk[1], chunk[2], kind, count, s->blank >= TRIES_BLANK)) {
         s->count = count;
         s->frame = frame;
     }
@@ -739,12 +804,17 @@ static void restart(const char *known)
     for (int n; (n = hw_released(r, 64));)
         for (int i = 0; i < n; i++)
             give_back(r[i]);
+    if (hz.large || hz.refused)
+        hz.log("horizons: %d large meshes recorded, up to %d MB, %d came before their textures", hz.large, hz.largest >> 20, hz.refused);
+    hz.large = hz.refused = hz.largest = 0;
     memset(hz.seen, 0, sizeof hz.seen);
     memset(hz.mask, 0, sizeof hz.mask);
     memset(hz.reach, 0, sizeof hz.reach);
+    memset(hz.end, 0, sizeof hz.end);
+    memset(hz.farthest, 0, sizeof hz.farthest);
     memset(hz.reachTarget, 0, sizeof hz.reachTarget);
     // What is still being copied belongs to the slot before.
-    for (int i = 0; i < STAGES; i++) {
+    for (int i = 0; i <= STAGES; i++) {
         if (hz.stage[i].fence)
             glDeleteSync(hz.stage[i].fence);
         hz.stage[i].fence = NULL;
@@ -853,7 +923,8 @@ static void visit(HwNode *n)
     d = sqrtf(d);
     if (d > (float)view.farRadius || !n->data.total)
         return;
-    if (!n->level && !view.all && in_mask(n->x, n->y, n->z)) {
+    float across = hypotf(fabsf(view.eye[0] - lo[0] - side / 2) + side / 2, fabsf(view.eye[2] - lo[2] - side / 2) + side / 2);
+    if (!n->level && !view.all && across < fminf(hz.nearestEdge * FADE, hz.nearestEdge - 48) && in_mask(n->x, n->y, n->z)) {
         n->gpuUsed = hz.lastRender;
         int bit = mask_bit(n->x, n->y, n->z);
         if (n->data.count[HV_LEAF] > 40 && !(hz.models[bit >> 5] >> (bit & 31) & 1) && visible(lo, side)) {
@@ -1051,6 +1122,10 @@ static void draw_view(const float *scene, int depthUnit)
         glColorMaski(0, 0, 0, 0, 0);
         glUseProgram(hz.cover);
         glUniform1i(0, depthUnit);
+        glUniformMatrix4fv(1, 1, GL_FALSE, scene + 96);
+        glUniform3f(5, scene[136], scene[137], scene[138]);
+        glUniform2f(6, scene[145], FADE);
+        glUniform1fv(8, HZ_SECTORS, hz.edge);
         glBindVertexArray(hz.vao);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         glColorMaski(0, 1, 1, 1, 1);
@@ -1062,6 +1137,8 @@ static void draw_view(const float *scene, int depthUnit)
     glUniformMatrix4fv(0, 1, GL_FALSE, scene + 64);
     glUniform3f(4, scene[132] - (float)hz.x, scene[133], scene[134] - (float)hz.z);
     glUniform2i(5, hz.x / 32, hz.z / 32);
+    glUniform1fv(8, HZ_SECTORS, hz.edge);
+    glUniform1f(6, FADE);
     glBindVertexArray(hz.nodeVao);
     if (hz.plain) {
         gl41_draw(view.command, view.node, view.commands);
@@ -1069,6 +1146,25 @@ static void draw_view(const float *scene, int depthUnit)
     }
     glBindBuffer(GL_DRAW_INDIRECT_BUFFER, hz.buf[COMMANDS]);
     glMultiDrawArraysIndirect(GL_TRIANGLES, NULL, view.commands, 0);
+}
+
+// The game's terrain turns into the distant one before it ends, so that nobody sees it end. A wall
+// in front of the camera says nothing about that: come closer only slowly.
+static void update_edge(float nearRadius)
+{
+    for (int i = 0; i < HZ_SECTORS; i++) {
+        if (!hz.farthest[i] && hz.end[i])
+            continue; // not in view
+        float end = fminf(fmaxf(hz.farthest[i], nearRadius * 0.6f), nearRadius * 1.5f);
+        hz.end[i] = hz.end[i] ? hz.end[i] + (end - hz.end[i]) * (end > hz.end[i] ? 0.03f : 0.01f) : end;
+    }
+    memset(hz.farthest, 0, sizeof hz.farthest);
+    hz.nearestEdge = 1e9f;
+    for (int i = 0; i < HZ_SECTORS; i++) {
+        float a = hz.end[(i + HZ_SECTORS - 1) % HZ_SECTORS], b = hz.end[(i + 1) % HZ_SECTORS];
+        hz.edge[i] = fminf(hz.end[i], fminf(a, b));
+        hz.nearestEdge = fminf(hz.nearestEdge, hz.edge[i]);
+    }
 }
 
 unsigned hz_render(int frame, const float *scene, int depthUnit, int nearRadius, int farRadius)
@@ -1105,6 +1201,7 @@ unsigned hz_render(int frame, const float *scene, int depthUnit, int nearRadius,
     save_state(&state);
     int comparing = hz.comparing && frame - hz.comparing <= 2;
     hz.bare = 0;
+    update_edge((float)nearRadius);
     choose(scene, h, nearRadius, farRadius, comparing);
     if (hz.bare && frame % 3000 == 0)
         hz.log("horizons: Hytale leaves out the leaves of %d chunks, the nearest %d blocks away", hz.bare, hz.bareNear);

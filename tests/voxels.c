@@ -46,8 +46,9 @@ int main(void)
                 if (x * x + y * y + z * z < 11 && (x + y * 5 + z * 7 + 300) % 3 == 0) cube(16 + x, 16 + y, 16 + z);
     HvMesh mesh[HV_MESHES] = {{vertex, indices, vertices, count}};
     HvNode node;
-    assert(!hv_chunk(&node, mesh, &none)); // no textures yet: wait, rather than keep black blocks
-    assert(hv_chunk(&node, mesh, &atlas) && node.total == count / 6);
+    assert(!hv_chunk(&node, mesh, &none, 1)); // no textures yet: wait, rather than keep black blocks
+    assert(hv_chunk(&node, mesh, &none, 0) && !node.total); // they never came: invisible
+    assert(hv_chunk(&node, mesh, &atlas, 1) && node.total == count / 6);
     for (int level = 1; level <= 4; level++) {
         const HvNode *part[8] = {&node};
         HvNode up;
@@ -67,7 +68,7 @@ int main(void)
     for (int y = 4; y < 24; y++) cube(13, y, 9);
     mesh[0].vertexCount = vertices;
     mesh[0].indexCount = count;
-    assert(hv_chunk(&node, mesh, &atlas));
+    assert(hv_chunk(&node, mesh, &atlas, 1));
     for (int level = 1; level <= 3; level++) {
         const HvNode *part[8] = {&node};
         HvNode up;
@@ -85,7 +86,7 @@ int main(void)
     cube(12, 8, 12);
     mesh[0].vertexCount = vertices;
     mesh[0].indexCount = count;
-    assert(hv_chunk(&node, mesh, &atlas));
+    assert(hv_chunk(&node, mesh, &atlas, 1));
     const HvNode *part[8] = {&node};
     HvNode up;
     assert(hv_parent(&up, part) && !up.count[HV_LEAF] && up.total > 0);

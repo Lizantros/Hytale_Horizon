@@ -115,7 +115,7 @@ static void ground(int mesh, int y, int rows)
         static const int corner[4][2] = {{0, 0}, {0, 1}, {1, 1}, {1, 0}}, order[6] = {0, 1, 2, 0, 2, 3};
         for (int k = 0; k < 4; k++)
             v[i * 4 + k] = (HvVertex){.position = {(int16_t)((i % 32 + corner[k][0]) * 512), (int16_t)(y * 512),
-                                                   (int16_t)((i / 32 + corner[k][1]) * 512)},
+                                                   (int16_t)((i / 32 % 32 + corner[k][1]) * 512)},
                                       .uv = {(uint16_t)(corner[k][0] * 32), (uint16_t)(corner[k][1] * 32)},
                                       .normal = 0x80ff80, .tint = 0x0000ff /* red */, .light = 0xff000000u};
         for (int k = 0; k < 6; k++)
@@ -200,13 +200,16 @@ static void settle(void)
         assert(render());
 }
 
+// Without the pixels where the game has its own terrain, which this one only fades into.
+#define OWN(pixel) ((pixel)[3] > 0 && !((unsigned)(pixel)[1] & 1u << 22))
+
 static int count_pixels(void)
 {
     readTexture(hz.color, GL_FLOAT, pixels);
     int hits = 0;
     for (int i = 0; i < H; i++)
         for (int j = 0; j < W; j++)
-            hits += pixels[i][j][3] > 0;
+            hits += OWN(pixels[i][j]);
     return hits;
 }
 
@@ -282,6 +285,7 @@ int main(int argc, char **argv)
     // Everything shown by the game is left to it, what it leaves out in a frame is drawn.
     settle();
     int all = count_pixels();
+    printf("%d of %d pixels drawn, error %x\n", all, W * H, error());
     assert(all > W * H / 4);
     for (int i = 0; i < H; i++)
         for (int j = 0; j < W; j++)
@@ -317,8 +321,8 @@ int main(int argc, char **argv)
             float x = (scene[132] + d * nx) / 32, z = (scene[134] + d * (-c - ny * c)) / 32;
             int border = fabsf(x - roundf(x)) < 0.1f || fabsf(z - roundf(z)) < 0.1f;
             int game = fabsf(floorf(x)) < 6 && floorf(z) < -4 && floorf(z) > -14;
-            native += !border && game && !(full[i][j][3] > 0);
-            gaps += !border && !game && !(full[i][j][3] > 0);
+            native += !border && game && !OWN(full[i][j]);
+            gaps += !border && !game && !OWN(full[i][j]);
         }
     printf("from above: %d chunks by the game cover %d pixels, %d gaps around them\n", inside, native, gaps);
     assert(native > 100 && gaps == 0);
@@ -383,6 +387,50 @@ int main(int argc, char **argv)
     assert(hz.atlasReady);
     render();
     before = hz.recorded;
+
+    // Behind a portal: a texture of another size may have the same name.
+    PFNGLDELETETEXTURESPROC deleteTextures = (void *)proc("glDeleteTextures");
+    GLuint old = atlas;
+    deleteTextures(1, &atlas);
+    glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &atlas);
+    static unsigned char taller[32 * 64 * 2 * 4];
+    memset(taller, 255, sizeof taller);
+    bindTexture(GL_TEXTURE_2D_ARRAY, atlas);
+    ((PFNGLTEXIMAGE3DPROC)proc("glTexImage3D"))(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, 32, 64, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, taller);
+    ((PFNGLTEXPARAMETERIPROC)proc("glTexParameteri"))(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_LEVEL, 0);
+    printf("texture %u made anew as %u\n", old, atlas);
+    hz.atlas = atlas; // as if it always got the same name
+    hz.atlasNext = 0;
+    for (int i = 0; i < 300 && (hz.atlasH != 64 || !hz.atlasReady); i++) {
+        chunk(0, 0, 1, 0, 0);
+        render();
+        usleep(1000);
+    }
+    assert(hz.atlasH == 64 && hz.atlasPages == 2 && hz.atlasReady && !error());
+    render();
+    before = hz.recorded;
+
+    // What players build can take far more than the land of the game.
+    ground(3, 8, 1300);
+    for (int i = 0; i < 100 && hz.recorded == before; i++) {
+        chunk(3, 5, 9, 5, 0);
+        render();
+        usleep(1000);
+    }
+    assert(hz.recorded == before + 1 && hz.large == 1 && !error());
+    for (int i = 0; i < 100 && (hz.stage[STAGES].fence || hz.stage[STAGES].submitted); i++)
+        render(), usleep(2000);
+    assert(hw_flush(60));
+    hw_lock();
+    int huge = 0;
+    for (HwNode *n = hw_nodes(0); n; n = n->next)
+        if (n->x == 5 && n->y == 9 && n->z == 5)
+            huge = n->data.total;
+    hw_unlock();
+    printf("mesh of %d MB: %d surfels\n", hz.largest >> 20, huge);
+    assert(huge >= 1024);
+    before = hz.recorded;
+
     for (int i = 0; i < 3; i++) {
         chunk(1, 0, 1, -9, 0);
         render();

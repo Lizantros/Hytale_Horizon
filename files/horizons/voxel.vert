@@ -12,11 +12,20 @@ layout(location=5) uniform ivec2 wrap; // chunk of the world at the corner of th
 flat out vec3 color;
 flat out uint info;   // kind, sky light, detail
 flat out uint seed;
+layout(location=6) uniform float fade; // from this part of the way to its end the game's terrain turns into this one
 flat out vec3 normal; // leaves
+flat out float share; // of this terrain, where the game has its own
 out vec2 uv;
 out float viewDepth;
 
 const vec2 corner[6] = vec2[6](vec2(0),vec2(1,0),vec2(1),vec2(0),vec2(1),vec2(0,1));
+// Where the game's terrain ends, in each direction around the camera.
+layout(location=8) uniform float edge[32];
+float edgeTowards(vec2 way) {
+    float sector = atan(way.y,way.x)*(32.0/6.28318531)+31.5;
+    int first = int(floor(sector));
+    return mix(edge[first&31],edge[(first+1)&31],fract(sector));
+}
 void main() {
     uvec2 s = surfels[gl_VertexID/6];
     ivec3 voxel = ivec3(s.x&31u,(s.x>>5)&31u,(s.x>>10)&31u);
@@ -34,6 +43,14 @@ void main() {
     ivec2 from = abs(chunk.xz-ivec2(floor(eye.xz/32.0)));
     bool hidden = max(from.x,from.y) < 32 && chunk.y >= 0 && chunk.y < 32
         && (native[((chunk.z+wrap.y)&63)*64+((chunk.x+wrap.x)&63)] & (1u<<chunk.y)) != 0u;
+    share = 1.0;
+    if (hidden) {
+        vec2 way = p.xz+scale*0.5;
+        float end = edgeTowards(way);
+        share = smoothstep(min(end*fade,end-48.0),end-24.0,length(way));
+        hidden = share <= 0.0;
+        info |= 1u<<17;
+    }
     if (kind == 6u && s.x>>22 == 1023u) {
         // As wide as what it stands for, and upright, so that those of a trunk make one.
         info |= 1u<<16;
@@ -57,7 +74,9 @@ void main() {
     } else {
         uint face = kind == 7u ? 3u : kind;
         uint axis = face>>1;
-        vec3 local = axis == 0u ? vec3(0,uv.y,uv.x) : axis == 1u ? vec3(uv.x,0,uv.y) : vec3(uv.x,uv.y,0);
+        // Faces overlap by a fraction of a pixel, or pinholes show between them.
+        vec2 at = uv+(uv-0.5)*0.0004*length(p)/scale;
+        vec3 local = axis == 0u ? vec3(0,at.y,at.x) : axis == 1u ? vec3(at.x,0,at.y) : vec3(at.x,at.y,0);
         local[axis] = float(face&1u);
         if (kind == 7u) local.y -= 0.1/scale;
         hidden = hidden || (kind != 7u && ((face&1u) == 1u ? p[axis]+scale > 0.0 : p[axis] < 0.0));

@@ -75,14 +75,22 @@ char *shader_patch(const char *source, int kind, const char *extra)
     if (kind == SHADER_TERRAIN) strcat(before, "#define HORIZON_VERTEX\n");
     strcat(strcat(before, extra), "\n");
 #define AT(place) (int)((place) - source)
-    Edit edit[4] = {{AT(entry), 0, before}};
+    Edit edit[5] = {{AT(entry), 0, before}};
     int edits = 1;
     char *result = NULL;
     if (fogged) {
         const char *fog = strstr(open, fogOld), *miss = lit ? last(open, sky) : NULL; // the branch for the sky
         if (!fog || !strstr(source, "vec4 FogParams;") || (lit && (!miss || miss < fog))) goto done;
         edit[edits++] = (Edit){AT(fog), sizeof fogOld - 1, "FogBackColor.rgb, horizonFog(positionFromCameraWS),"};
-        if (lit) edit[edits++] = (Edit){AT(miss), sizeof sky - 1, "if (!horizonSurface(texCoords, outColor)) discard;"};
+        if (lit) {
+            // At the end of the branch before the one for the sky.
+            const char *end = miss;
+            while (end > fog && strncmp(end, "else", 4)) end--;
+            while (end > fog && *end != '}') end--;
+            if (end == fog) goto done;
+            edit[edits++] = (Edit){AT(end), 0, "    horizonBlend(texCoords, positionFromCameraWS, outColor);\n    "};
+            edit[edits++] = (Edit){AT(miss), sizeof sky - 1, "if (!horizonSurface(texCoords, outColor)) discard;"};
+        }
     } else {
         // Quads far away are the sun and the moon.
         edit[edits++] = (Edit){AT(open) + 1, 0, kind == SHADER_QUAD ? "\n    if (gl_FragCoord.z > 0.9995 && horizonCovers()) discard;\n"

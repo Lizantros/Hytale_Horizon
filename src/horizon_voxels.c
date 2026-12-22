@@ -281,7 +281,7 @@ static void accumulate(Sum *s, const float rgb[3], float sky, float weight)
     s->weight += weight;
 }
 
-int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas)
+int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas, int whole)
 {
     List list = {0};
     uint8_t *solid = calloc(CELLS, 1);
@@ -328,6 +328,8 @@ int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas)
                 }
                 looked++;
                 blank += seen <= 0;
+                if (seen <= 0) // invisible, not black
+                    continue;
                 solid[cell(p[0], p[1], p[2])] = 1;
                 push(&list, p[0], p[1], p[2], face, q.sky, 0, sum, detail(quarter));
                 continue;
@@ -368,7 +370,7 @@ int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas)
     free(solid);
     free(leaf);
     free(model);
-    if (blank * 4 > looked) { // the textures of these blocks have not come yet
+    if (whole && blank * 4 > looked) { // the textures of these blocks have not come yet
         free(list.list);
         return 0;
     }

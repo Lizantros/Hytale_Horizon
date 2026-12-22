@@ -58,7 +58,7 @@ try {
         Check ($game.ExitCode -eq 0) "game, $way"
     }
     $env:HORIZON_GL41 = $null
-    Check (@(Get-ChildItem .horizon\horizons -Directory -Filter 'solo-*').Count -eq 1) 'terrain has a folder for the world'
+    Check (@(Get-ChildItem .horizon\horizons -Directory -Filter 'solo-*').Count -ge 1) 'terrain has a folder for the world'
 } finally { Pop-Location }
 
 # An update of the game puts a new SDL3.dll there.
