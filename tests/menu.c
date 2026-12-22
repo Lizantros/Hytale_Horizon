@@ -29,6 +29,32 @@ static MenuPicture settle(int w, int h)
     for (int i = 0; i < 30; i++) picture = menu_draw(w, h, &facts, now += 0.016);
     return picture;
 }
+#ifdef CANVAS
+// The picture over the same sky, as a PPM file.
+static void save(const char *folder, const char *name, int w, int h)
+{
+    MenuPicture picture = settle(w, h);
+    if (!folder) return;
+    char path[4200];
+    snprintf(path, sizeof path, "%s/%s.ppm", folder, name);
+    FILE *file = fopen(path, "wb");
+    assert(file);
+    fprintf(file, "P6 %d %d 255\n", w, h);
+    static const float stop[4][4] = {{0, 0.38f, 0.6f, 0.84f}, {0.55f, 0.8f, 0.88f, 0.93f}, {0.56f, 0.42f, 0.56f, 0.36f}, {1, 0.24f, 0.38f, 0.2f}};
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            float at = ((float)y + 0.5f) / (float)h, over[4] = {0};
+            int s = at < stop[1][0] ? 0 : at < stop[2][0] ? 1 : 2, px = x - picture.x - (int)picture.shift, py = y - picture.y;
+            if (picture.pixels && px >= 0 && py >= 0 && px < picture.width && py < picture.height)
+                for (int i = 0; i < 4; i++) over[i] = picture.pixels[py * picture.stride + px * 4 + i] * picture.alpha;
+            for (int i = 0; i < 3; i++) {
+                float sky = stop[s][i + 1] + (stop[s + 1][i + 1] - stop[s][i + 1]) * (at - stop[s][0]) / (stop[s + 1][0] - stop[s][0]);
+                fputc((int)(sky * (255 - over[3]) + over[2 - i] + 0.5f), file);
+            }
+        }
+    assert(!fclose(file));
+}
+#else
 static void save(const char *folder, const char *name, int w, int h)
 {
     MenuPicture picture = settle(w, h);
@@ -53,12 +79,17 @@ static void save(const char *folder, const char *name, int w, int h)
     cairo_destroy(to);
     cairo_surface_destroy(image);
 }
+#endif
 
 int main(int argc, char **argv)
 {
     assert(argc > 1 && sizeof(Event) <= 128);
     const char *folder = argc > 2 ? argv[2] : NULL;
+#ifdef _WIN32
+    _putenv_s("HORIZON_DIR", argv[1]);
+#else
     setenv("HORIZON_DIR", argv[1], 1);
+#endif
     enum { HOME = 74, W = 26, CTRL = 224, ESC = 41 };
     unsigned char keys[512] = {[W] = 1};
 

@@ -120,9 +120,14 @@ static int row_last(int which)
     return settingInfo[which].count - 1;
 }
 
+static int works(int row) // on this system
+{
+    return HAS_VULKAN || (rows[row].which != SET_FRAMEGEN && rows[row].which != SET_REFLEX) || rows[row].kind == FACT;
+}
+
 static void change(int row, int by)
 {
-    if (rows[row].kind == FACT) return;
+    if (rows[row].kind == FACT || !works(row)) return;
     int which = rows[row].which, at = row_index(which), last = row_last(which);
     if (rows[row].kind == SWITCH) at = !at;
     else at += by;
@@ -389,6 +394,7 @@ static void panel(double x, double y, double w, double h, double r)
 
 static void font(double size, int weight)
 {
+#ifdef __linux__
     static int tried;
     if (!tried++) {
         // Cairo already uses fontconfig: the font of the mod needs no installation.
@@ -398,6 +404,7 @@ static void font(double size, int weight)
         int (*add)(void *, const unsigned char *) = library ? (int (*)(void *, const unsigned char *))dlsym(library, "FcConfigAppFontAddFile") : NULL;
         if (!add || !add(NULL, (unsigned char *)path)) log_line("menu: using a font of the system");
     }
+#endif
     char variation[16];
     snprintf(variation, sizeof variation, "wght=%d", weight);
     cairo_font_options_t *options = cairo_font_options_create();
@@ -527,7 +534,7 @@ static void draw_row(int row, const MenuFacts *facts)
     if (chosen || over) box(x - 4, y + 4, PANEL_W - 32, ROW - 8, 8, chosen ? AMBER_TINT : WHITE, 1);
     if (chosen) box(x - 4, y + 14, 3.5, ROW - 28, 2, AMBER, 1);
     else if (!over) box(x + 8, y + ROW - 1, PANEL_W - 56, 1, 0, LINE, 0.8);
-    int at = row_index(it->which), last = row_last(it->which);
+    int at = works(row) ? row_index(it->which) : 0, last = works(row) ? row_last(it->which) : 0;
     if (it->kind == SWITCH) {
         write_line(SAY(it->name), x + 16, middle, 380, 16.5, chosen ? 600 : 500, INK, LEFT_OF);
         box(right - 50, middle - 13, 50, 26, 13, at ? AMBER : 0xB9BEC7, 1);
@@ -560,7 +567,8 @@ static void draw_foot(const MenuFacts *facts)
     while (settingInfo[it->which].value[standard] != settingInfo[it->which].standard) standard++;
     const char *value = it->kind == SWITCH ? (french() ? "Désactivé" : "Off") : SAY(it->value[standard]);
     snprintf(text, sizeof text, french() ? "Par défaut : %s" : "Default: %s", value);
-    if (it->which == SET_FRAMEGEN && facts->generated == 0) {
+    if (!works(row)) snprintf(text, sizeof text, "%s", french() ? "Seulement sur Linux pour l'instant." : "Only on Linux for now.");
+    else if (it->which == SET_FRAMEGEN && facts->generated == 0) {
         snprintf(text, sizeof text, "%s", french() ? "Cet ordinateur ne peut pas générer d'images." : "This computer cannot generate frames.");
         color = RED;
     } else if (it->which == SET_REFLEX && setting[SET_FRAMEGEN] && !setting[SET_REFLEX]) {
