@@ -69,11 +69,11 @@ int main(int argc, char **argv)
     SDL(bool, GL_SetAttribute, int, int); SDL(void *, GL_CreateContext, void *); SDL(bool, GL_SwapWindow, void *);
     SDL(bool, GL_SetSwapInterval, int); SDL(bool, PollEvent, void *); SDL(bool, PushEvent, void *);
     SDL(const bool *, GetKeyboardState, int *); SDL(bool, SetWindowRelativeMouseMode, void *, bool);
-    SDL(bool, GetWindowRelativeMouseMode, void *); SDL(const char *, GetCurrentVideoDriver, void);
+    SDL(bool, GetWindowRelativeMouseMode, void *); SDL(const char *, GetCurrentVideoDriver, void); SDL(bool, ShowWindow, void *);
     proc = (void *(*)(const char *))dlsym(library, "SDL_GL_GetProcAddress");
     if (!Init(0x20)) { printf("no video: %s\n", GetError()); return 77; }
     GL_SetAttribute(17, 4); GL_SetAttribute(18, 1); GL_SetAttribute(20, 1); // 4.1 core, as Hytale asks for
-    void *window = CreateWindow("Hytale Horizon test", W, H, 2);
+    void *window = CreateWindow("Hytale Horizon test", W, H, 2 | 8); // hidden at first, as Hytale's
     void *context = window ? GL_CreateContext(window) : NULL;
     if (!context) { printf("no OpenGL: %s\n", GetError()); return 77; }
     GL_SetSwapInterval(0);
@@ -184,6 +184,14 @@ int main(int argc, char **argv)
         now = (double)(time.tv_sec - begin.tv_sec) + (double)(time.tv_nsec - begin.tv_nsec) * 1e-9;
         union { uint32_t type; char room[128]; } event;
         while (PollEvent(&event)) polled += event.type == 0x300;
+        if (frames == 20) {
+            struct timespec at;
+            struct tm local;
+            ShowWindow(window);
+            clock_gettime(CLOCK_REALTIME, &at);
+            localtime_r(&at.tv_sec, &local);
+            printf("window shown at %02d:%02d:%02d.%03ld\n", local.tm_hour, local.tm_min, local.tm_sec, at.tv_nsec / 1000000);
+        }
         if (frames == 40) { // Home opens the menu; the game must not see it
             memset(&event, 0, sizeof event);
             event.type = 0x300;

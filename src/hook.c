@@ -430,6 +430,8 @@ static unsigned frame_interval(int generated)
     return rate > 20 ? (unsigned)((float)(generated + 1) * 1e6f / rate) : 0;
 }
 
+static int opened; // the game's window is on the screen
+
 static int generator_ready(int width, int height)
 {
     static int tried;
@@ -438,7 +440,7 @@ static int generator_ready(int width, int height)
         tried = wanted;
         if (generatorState < 0) generatorState = 0;
     }
-    if (generatorState < 0 || !window || !outputWidth) return 0;
+    if (generatorState < 0 || !window || !outputWidth || !opened) return 0;
     if (!generatorState) {
         char directory[4200];
         snprintf(directory, sizeof directory, "%s/files/dlss", mod_directory());
@@ -734,8 +736,17 @@ EXPORT bool SDL_GL_SwapWindow(void *target)
     int resized = width != outputWidth || height != outputHeight;
     outputWidth = width;
     outputHeight = height;
-
+    // Pictures shown over the game's window need that window on the screen, and Wayland opens it with
+    // the first picture that the game itself swaps while it is not hidden. The game starts hidden.
+    static uint64_t (*flags)(void *);
+    static int own;
+    static double since;
+    if (!flags) flags = (uint64_t (*)(void *))sdl("SDL_GetWindowFlags");
     double now = seconds();
+    if (!since || (flags && flags(target) & (0x8 | 0x40))) own = 0, since = now; // hidden, minimized
+    opened = own >= 10 && now - since > 0.5;
+    if (!opened) own++;
+
     MenuFacts facts = {.shown = generating ? (int)hf_shown() : 1, .generated = generatorState > 0 ? hf_max_generated() : -1,
                        .status = wants_vulkan() ? hf_status() : "", .world = worldName, .hidden = menu_hides()};
     measure(&facts, now);
@@ -748,7 +759,7 @@ EXPORT bool SDL_GL_SwapWindow(void *target)
         show(&picture);
     }
     int shown = 0;
-    if (wants_vulkan() && !resized && !compares) {
+    if (wants_vulkan() && opened && !resized && !compares) {
         if (!renderWidth || !setting[SET_FRAMEGEN]) renderWidth = width, renderHeight = height;
         // In a menu of the game there is no scene, and no picture is generated.
         if ((litFrame == frame && setting[SET_FRAMEGEN]) ? generating : generator_ready(renderWidth, renderHeight)) {

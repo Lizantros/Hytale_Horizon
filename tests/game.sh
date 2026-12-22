@@ -25,6 +25,11 @@ run() { # name, driver, settings
     grep -vE '^\[gamescope\]' "$mod/out" | tail -6
     cp "$mod/horizon.log" "${LOGS:-$stage}/$1.log" 2>/dev/null || echo 'no log'
     if ! grep -q '^PASS' "$mod/out"; then tail -5 "$mod/err"; result=1; fi
+    # The mod must leave the window to the game until it is open: on Wayland it would never appear.
+    local shown taken
+    shown=$(sed -n 's/^window shown at //p' "$mod/out")
+    taken=$(sed -n 's/ framegen: GPU .*//p' "$mod/horizon.log" | head -1)
+    if [[ -z $shown || ( -n ${WANT:-} && ( -z $taken || ! $taken > $shown ) ) ]]; then echo "window shown at $shown, taken by the mod at $taken"; result=1; fi
     if [[ -n ${WANT:-} ]] && ! grep -q -- "$WANT" "$mod/horizon.log"; then echo "missing in the log: $WANT"; result=1; fi
 }
 want=${1:-all}
