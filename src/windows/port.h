@@ -9,6 +9,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +18,17 @@
 #include <direct.h>
 #undef near
 #undef far
+#undef DELETE
+#undef CreateWindow
+#undef open
+#undef read
+#undef close
+#undef unlink
+#undef strdup
+#undef fdopen
+#ifndef __MINGW32_MAJOR_VERSION // MinGW has it
+typedef intptr_t ssize_t;
+#endif
 #ifndef PATH_MAX
 #define PATH_MAX 4096
 #endif

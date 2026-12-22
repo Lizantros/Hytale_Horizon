@@ -166,17 +166,30 @@ static void APIENTRY my_glShaderSource(GLuint id, GLsizei count, const GLchar *c
     free(source);
 }
 
+// Wine 11 counts the shaders of a program but does not name them: remembered for that case.
+static GLuint attachedTo[IDS][4];
+static void APIENTRY my_glAttachShader(GLuint id, GLuint shader)
+{
+    pthread_mutex_lock(&programLock);
+    for (int i = 0; id < IDS && i < 4; i++)
+        if (!attachedTo[id][i]) { attachedTo[id][i] = shader; break; }
+    pthread_mutex_unlock(&programLock);
+    r_glAttachShader(id, shader);
+}
+
 static void APIENTRY my_glLinkProgram(GLuint id)
 {
     if (!gl_ready() || id >= IDS) {
         r_glLinkProgram(id);
         return;
     }
-    GLuint attached[8];
+    GLuint attached[8] = {0};
     GLsizei count = 0;
     r_glGetAttachedShaders(id, 8, &count, attached);
     r_glLinkProgram(id);
     pthread_mutex_lock(&programLock);
+    if (count > 0 && count <= 4 && !attached[0]) memcpy(attached, attachedTo[id], sizeof attachedTo[id]);
+    memset(attachedTo[id], 0, sizeof attachedTo[id]);
     Program found = {.mesh = -1, .block = -1};
     int patched = 0;
     for (int i = 0; i < count; i++) {
@@ -798,7 +811,7 @@ EXPORT Proc SDL_GL_GetProcAddress(const char *name)
         r_gl##function = (typeof(r_gl##function))found;                                                                        \
         return (Proc)my_gl##function;                                                                              \
     }
-    HOOK(ShaderSource) HOOK(LinkProgram) HOOK(DeleteProgram) HOOK(UseProgram) HOOK(UniformMatrix4fv)
+    HOOK(ShaderSource) HOOK(AttachShader) HOOK(LinkProgram) HOOK(DeleteProgram) HOOK(UseProgram) HOOK(UniformMatrix4fv)
     HOOK(ProgramUniformMatrix4fv) HOOK(Uniform1i) HOOK(ProgramUniform1i) HOOK(BindBuffer) HOOK(BindBufferBase)
     HOOK(BindBufferRange) HOOK(BufferData) HOOK(BufferSubData) HOOK(MapBufferRange) HOOK(UnmapBuffer) HOOK(DrawElements)
     HOOK(DrawElementsInstanced) HOOK(DrawArrays) HOOK(DrawArraysInstanced)

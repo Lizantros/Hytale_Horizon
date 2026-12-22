@@ -5,7 +5,6 @@
 #include <fcntl.h>
 #include <share.h>
 #include <stdint.h>
-#include <sys/stat.h>
 #undef fopen
 #undef open
 
@@ -27,7 +26,7 @@ FILE *port_fopen(const char *path, const char *mode)
 int port_open(const char *path, int flags)
 {
     Wide file;
-    return _wsopen(wide(path, &file), flags | _O_BINARY | _O_NOINHERIT, _SH_DENYNO, _S_IREAD | _S_IWRITE);
+    return _wsopen(wide(path, &file), flags | _O_BINARY | _O_NOINHERIT, _SH_DENYNO, 0600);
 }
 
 int port_mkdir(const char *path, int mode) { Wide w; (void)mode; return _wmkdir(wide(path, &w)); }
