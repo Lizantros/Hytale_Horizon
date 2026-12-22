@@ -14,7 +14,7 @@
 __attribute__((used)) static const char marker[] = "HYTALE_HORIZON_V1";
 
 enum { BIG = 96 << 20, TRIES_BLANK = 4, // the largest mesh, in bytes; tries for one without textures
-       POOL = 12 << 20, GRAIN = 64, MAX_DRAWS = 8192, STAGES = 6, STAGE_BYTES = 4 << 20, STAGE_MESHES = 64,
+       POOL = 20 << 20, GRAIN = 64, MAX_DRAWS = 8192, STAGES = 6, STAGE_BYTES = 4 << 20, STAGE_MESHES = 64,
        MAP = 2048, WINDOW = 256, MASK = 64, MASK_HIGH = 32 }; // surfels; surfels; nodes; in flight; bytes; meshes;
                                                               // cells; chunks; chunks; chunks upwards
 #define FADE 0.7f // of the way to the end of the game's terrain, where it begins to turn into the distant one
@@ -64,7 +64,7 @@ static struct {
     // Free ranges of the pool, sorted.
     HwRange *free;
     int freeCount, freeCapacity;
-    int uploaded, full, comparing, lastMap, maps, mapGone, mapX, mapZ, started;
+    int uploaded, full, detail, comparing, lastMap, maps, mapGone, mapX, mapZ, started;
     float reachTarget[HZ_SECTORS];
     HpPlace place;
     int away; // between two worlds
@@ -72,7 +72,7 @@ static struct {
     char directory[4096];
     void (*log)(const char *, ...);
     char *(*read)(const char *, size_t *);
-} hz;
+} hz = {.detail = 100};
 
 #define HZ_FUNCTIONS(X)                                                                                           \
     X(glDepthRange, PFNGLDEPTHRANGEPROC)                                                                           \
@@ -1073,7 +1073,7 @@ static void choose(const float *scene, int h, int nativeRadius, int farRadius, i
     view.nativeRadius = nativeRadius;
     view.farRadius = farRadius;
     // A block covers about three pixels where blocks give way to groups of eight.
-    view.base = (int)fmaxf(128, fminf(320, (float)h * 0.22f));
+    view.base = (int)(fmaxf(128, fminf(320, (float)h * 0.22f)) * (float)hz.detail / 100);
     view.all = all;
     view.nodes = view.commands = hz.uploaded = hz.full = 0;
     update_mask();
@@ -1132,6 +1132,8 @@ static void draw_view(const float *scene, int depthUnit)
     glBindBuffer(GL_DRAW_INDIRECT_BUFFER, hz.buf[COMMANDS]);
     glMultiDrawArraysIndirect(GL_TRIANGLES, NULL, view.commands, 0);
 }
+
+void hz_detail(int percent) { hz.detail = percent; }
 
 // The game's terrain turns into the distant one before it ends, so that nobody sees it end. A wall
 // in front of the camera says nothing about that: come closer only slowly.

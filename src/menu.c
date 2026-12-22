@@ -15,7 +15,7 @@
 enum { INK = 0x343A42, MUTED = 0x666D78, FAINT = 0xA3A9B3, LINE = 0xDDE0E5, PAPER = 0xF6F7F9, WHITE = 0xFFFFFF, NIGHT = 0x12171E,
        AMBER = 0xE8930C, AMBER_INK = 0x9A5700, AMBER_TINT = 0xFDF0D9, RED = 0xC93A3A };
 enum { MENU_W = 800, MENU_H = 640, TOP = 24, RAIL = 62, RADIUS = 31, STEP = 118, PANEL = 136, PANEL_W = 636, PANEL_H = 548,
-       ROWS = TOP + 92, ROW = 58, CONTROL_W = 240, FOOT = TOP + 396, CLOSE = PANEL + PANEL_W - 38, KEYBAR = TOP + PANEL_H + 12 };
+       ROWS = TOP + 92, ROW = 50, CONTROL_W = 240, FOOT = TOP + 396, CLOSE = PANEL + PANEL_W - 38, KEYBAR = TOP + PANEL_H + 12 };
 
 // ---- What the menu says
 
@@ -42,6 +42,12 @@ static const Row rows[] = {
      {"How far the terrain you have seen is drawn. Farther takes more graphics memory.",
       "Jusqu'où le terrain déjà vu est affiché. Plus loin demande plus de mémoire graphique."},
      {{"1,024 blocks", "1 024 blocs"}, {"2,048 blocks", "2 048 blocs"}, {"4,096 blocks", "4 096 blocs"}}},
+    {0, CHOICE, SET_DETAIL, {"Distant detail", "Détail au loin"},
+     {"How soon the terrain gets coarser with distance. Higher keeps small blocks and leaves farther away, and takes more of the "
+      "graphics card. Lower looks simpler and calmer.",
+      "À quelle distance le terrain se simplifie. Plus haut garde les petits blocs et les feuilles plus loin, et demande plus à la "
+      "carte graphique. Plus bas donne une image plus simple et plus calme."},
+     {{"Low", "Bas"}, {"Medium", "Moyen"}, {"High", "Élevé"}, {"Ultra", "Ultra"}}},
     {0, FACT, FACT_WORLD, {"World", "Monde"}, SAME(""), {SAME("")}},
     {0, FACT, FACT_HIDE, {"With / without", "Avec / sans"}, SAME(""), {SAME("")}},
     {0, FACT, FACT_VIEW, {"Compare view", "Vue comparée"}, SAME(""), {SAME("")}},
@@ -88,7 +94,7 @@ static struct {
     double scale, left, top;                            // of the menu, in pixels
     Hit hover;
     uint8_t keys[512], buttons[32]; // pressed for the menu: the game sees neither press nor release
-} menu = {.selected = {0, 5, 9}, .dirty = 1, .most = -1};
+} menu = {.selected = {0, 6, 10}, .dirty = 1, .most = -1};
 
 static int first_row(int page)
 {

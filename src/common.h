@@ -5,7 +5,7 @@
 typedef void (*Proc)(void);
 
 // ---- settings.c
-enum { SET_TERRAIN, SET_DISTANCE, SET_FRAMEGEN, SET_REFLEX, SET_COUNTER, SET_KEY, SET_LANGUAGE, SETTINGS };
+enum { SET_TERRAIN, SET_DISTANCE, SET_DETAIL, SET_FRAMEGEN, SET_REFLEX, SET_COUNTER, SET_KEY, SET_LANGUAGE, SETTINGS };
 typedef struct {
     const char *name;
     int standard, count, value[6];
