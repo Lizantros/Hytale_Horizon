@@ -66,21 +66,11 @@ static const Row rows[] = {
      {{"Home", "Début"}, {"Insert", "Inser"}, SAME("F8"), SAME("F10")}},
     {2, CHOICE, SET_LANGUAGE, {"Language", "Langue"},
      {"The language of this menu.", "La langue de ce menu."},
-     {{"System", "Système"}, SAME("English"), SAME("Français")}},
+     {SAME("English"), SAME("Français")}},
 };
 enum { ROWS_COUNT = sizeof rows / sizeof *rows };
 
-static int french(void)
-{
-    static int system = -1;
-    if (system < 0) {
-        const char *name = getenv("LC_ALL");
-        if (!name || !*name) name = getenv("LC_MESSAGES");
-        if (!name || !*name) name = getenv("LANG");
-        system = name && !strncmp(name, "fr", 2);
-    }
-    return setting[SET_LANGUAGE] ? setting[SET_LANGUAGE] == 2 : system;
-}
+static int french(void) { return setting[SET_LANGUAGE] == 2; }
 #define SAY(text) ((text)[french()])
 
 // ---- State, shared by the thread of the events and the one that draws
