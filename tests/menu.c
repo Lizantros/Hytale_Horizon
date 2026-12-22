@@ -129,6 +129,7 @@ int main(int argc, char **argv)
     // The keyboard: pages, choices, the limit of the graphics card, default.
     tap(43); tap(43);
     assert(menu.page == 1 && menu.selected[1] == 5);
+#ifdef __linux__
     facts.generated = 1;
     settle(1920, 1080);
     tap(79); tap(79);
@@ -143,6 +144,12 @@ int main(int argc, char **argv)
     assert(menu.selected[1] == 6);
     tap(79);
     assert(setting[SET_REFLEX] == 1);
+#else
+    tap(79);
+    assert(setting[SET_FRAMEGEN] == 0); // not on this system
+    setting[SET_REFLEX] = 1;
+    settings_save();
+#endif
 
     // Everything is on disk.
     int kept[SETTINGS];

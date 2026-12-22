@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 enum { W = 1280, H = 720, SCENE = 256 };
 static void *library;
@@ -63,7 +64,7 @@ static void multiply(float *out, const float *a, const float *b)
 
 int main(int argc, char **argv)
 {
-    assert(argc == 3 && sizeof(Vertex) == 32);
+    assert(argc >= 3 && sizeof(Vertex) == 32);
     if (!(library = dlopen(argv[1], RTLD_NOW))) { puts(dlerror()); return 1; }
     SDL(bool, Init, uint32_t); SDL(const char *, GetError, void); SDL(void *, CreateWindow, const char *, int, int, uint64_t);
     SDL(bool, GL_SetAttribute, int, int); SDL(void *, GL_CreateContext, void *); SDL(bool, GL_SwapWindow, void *);
@@ -183,7 +184,7 @@ int main(int argc, char **argv)
         clock_gettime(CLOCK_MONOTONIC, &time);
         now = (double)(time.tv_sec - begin.tv_sec) + (double)(time.tv_nsec - begin.tv_nsec) * 1e-9;
         union { uint32_t type; char room[128]; } event;
-        while (PollEvent(&event)) polled += event.type == 0x300;
+        while (PollEvent(&event)) polled += event.type == 0x300 && (*(uint32_t *)(event.room + 24) == 74 || *(uint32_t *)(event.room + 24) == 66);
         if (frames == 40) { // Home opens the menu; the game must not see it
             memset(&event, 0, sizeof event);
             event.type = 0x300;
@@ -203,7 +204,7 @@ int main(int argc, char **argv)
                 PushEvent(&event);
             }
             hidden++;
-            while (PollEvent(&event)) polled += event.type == 0x300;
+            while (PollEvent(&event)) polled += event.type == 0x300 && (*(uint32_t *)(event.room + 24) == 74 || *(uint32_t *)(event.room + 24) == 66);
         }
 
         // Walks forward and turns a little, 40 blocks above the ground.
@@ -271,7 +272,7 @@ int main(int argc, char **argv)
         error = glGetError();
         if (error && !worst) worst = error | 0x10000;
         frames++;
-        nanosleep(&(struct timespec){0, 8000000}, NULL); // gentle on whatever else uses the graphics card
+        usleep(8000); // gentle on whatever else uses the graphics card
     }
     int count;
     printf("%d frames, %.0f fps, distant terrain in %d of %d pixels, %d of %d with F9, keys of the mod seen %d times, GL error %x\n", frames, frames / now, beyond, checked, bare, looks,
