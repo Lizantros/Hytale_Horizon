@@ -858,7 +858,8 @@ static void update_mask(void)
     glNamedBufferSubData(hz.buf[NATIVE], 0, sizeof hz.mask, hz.mask);
 }
 
-static void emit(const HwNode *n, const float lo[3], float side)
+// Draws the surfels of a node from that kind on.
+static void emit(const HwNode *n, const float lo[3], float side, int first)
 {
     if (view.nodes == MAX_DRAWS)
         return;
@@ -870,7 +871,7 @@ static void emit(const HwNode *n, const float lo[3], float side)
     int at = n->gpuAt, open = -1;
     for (int k = 0; k <= HV_KINDS; at += k < HV_KINDS ? n->gpuCount[k] : 0, k++) {
         // Faces that all turn their back to the camera are left out.
-        int show = k < HV_KINDS && n->gpuCount[k] &&
+        int show = k >= first && k < HV_KINDS && n->gpuCount[k] &&
                    (k >= 6 || (k & 1 ? view.eye[k / 2] > lo[k / 2] : view.eye[k / 2] < lo[k / 2] + side));
         if (show && open < 0)
             open = at;
@@ -918,6 +919,8 @@ static void visit(HwNode *n)
         if (n->data.count[HV_LEAF] > 40 && !(hz.models[bit >> 5] >> (bit & 31) & 1) && visible(lo, side)) {
             hz.bareNear = hz.bare++ && hz.bareNear < (int)d ? hz.bareNear : (int)d;
         }
+        if (n->data.count[HV_WATER] && resident(n) && visible(lo, side))
+            emit(n, lo, side, HV_WATER);
         return; // Hytale's
     }
     if (n->level && n->childMask && d < (float)(view.base << (n->level - 1))) {
@@ -933,7 +936,7 @@ static void visit(HwNode *n)
         }
     }
     if (resident(n) && visible(lo, side))
-        emit(n, lo, side);
+        emit(n, lo, side, 0);
 }
 
 // How far the terrain is known without a wide gap, for each direction around the camera. Eased,
