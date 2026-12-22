@@ -15,7 +15,7 @@
 __attribute__((used)) static const char marker[] = "HYTALE_HORIZON_V1";
 
 enum { BIG = 96 << 20, TRIES_BLANK = 4, // the largest mesh, in bytes; tries for one without textures
-       POOL = 12 << 20, GRAIN = 64, MAX_DRAWS = 8192, STAGES = 6, STAGE_BYTES = 4 << 20, STAGE_MESHES = 64,
+       POOL = 20 << 20, GRAIN = 64, MAX_DRAWS = 8192, STAGES = 6, STAGE_BYTES = 4 << 20, STAGE_MESHES = 64,
        MAP = 2048, WINDOW = 256, MASK = 64, MASK_HIGH = 32 }; // surfels; surfels; nodes; in flight; bytes; meshes;
                                                               // cells; chunks; chunks; chunks upwards
 #define FADE 0.7f // of the way to the end of the game's terrain, where it begins to turn into the distant one
@@ -65,7 +65,7 @@ static struct {
     // Free ranges of the pool, sorted.
     HwRange *free;
     int freeCount, freeCapacity;
-    int uploaded, full, comparing, lastMap, maps, mapGone, mapX, mapZ, started;
+    int uploaded, full, detail, comparing, lastMap, maps, mapGone, mapX, mapZ, started;
     float reachTarget[HZ_SECTORS];
     HpPlace place;
     int away; // between two worlds
@@ -73,7 +73,7 @@ static struct {
     char directory[4096];
     void (*log)(const char *, ...);
     char *(*read)(const char *, size_t *);
-} hz;
+} hz = {.detail = 100};
 
 #define HZ_FUNCTIONS(X)                                                                                           \
     X(glDepthRange, PFNGLDEPTHRANGEPROC)                                                                           \
@@ -348,6 +348,7 @@ void hz_setup(HzProc (*get)(const char *), char *(*read)(const char *, size_t *)
         }
         pool = most < POOL ? most / GRAIN * GRAIN : POOL;
         sizes[SURFELS] = pool * (int)sizeof(HvSurfel);
+        log("horizons: room for %d of %d surfels", pool, POOL);
     }
     for (int i = 0; i < CELLS_MAP; i++) {
         static const uint32_t nothing[MASK * MASK * MASK_HIGH / 32];
@@ -874,7 +875,8 @@ static void update_mask(void)
     glNamedBufferSubData(hz.buf[NATIVE], 0, sizeof hz.mask, hz.mask);
 }
 
-static void emit(const HwNode *n, const float lo[3], float side)
+// Draws the surfels of a node from that kind on.
+static void emit(const HwNode *n, const float lo[3], float side, int first)
 {
     if (view.nodes == MAX_DRAWS)
         return;
@@ -886,7 +888,7 @@ static void emit(const HwNode *n, const float lo[3], float side)
     int at = n->gpuAt, open = -1;
     for (int k = 0; k <= HV_KINDS; at += k < HV_KINDS ? n->gpuCount[k] : 0, k++) {
         // Faces that all turn their back to the camera are left out.
-        int show = k < HV_KINDS && n->gpuCount[k] &&
+        int show = k >= first && k < HV_KINDS && n->gpuCount[k] &&
                    (k >= 6 || (k & 1 ? view.eye[k / 2] > lo[k / 2] : view.eye[k / 2] < lo[k / 2] + side));
         if (show && open < 0)
             open = at;
@@ -934,6 +936,8 @@ static void visit(HwNode *n)
         if (n->data.count[HV_LEAF] > 40 && !(hz.models[bit >> 5] >> (bit & 31) & 1) && visible(lo, side)) {
             hz.bareNear = hz.bare++ && hz.bareNear < (int)d ? hz.bareNear : (int)d;
         }
+        if (n->data.count[HV_WATER] && resident(n) && visible(lo, side))
+            emit(n, lo, side, HV_WATER);
         return; // Hytale's
     }
     if (n->level && n->childMask && d < (float)(view.base << (n->level - 1))) {
@@ -949,7 +953,7 @@ static void visit(HwNode *n)
         }
     }
     if (resident(n) && visible(lo, side))
-        emit(n, lo, side);
+        emit(n, lo, side, 0);
 }
 
 // How far the terrain is known without a wide gap, for each direction around the camera. Eased,
@@ -1086,7 +1090,7 @@ static void choose(const float *scene, int h, int nativeRadius, int farRadius, i
     view.nativeRadius = nativeRadius;
     view.farRadius = farRadius;
     // A block covers about three pixels where blocks give way to groups of eight.
-    view.base = (int)fmaxf(128, fminf(320, (float)h * 0.22f));
+    view.base = (int)(fmaxf(128, fminf(320, (float)h * 0.22f)) * (float)hz.detail / 100);
     view.all = all;
     view.nodes = view.commands = hz.uploaded = hz.full = 0;
     update_mask();
@@ -1151,6 +1155,8 @@ static void draw_view(const float *scene, int depthUnit)
     glBindBuffer(GL_DRAW_INDIRECT_BUFFER, hz.buf[COMMANDS]);
     glMultiDrawArraysIndirect(GL_TRIANGLES, NULL, view.commands, 0);
 }
+
+void hz_detail(int percent) { hz.detail = percent; }
 
 // The game's terrain turns into the distant one before it ends, so that nobody sees it end. A wall
 // in front of the camera says nothing about that: come closer only slowly.

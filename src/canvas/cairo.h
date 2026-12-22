@@ -2,6 +2,7 @@
 #pragma once
 typedef struct Surface cairo_surface_t;
 typedef struct Canvas cairo_t;
+typedef struct Pattern cairo_pattern_t;
 typedef struct { int weight; } cairo_font_options_t;
 typedef struct { double x_advance; } cairo_text_extents_t;
 enum { CAIRO_ANTIALIAS_GRAY, CAIRO_HINT_STYLE_NONE, CAIRO_HINT_METRICS_OFF, CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL,
@@ -30,6 +31,14 @@ void cairo_line_to(cairo_t *c, double x, double y);
 void cairo_arc(cairo_t *c, double x, double y, double r, double from, double to);
 void cairo_close_path(cairo_t *c);
 void cairo_fill(cairo_t *c);
+void cairo_fill_preserve(cairo_t *c);
+void cairo_save(cairo_t *c); // the source and the clip, one level deep
+void cairo_restore(cairo_t *c);
+void cairo_clip(cairo_t *c); // once between save and restore
+cairo_pattern_t *cairo_pattern_create_linear(double x0, double y0, double x1, double y1); // from top to bottom
+void cairo_pattern_add_color_stop_rgb(cairo_pattern_t *p, double at, double r, double g, double b); // at 0 and 1
+void cairo_pattern_destroy(cairo_pattern_t *p);
+void cairo_set_source(cairo_t *c, cairo_pattern_t *p);
 void cairo_stroke(cairo_t *c);
 void cairo_set_line_width(cairo_t *c, double width);
 void cairo_set_line_cap(cairo_t *c, int cap);

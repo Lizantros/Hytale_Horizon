@@ -15,7 +15,7 @@
 enum { INK = 0x343A42, MUTED = 0x666D78, FAINT = 0xA3A9B3, LINE = 0xDDE0E5, PAPER = 0xF6F7F9, WHITE = 0xFFFFFF, NIGHT = 0x12171E,
        AMBER = 0xE8930C, AMBER_INK = 0x9A5700, AMBER_TINT = 0xFDF0D9, RED = 0xC93A3A };
 enum { MENU_W = 800, MENU_H = 640, TOP = 24, RAIL = 62, RADIUS = 31, STEP = 118, PANEL = 136, PANEL_W = 636, PANEL_H = 548,
-       ROWS = TOP + 92, ROW = 58, CONTROL_W = 240, FOOT = TOP + 396, CLOSE = PANEL + PANEL_W - 38, KEYBAR = TOP + PANEL_H + 12 };
+       ROWS = TOP + 92, ROW = 50, CONTROL_W = 240, FOOT = TOP + 396, CLOSE = PANEL + PANEL_W - 38, KEYBAR = TOP + PANEL_H + 12 };
 
 // ---- What the menu says
 
@@ -42,6 +42,12 @@ static const Row rows[] = {
      {"How far the terrain you have seen is drawn. Farther takes more graphics memory.",
       "Jusqu'où le terrain déjà vu est affiché. Plus loin demande plus de mémoire graphique."},
      {{"1,024 blocks", "1 024 blocs"}, {"2,048 blocks", "2 048 blocs"}, {"4,096 blocks", "4 096 blocs"}}},
+    {0, CHOICE, SET_DETAIL, {"Distant detail", "Détail au loin"},
+     {"How soon the terrain gets coarser with distance. Higher keeps small blocks and leaves farther away, and takes more of the "
+      "graphics card. Lower looks simpler and calmer.",
+      "À quelle distance le terrain se simplifie. Plus haut garde les petits blocs et les feuilles plus loin, et demande plus à la "
+      "carte graphique. Plus bas donne une image plus simple et plus calme."},
+     {{"Low", "Bas"}, {"Medium", "Moyen"}, {"High", "Élevé"}, {"Ultra", "Ultra"}}},
     {0, FACT, FACT_WORLD, {"World", "Monde"}, SAME(""), {SAME("")}},
     {0, FACT, FACT_HIDE, {"With / without", "Avec / sans"}, SAME(""), {SAME("")}},
     {0, FACT, FACT_VIEW, {"Compare view", "Vue comparée"}, SAME(""), {SAME("")}},
@@ -60,8 +66,8 @@ static const Row rows[] = {
     {1, FACT, FACT_FRAMES, {"Frames per second", "Images par seconde"}, SAME(""), {SAME("")}},
     {1, FACT, FACT_STATUS, {"Presentation", "Affichage"}, SAME(""), {SAME("")}},
     {2, SWITCH, SET_COUNTER, {"Frame counter", "Compteur d'images"},
-     {"A small counter in the corner: frames of the game, frames on the screen, and the slowest hundredth.",
-      "Un petit compteur dans le coin : images du jeu, images à l'écran, et le centième le plus lent."}, {SAME("")}},
+     {"Frames of the game, frames on the screen, and the slowest hundredth. The bar shows how even they are: the fuller, the smoother.",
+      "Images du jeu, images à l'écran, et le centième le plus lent. La barre montre leur régularité : plus elle est pleine, plus c'est fluide."}, {SAME("")}},
     {2, CHOICE, SET_KEY, {"Menu key", "Touche du menu"},
      {"The key that opens and closes this menu.", "La touche qui ouvre et ferme ce menu."},
      {{"Home", "Début"}, {"Insert", "Inser"}, SAME("F8"), SAME("F10")}},
@@ -88,7 +94,7 @@ static struct {
     double scale, left, top;                            // of the menu, in pixels
     Hit hover;
     uint8_t keys[512], buttons[32]; // pressed for the menu: the game sees neither press nor release
-} menu = {.selected = {0, 5, 9}, .dirty = 1, .most = -1};
+} menu = {.selected = {0, 6, 10}, .dirty = 1, .most = -1};
 
 static int first_row(int page)
 {
@@ -637,23 +643,87 @@ static void draw_menu(const MenuFacts *facts)
     }
 }
 
-enum { COUNTER_W = 232, COUNTER_H = 78 };
+enum { COUNTER_W = 372, COUNTER_H = 66 };
+
+// The outline of a gauge: thick at first, thin after a step, with a slanted end.
+static void gauge(double x, double y, double w, double h, double grow)
+{
+    double step = x + w * 0.52, thin = h * 0.58;
+    cairo_new_path(dc);
+    cairo_move_to(dc, x - grow, y - grow);
+    cairo_line_to(dc, x + w + grow * 1.6, y - grow);
+    cairo_line_to(dc, x + w - thin * 0.6 + grow * 0.6, y + thin + grow);
+    cairo_line_to(dc, step + grow * 0.5, y + thin + grow);
+    cairo_line_to(dc, step - (h - thin) * 0.8 + grow * 0.5, y + h + grow);
+    cairo_line_to(dc, x - grow, y + h + grow);
+    cairo_close_path(dc);
+}
+
+// Frames of the game like the life of a player: the bar is full when every frame takes as long as
+// the others, and shrinks and turns yellow, then red, the more the slowest ones fall behind.
 static void draw_counter(const MenuFacts *facts)
 {
     char text[128];
-    box(0, 0, COUNTER_W, COUNTER_H, 8, NIGHT, 0.66);
-    border(0, 0, COUNTER_W, COUNTER_H, 8, WHITE, 0.28, 1);
-    box(0, 14, 3, COUNTER_H - 28, 1.5, AMBER, 1);
+    double x = 92, y = 12, w = 262, h = 21;
+    float full = facts->fps > 0 ? fminf(1, fmaxf(0.03f, facts->low / facts->fps)) : 0;
+    // The plate behind it all, cut like the bar.
+    cairo_new_path(dc);
+    cairo_move_to(dc, 6, 1);
+    cairo_line_to(dc, COUNTER_W - 1, 1);
+    cairo_line_to(dc, COUNTER_W - 20, 35);
+    cairo_line_to(dc, COUNTER_W - 20, COUNTER_H - 1);
+    cairo_line_to(dc, 6, COUNTER_H - 1);
+    cairo_line_to(dc, 1, COUNTER_H - 6);
+    cairo_line_to(dc, 1, 6);
+    cairo_close_path(dc);
+    ink(0x2B323B, 0.56);
+    cairo_fill_preserve(dc);
+    ink(WHITE, 0.45);
+    cairo_set_line_width(dc, 1);
+    cairo_stroke(dc);
+
     snprintf(text, sizeof text, facts->fps > 0 ? "%.0f" : "--", facts->fps);
-    double x = 16 + write_line(text, 16, 29, 120, 34, 300, WHITE, LEFT_OF) + 7;
-    write_line("FPS", x, 35, 40, 13, 700, 0xFFC465, LEFT_OF);
-    if (facts->shown > 1 && facts->fps > 0) {
-        snprintf(text, sizeof text, french() ? "écran %.0f" : "shown %.0f", facts->fps * (float)facts->shown);
-        write_line(text, x + 34, 35, COUNTER_W - x - 46, 13, 600, WHITE, RIGHT_OF);
+    write_line(text, 8, 25, 74, 30, 500, WHITE, MIDDLE);
+    write_line("FPS", 8, 51, 74, 12, 700, 0xDDE3EA, MIDDLE);
+    box(85, 10, 1, COUNTER_H - 20, 0, WHITE, 0.4);
+
+    gauge(x, y, w, h, 2.5);
+    ink(WHITE, 0.92);
+    cairo_fill(dc);
+    gauge(x, y, w, h, 0.8);
+    ink(0x39414B, 1);
+    cairo_fill(dc);
+    static const unsigned light[3] = {0xB9EE5B, 0xF8E05A, 0xF77C6C}, deep[3] = {0x6FBF1F, 0xDDAE17, 0xCB3527};
+    int state = full >= 0.5f ? 0 : full >= 0.25f ? 1 : 2;
+    cairo_save(dc);
+    gauge(x, y, w, h, -0.6);
+    cairo_clip(dc);
+    cairo_pattern_t *fill = cairo_pattern_create_linear(0, y, 0, y + h);
+    for (int i = 0; i < 2; i++) {
+        unsigned c = i ? deep[state] : light[state];
+        cairo_pattern_add_color_stop_rgb(fill, i, (c >> 16) / 255.0, (c >> 8 & 255) / 255.0, (c & 255) / 255.0);
     }
-    if (facts->fps > 0) snprintf(text, sizeof text, "%.1f ms     1%% low %.0f", facts->ms, facts->low);
-    else snprintf(text, sizeof text, "%s", french() ? "mesure…" : "measuring…");
-    write_line(text, 16, 59, COUNTER_W - 28, 12.5, 500, 0xD5DAE1, LEFT_OF);
+    cairo_new_path(dc);
+    cairo_move_to(dc, x, y);
+    cairo_line_to(dc, x + w * full, y);
+    cairo_line_to(dc, x + w * full - h * 0.6, y + h);
+    cairo_line_to(dc, x, y + h);
+    cairo_close_path(dc);
+    cairo_set_source(dc, fill);
+    cairo_fill(dc);
+    cairo_pattern_destroy(fill);
+    cairo_restore(dc);
+
+    if (facts->fps > 0) {
+        snprintf(text, sizeof text, "%.1f ms", facts->ms);
+        write_line(text, x, 51, 70, 13, 600, WHITE, LEFT_OF);
+        snprintf(text, sizeof text, "1%% low %.0f", facts->low);
+        write_line(text, x + 70, 51, 86, 13, 600, WHITE, LEFT_OF);
+        if (facts->shown > 1) {
+            snprintf(text, sizeof text, french() ? "écran %.0f" : "shown %.0f", facts->fps * (float)facts->shown);
+            write_line(text, x + 156, 51, COUNTER_W - x - 186, 13, 600, WHITE, RIGHT_OF);
+        }
+    } else write_line(french() ? "mesure…" : "measuring…", x, 51, 160, 13, 600, WHITE, LEFT_OF);
 }
 
 static int begin(double width, double height)

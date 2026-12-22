@@ -13,13 +13,14 @@
 const Setting settingInfo[SETTINGS] = {
     [SET_TERRAIN] = {"terrain", 2, 3, {0, 1, 2}},          // off, this visit, kept for each world
     [SET_DISTANCE] = {"distance", 2048, 3, {1024, 2048, 4096}},
+    [SET_DETAIL] = {"detail", 100, 4, {50, 100, 150, 200}},    // percent of the usual distance for each level
     [SET_FRAMEGEN] = {"frame_generation", 0, 6, {0, 1, 2, 3, 4, 5}}, // pictures between two frames
     [SET_REFLEX] = {"reflex", 0, 3, {0, 1, 2}},            // off, on, on with boost
     [SET_COUNTER] = {"counter", 0, 2, {0, 1}},
     [SET_KEY] = {"menu_key", 74, 4, {74, 73, 65, 67}},     // scancodes: Home, Insert, F8, F10
     [SET_LANGUAGE] = {"language", 1, 2, {1, 2}},           // English, French
 };
-int setting[SETTINGS] = {2, 2048, 0, 0, 0, 74, 1};
+int setting[SETTINGS] = {2, 2048, 100, 0, 0, 0, 74, 1};
 
 const char *mod_directory(void)
 {

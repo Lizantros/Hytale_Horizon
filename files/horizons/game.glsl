@@ -6,10 +6,9 @@ uniform float uHookHorizonReach[32];
 #ifndef HORIZON_VERTEX
 bool horizonCovers()
 {
-    if (uHookHorizonValid == 0) return false;
-    vec4 surface = texelFetch(uHookHorizon, ivec2(gl_FragCoord.xy), 0);
-    // Where the game has its own terrain, the edges of this one come in as fine grain.
-    return surface.a > 0.0 && surface.b > fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
+    // Also where this terrain only begins to take over from the game's: the sky must not show
+    // between the two, around trees or through the game's water.
+    return uHookHorizonValid != 0 && texelFetch(uHookHorizon, ivec2(gl_FragCoord.xy), 0).a > 0.0;
 }
 #endif
 // Without fog, as for the blocks shown in menus, the game has no FogParams. macOS takes neither an

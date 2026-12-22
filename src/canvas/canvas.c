@@ -14,11 +14,15 @@ struct Surface { int width, height; unsigned char *pixels; };
 typedef struct { float x, y; } Point;
 typedef struct { int first, closed; } Part; // of a path
 typedef struct { float x0, y0, x1, y1; int turn; } Edge; // downwards
+struct Pattern { float top, bottom, color[2][4]; };
+typedef struct { float color[4]; int shaded; struct Pattern shade; } Source; // color is premultiplied blue, green, red, alpha
 struct Canvas {
     cairo_surface_t *surface;
     float *row; // changes of the coverage along a row
     double scale, line, size;
-    float color[4]; // premultiplied blue, green, red, alpha
+    Source source, saved;
+    unsigned char *mask; // how much of each pixel the clip leaves
+    int masking;
     int operator, roundCap, weight, failed;
     Point *point;
     Part *part;
@@ -68,7 +72,7 @@ cairo_t *cairo_create(cairo_surface_t *surface)
     c->size = 10;
     c->weight = 400;
     c->operator = CAIRO_OPERATOR_OVER;
-    c->color[3] = 1;
+    c->source.color[3] = 1;
     if (surface && surface->pixels) c->row = calloc((size_t)surface->width + 2, sizeof *c->row);
     return c;
 }
@@ -76,6 +80,7 @@ void cairo_destroy(cairo_t *c)
 {
     if (!c) return;
     free(c->row);
+    free(c->mask);
     free(c->point);
     free(c->part);
     free(c->edge);
@@ -90,10 +95,36 @@ void cairo_set_line_cap(cairo_t *c, int cap) { c->roundCap = cap == CAIRO_LINE_C
 void cairo_set_line_join(cairo_t *c, int join) { (void)c; (void)join; }
 void cairo_set_source_rgba(cairo_t *c, double r, double g, double b, double a)
 {
-    c->color[0] = (float)(b * a);
-    c->color[1] = (float)(g * a);
-    c->color[2] = (float)(r * a);
-    c->color[3] = (float)a;
+    c->source = (Source){.color = {(float)(b * a), (float)(g * a), (float)(r * a), (float)a}};
+}
+cairo_pattern_t *cairo_pattern_create_linear(double x0, double y0, double x1, double y1)
+{
+    (void)x0; (void)x1;
+    cairo_pattern_t *p = calloc(1, sizeof *p);
+    if (p) p->top = (float)y0, p->bottom = (float)y1;
+    return p;
+}
+void cairo_pattern_add_color_stop_rgb(cairo_pattern_t *p, double at, double r, double g, double b)
+{
+    if (!p) return;
+    float *color = p->color[at > 0.5];
+    color[0] = (float)b, color[1] = (float)g, color[2] = (float)r, color[3] = 1;
+}
+void cairo_pattern_destroy(cairo_pattern_t *p) { free(p); }
+void cairo_set_source(cairo_t *c, cairo_pattern_t *p)
+{
+    if (!p) return;
+    c->source.shaded = 1;
+    c->source.shade = *p;
+    c->source.shade.top *= (float)c->scale;
+    c->source.shade.bottom *= (float)c->scale;
+}
+void cairo_save(cairo_t *c) { c->saved = c->source; }
+void cairo_restore(cairo_t *c)
+{
+    c->source = c->saved;
+    free(c->mask);
+    c->mask = NULL;
 }
 void cairo_paint(cairo_t *c) // only to clear
 {
@@ -137,13 +168,27 @@ static void span(float *row, int width, float from, float to)
 static void blend(cairo_t *c, int y, int from, int to)
 {
     unsigned char *pixel = c->surface->pixels + ((size_t)y * (size_t)c->surface->width + (size_t)from) * 4;
-    float cover = 0;
+    unsigned char *mask = c->mask ? c->mask + (size_t)y * (size_t)c->surface->width : NULL;
+    const Source *s = &c->source;
+    float cover = 0, color[4];
+    memcpy(color, s->color, sizeof color);
+    if (s->shaded) {
+        float at = ((float)y + 0.5f - s->shade.top) / fmaxf(s->shade.bottom - s->shade.top, 0.001f);
+        at = fminf(1, fmaxf(0, at));
+        for (int i = 0; i < 4; i++) color[i] = s->shade.color[0][i] * (1 - at) + s->shade.color[1][i] * at;
+    }
     for (int x = from; x < to; x++, pixel += 4) {
         cover += c->row[x];
         c->row[x] = 0;
         if (cover < 0.002f) continue;
-        float part = cover > 0.998f ? 1 : cover, keep = 1 - c->color[3] * part;
-        for (int i = 0; i < 4; i++) pixel[i] = (unsigned char)(c->color[i] * part * 255 + (float)pixel[i] * keep + 0.5f);
+        float part = cover > 0.998f ? 1 : cover;
+        if (c->masking) {
+            mask[x] = (unsigned char)(part * 255 + 0.5f);
+            continue;
+        }
+        if (mask) part *= (float)mask[x] / 255;
+        float keep = 1 - color[3] * part;
+        for (int i = 0; i < 4; i++) pixel[i] = (unsigned char)(color[i] * part * 255 + (float)pixel[i] * keep + 0.5f);
     }
     c->row[to] = c->row[to + 1 <= c->surface->width + 1 ? to + 1 : to] = 0;
 }
@@ -247,13 +292,26 @@ void cairo_close_path(cairo_t *c)
 
 static int part_end(const cairo_t *c, int part) { return part + 1 < c->parts ? c->part[part + 1].first : c->points; }
 
-void cairo_fill(cairo_t *c)
+void cairo_fill_preserve(cairo_t *c)
 {
     for (int i = 0; i < c->parts; i++) {
         int first = c->part[i].first, end = part_end(c, i);
         for (int k = first; k < end; k++) edge(c, c->point[k], c->point[k + 1 < end ? k + 1 : first]);
     }
     fill_edges(c);
+}
+void cairo_fill(cairo_t *c)
+{
+    cairo_fill_preserve(c);
+    cairo_new_path(c);
+}
+void cairo_clip(cairo_t *c)
+{
+    free(c->mask);
+    c->mask = calloc((size_t)c->surface->width * (size_t)c->surface->height + 1, 1);
+    c->masking = c->mask != NULL;
+    if (c->masking) cairo_fill_preserve(c);
+    c->masking = 0;
     cairo_new_path(c);
 }
 

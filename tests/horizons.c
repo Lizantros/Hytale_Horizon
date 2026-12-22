@@ -105,6 +105,8 @@ static char *load(const char *name, size_t *size)
     return source;
 }
 
+static uint32_t groundEffect; // 18 and more: a fluid
+
 // A chunk whose ground is `rows` rows of blocks deep, at height y.
 static void ground(int mesh, int y, int rows)
 {
@@ -117,7 +119,7 @@ static void ground(int mesh, int y, int rows)
             v[i * 4 + k] = (HvVertex){.position = {(int16_t)((i % 32 + corner[k][0]) * 512), (int16_t)(y * 512),
                                                    (int16_t)((i / 32 % 32 + corner[k][1]) * 512)},
                                       .uv = {(uint16_t)(corner[k][0] * 32), (uint16_t)(corner[k][1] * 32)},
-                                      .normal = 0x80ff80, .tint = 0x0000ff /* red */, .light = 0xff000000u};
+                                      .normal = 0x80ff80, .tint = 0x0000ff /* red */ | groundEffect << 24, .light = 0xff000000u};
         for (int k = 0; k < 6; k++)
             index[i * 6 + k] = (uint32_t)(i * 4 + order[k]);
     }
@@ -171,6 +173,8 @@ static void hills(int kind)
 }
 
 // The draw of one chunk by the game, without the first `skip` indices.
+static int chunkKind = HV_MESH_BLOCKS;
+
 static void chunk(int mesh, int x, int y, int z, int skip)
 {
     float model[16] = {[0] = 1, [5] = 1, [10] = 1, [15] = 1};
@@ -179,7 +183,7 @@ static void chunk(int mesh, int x, int y, int z, int skip)
     model[14] = (float)z * 32 - scene[134];
     glUseProgram(fixture);
     glBindVertexArray(array[mesh]);
-    hz_mesh(frame, HV_MESH_BLOCKS, scene, model, atlas, indexCount[mesh] - skip, (size_t)skip * 4);
+    hz_mesh(frame, chunkKind, scene, model, atlas, indexCount[mesh] - skip, (size_t)skip * 4);
 }
 
 static GLuint render(void)
@@ -530,6 +534,40 @@ int main(int argc, char **argv)
         printf("visit %d of dimension %d: folder %s of %d\n", v + 1, visits[v].folder, used + 1, folders);
         assert(atoi(used + 1) == visits[v].folder && folders == (v < 1 ? 1 : v < 4 ? 2 : 3));
     }
+
+    // A lake: where the game draws its own water, this one still hides the sky behind it.
+    here = (HpPlace){.known = 1, .ready = 1, .visit = 50, .name = "solo-lake"};
+    hz_place(&here);
+    ground(0, 2, 32);
+    groundEffect = 18;
+    ground(3, 12, 32);
+    groundEffect = 0;
+    int wet = 0, dry = 0;
+    for (int i = 0; i < 500; i++) {
+        for (int z = -20; z < 0; z++)
+            for (int x = -6; x < 6; x++) {
+                chunkKind = HV_MESH_BLOCKS;
+                chunk(0, x, 1, z, 0);
+                chunkKind = HV_MESH_FLUIDS;
+                chunk(3, x, 1, z, 0);
+            }
+        render();
+        usleep(2000);
+    }
+    chunkKind = HV_MESH_BLOCKS;
+    readTexture(hz.color, GL_FLOAT, pixels);
+    for (int i = 0; i < H; i++)
+        for (int j = 0; j < W; j++)
+            if (pixels[i][j][3] > 0)
+                *((unsigned)pixels[i][j][1] >> 16 & 1 ? &wet : &dry) += 1;
+    printf("lake drawn by the game: %d pixels of water behind it, %d of ground, error %x\n", wet, dry, error());
+    assert(wet > 1000);
+    scene[133] = 36; // below its surface, nothing is in the way of the sky
+    render(), render();
+    readTexture(hz.color, GL_FLOAT, pixels);
+    for (int i = 0; i < H; i++)
+        for (int j = 0; j < W; j++)
+            assert(!(pixels[i][j][3] > 0) || !((unsigned)pixels[i][j][1] >> 16 & 1));
 
     hz_select(0);
     puts("PASS: recording, native chunks, view from above, GL state, occlusion, reach, files, edits, compare view, worlds");

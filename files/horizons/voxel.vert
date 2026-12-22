@@ -44,11 +44,14 @@ void main() {
     bool hidden = max(from.x,from.y) < 32 && chunk.y >= 0 && chunk.y < 32
         && (native[((chunk.z+wrap.y)&63)*64+((chunk.x+wrap.x)&63)] & (1u<<chunk.y)) != 0u;
     share = 1.0;
-    if (hidden) {
-        vec2 way = p.xz+scale*0.5;
-        float end = edgeTowards(way);
+    vec2 way = p.xz+scale*0.5;
+    float end = edgeTowards(way);
+    // The game draws its water after everything else, and one sees through it to a ground that may
+    // lie beyond the end of its terrain. There this water stays behind the game's, seen from above.
+    bool water = kind == 7u && length(way) < end;
+    if (hidden || water) {
         share = smoothstep(min(end*fade,end-48.0),end-24.0,length(way));
-        hidden = share <= 0.0;
+        hidden = water ? p.y+scale-0.1 > 0.0 : share <= 0.0;
         info |= 1u<<17;
     }
     if (kind == 6u && s.x>>22 == 1023u) {
