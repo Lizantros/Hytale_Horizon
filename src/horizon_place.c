@@ -32,7 +32,83 @@ void hp_open(const char *path)
     hp.tried = 1;
 }
 
+static int is_log(const char *path)
+{
+    static const char end[] = "_client.log";
+    size_t n = strlen(path);
+    return n >= sizeof end && !strcmp(path + n - (sizeof end - 1), end);
+}
+
+#ifdef _WIN32
+// The newest log in the folder the launcher names on the command line of the game. The names begin
+// with the date.
+static void game_log(char *path, size_t size)
+{
+    char line[8192], folder[900], newest[256] = "";
+    if (!WideCharToMultiByte(CP_UTF8, 0, GetCommandLineW(), -1, line, sizeof line, NULL, NULL))
+        return;
+    const char *at = strstr(line, "--user-dir");
+    if (at) {
+        at += 10;
+        while (*at == ' ' || *at == '=')
+            at++;
+        int quoted = *at == '"';
+        size_t n = strcspn(at + quoted, quoted ? "\"" : " ");
+        // The whole argument may be in quotes, as "--user-dir=C:\\...".
+        const char *stop = strchr(at + quoted, '"');
+        if (stop && (size_t)(stop - at - quoted) < n)
+            n = (size_t)(stop - at - quoted);
+        snprintf(folder, sizeof folder, "%.*s/Logs", (int)n, at + quoted);
+    } else {
+        wchar_t roaming[MAX_PATH];
+        char text[MAX_PATH * 3];
+        DWORD n = GetEnvironmentVariableW(L"APPDATA", roaming, MAX_PATH);
+        if (!n || n >= MAX_PATH || !WideCharToMultiByte(CP_UTF8, 0, roaming, -1, text, sizeof text, NULL, NULL))
+            return;
+        snprintf(folder, sizeof folder, "%s/Hytale/UserData/Logs", text);
+    }
+    for (char *c = folder; *c; c++)
+        if (*c == '\\')
+            *c = '/';
+    DIR *d = opendir(folder);
+    for (struct dirent *e; d && (e = readdir(d));)
+        if (is_log(e->d_name) && strlen(e->d_name) < sizeof newest && strcmp(e->d_name, newest) > 0)
+            strcpy(newest, e->d_name);
+    if (d)
+        closedir(d);
+    if (newest[0])
+        snprintf(path, size, "%s/%s", folder, newest);
+}
+#else
 // The log is one of the files the game itself holds open.
+static void game_log(char *path, size_t size)
+{
+    char target[1024];
+#ifdef __APPLE__
+    for (int file = 3; file < 1024; file++) {
+        if (fcntl(file, F_GETPATH, target) < 0)
+            continue;
+        if (is_log(target) && strlen(target) < size)
+            strcpy(path, target);
+    }
+#else
+    DIR *d = opendir("/proc/self/fd");
+    for (struct dirent *e; d && (e = readdir(d));) {
+        char link[300];
+        snprintf(link, sizeof link, "/proc/self/fd/%s", e->d_name);
+        ssize_t n = readlink(link, target, sizeof target - 1);
+        if (n < 0)
+            continue;
+        target[n] = 0;
+        if (is_log(target) && strlen(target) < size)
+            strcpy(path, target);
+    }
+    if (d)
+        closedir(d);
+#endif
+}
+#endif
+
 static void find_log(void)
 {
     time_t now = time(NULL);
@@ -40,21 +116,8 @@ static void find_log(void)
         return;
     hp.tried = 1;
     hp.retry = now + 5;
-    DIR *d = opendir("/proc/self/fd");
     char path[1024] = "";
-    for (struct dirent *e; d && (e = readdir(d));) {
-        char link[300], target[1024];
-        snprintf(link, sizeof link, "/proc/self/fd/%s", e->d_name);
-        ssize_t n = readlink(link, target, sizeof target - 1);
-        static const char end[] = "_client.log";
-        if (n < (ssize_t)sizeof end)
-            continue;
-        target[n] = 0;
-        if (!strcmp(target + n - (sizeof end - 1), end))
-            memcpy(path, target, (size_t)n + 1);
-    }
-    if (d)
-        closedir(d);
+    game_log(path, sizeof path);
     if (path[0])
         hp_open(path);
 }

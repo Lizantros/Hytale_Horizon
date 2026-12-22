@@ -6,11 +6,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/resource.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#endif
 
 enum { BUCKETS = 1 << 14, REGION = 8, MAGIC = 0x56485541, VERSION = 1, SAVE_SECONDS = 20 };
 
@@ -582,10 +584,22 @@ static int rebuilds(void)
     return n;
 }
 
+// The game comes first.
+static void stay_behind(void)
+{
+#if defined(__linux__)
+    setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);
+#elif defined(__APPLE__)
+    pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+#elif defined(_WIN32)
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#endif
+}
+
 static void *work(void *unused)
 {
     (void)unused;
-    setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10); // the game comes first
+    stay_behind();
     double lastRebuild = seconds();
     int more = 0;
     for (;;) {
