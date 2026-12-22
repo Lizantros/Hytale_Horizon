@@ -16,6 +16,7 @@ enum { BIG = 96 << 20, TRIES_BLANK = 4, // the largest mesh, in bytes; tries for
        POOL = 12 << 20, GRAIN = 64, MAX_DRAWS = 8192, STAGES = 6, STAGE_BYTES = 4 << 20, STAGE_MESHES = 64,
        MAP = 2048, WINDOW = 256, MASK = 64, MASK_HIGH = 32 }; // surfels; surfels; nodes; in flight; bytes; meshes;
                                                               // cells; chunks; chunks; chunks upwards
+#define FADE 0.7f // of the way to the end of the game's terrain, where it begins to turn into the distant one
 enum { SURFELS, NATIVE, NONE, NODES, COMMANDS, CELLS_MAP, NBUF };
 
 // Meshes on their way from the game's buffers to the worker, one batch a frame.
@@ -137,6 +138,8 @@ static struct {
     X(glShaderSource, PFNGLSHADERSOURCEPROC)                                                                      \
     X(glTextureStorage2D, PFNGLTEXTURESTORAGE2DPROC)                                                              \
     X(glUniform1i, PFNGLUNIFORM1IPROC)                                                                            \
+    X(glUniform1f, PFNGLUNIFORM1FPROC)                                                                            \
+    X(glUniform1fv, PFNGLUNIFORM1FVPROC)                                                                          \
     X(glUniform2i, PFNGLUNIFORM2IPROC)                                                                            \
     X(glUniform2f, PFNGLUNIFORM2FPROC)                                                                            \
     X(glUniform4i, PFNGLUNIFORM4IPROC)                                                                            \
@@ -680,6 +683,11 @@ void hz_mesh(int frame, int kind, const float *scene, const float *model, unsign
     int bit = mask_bit(chunk[0], chunk[1], chunk[2]);
     if (chunk[1] >= 0 && chunk[1] < MASK_HIGH)
         hz.mask[bit >> 5] |= 1u << (bit & 31);
+    if (kind == HV_MESH_BLOCKS)
+    {
+        float *far = &hz.farthest[(int)((atan2f(model[14] + 16, model[12] + 16) / 6.28318531f + 1) * HZ_SECTORS) % HZ_SECTORS];
+        *far = fmaxf(*far, hypotf(model[12] + 16, model[14] + 16));
+    }
     if (kind == HV_MESH_MODELS && chunk[1] >= 0 && chunk[1] < MASK_HIGH)
         hz.models[bit >> 5] |= 1u << (bit & 31);
     if (!hz.atlasReady)
@@ -786,6 +794,8 @@ static void restart(const char *known)
     memset(hz.seen, 0, sizeof hz.seen);
     memset(hz.mask, 0, sizeof hz.mask);
     memset(hz.reach, 0, sizeof hz.reach);
+    memset(hz.end, 0, sizeof hz.end);
+    memset(hz.farthest, 0, sizeof hz.farthest);
     memset(hz.reachTarget, 0, sizeof hz.reachTarget);
     // What is still being copied belongs to the slot before.
     for (int i = 0; i <= STAGES; i++) {
@@ -897,7 +907,8 @@ static void visit(HwNode *n)
     d = sqrtf(d);
     if (d > (float)view.farRadius || !n->data.total)
         return;
-    if (!n->level && !view.all && in_mask(n->x, n->y, n->z)) {
+    float across = hypotf(fabsf(view.eye[0] - lo[0] - side / 2) + side / 2, fabsf(view.eye[2] - lo[2] - side / 2) + side / 2);
+    if (!n->level && !view.all && across < fminf(hz.nearestEdge * FADE, hz.nearestEdge - 48) && in_mask(n->x, n->y, n->z)) {
         n->gpuUsed = hz.lastRender;
         int bit = mask_bit(n->x, n->y, n->z);
         if (n->data.count[HV_LEAF] > 40 && !(hz.models[bit >> 5] >> (bit & 31) & 1) && visible(lo, side)) {
@@ -1093,6 +1104,10 @@ static void draw_view(const float *scene, int depthUnit)
         glColorMaski(0, 0, 0, 0, 0);
         glUseProgram(hz.cover);
         glUniform1i(0, depthUnit);
+        glUniformMatrix4fv(1, 1, GL_FALSE, scene + 96);
+        glUniform3f(5, scene[136], scene[137], scene[138]);
+        glUniform2f(6, scene[145], FADE);
+        glUniform1fv(8, HZ_SECTORS, hz.edge);
         glBindVertexArray(hz.vao);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         glColorMaski(0, 1, 1, 1, 1);
@@ -1104,9 +1119,30 @@ static void draw_view(const float *scene, int depthUnit)
     glUniformMatrix4fv(0, 1, GL_FALSE, scene + 64);
     glUniform3f(4, scene[132] - (float)hz.x, scene[133], scene[134] - (float)hz.z);
     glUniform2i(5, hz.x / 32, hz.z / 32);
+    glUniform1fv(8, HZ_SECTORS, hz.edge);
+    glUniform1f(6, FADE);
     glBindVertexArray(hz.nodeVao);
     glBindBuffer(GL_DRAW_INDIRECT_BUFFER, hz.buf[COMMANDS]);
     glMultiDrawArraysIndirect(GL_TRIANGLES, NULL, view.commands, 0);
+}
+
+// The game's terrain turns into the distant one before it ends, so that nobody sees it end. A wall
+// in front of the camera says nothing about that: come closer only slowly.
+static void update_edge(float nearRadius)
+{
+    for (int i = 0; i < HZ_SECTORS; i++) {
+        if (!hz.farthest[i] && hz.end[i])
+            continue; // not in view
+        float end = fminf(fmaxf(hz.farthest[i], nearRadius * 0.6f), nearRadius * 1.5f);
+        hz.end[i] = hz.end[i] ? hz.end[i] + (end - hz.end[i]) * (end > hz.end[i] ? 0.03f : 0.01f) : end;
+    }
+    memset(hz.farthest, 0, sizeof hz.farthest);
+    hz.nearestEdge = 1e9f;
+    for (int i = 0; i < HZ_SECTORS; i++) {
+        float a = hz.end[(i + HZ_SECTORS - 1) % HZ_SECTORS], b = hz.end[(i + 1) % HZ_SECTORS];
+        hz.edge[i] = fminf(hz.end[i], fminf(a, b));
+        hz.nearestEdge = fminf(hz.nearestEdge, hz.edge[i]);
+    }
 }
 
 unsigned hz_render(int frame, const float *scene, int depthUnit, int nearRadius, int farRadius)
@@ -1143,6 +1179,7 @@ unsigned hz_render(int frame, const float *scene, int depthUnit, int nearRadius,
     save_state(&state);
     int comparing = hz.comparing && frame - hz.comparing <= 2;
     hz.bare = 0;
+    update_edge((float)nearRadius);
     choose(scene, h, nearRadius, farRadius, comparing);
     if (hz.bare && frame % 3000 == 0)
         hz.log("horizons: Hytale leaves out the leaves of %d chunks, the nearest %d blocks away", hz.bare, hz.bareNear);

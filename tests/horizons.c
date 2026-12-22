@@ -136,13 +136,16 @@ static void settle(void)
         assert(render());
 }
 
+// Without the pixels where the game has its own terrain, which this one only fades into.
+#define OWN(pixel) ((pixel)[3] > 0 && !((unsigned)(pixel)[1] & 1u << 22))
+
 static int count_pixels(void)
 {
     readTexture(hz.color, 0, GL_RGBA, GL_FLOAT, sizeof pixels, pixels);
     int hits = 0;
     for (int i = 0; i < H; i++)
         for (int j = 0; j < W; j++)
-            hits += pixels[i][j][3] > 0;
+            hits += OWN(pixels[i][j]);
     return hits;
 }
 
@@ -261,8 +264,8 @@ int main(int argc, char **argv)
             float x = (scene[132] + d * nx) / 32, z = (scene[134] + d * (-c - ny * c)) / 32;
             int border = fabsf(x - roundf(x)) < 0.1f || fabsf(z - roundf(z)) < 0.1f;
             int game = fabsf(floorf(x)) < 6 && floorf(z) < -4 && floorf(z) > -14;
-            native += !border && game && !(full[i][j][3] > 0);
-            gaps += !border && !game && !(full[i][j][3] > 0);
+            native += !border && game && !OWN(full[i][j]);
+            gaps += !border && !game && !OWN(full[i][j]);
         }
     printf("from above: %d chunks by the game cover %d pixels, %d gaps around them\n", inside, native, gaps);
     assert(native > 100 && gaps == 0);

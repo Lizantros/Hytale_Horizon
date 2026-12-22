@@ -35,7 +35,7 @@ static const char *terrainVS =
     "gl_Position = ViewProjectionMatrix * vec4(positionFromCameraWS, 1.0);\nview = gl_Position.w; }\n";
 static const char *terrainFS = "#version 410 core\nuniform sampler2DArray uTexture;\nin vec4 fragStaticLight;\nin float view;\n"
     "layout(location=0) out vec4 color;\nlayout(location=1) out float depth;\nvoid main() {\n"
-    "color = texture(uTexture, vec3(0.5, 0.5, 0.0)) * vec4(1.0, 0.0, 0.0, 1.0);\ndepth = view / 1000.0 + fragStaticLight.x * 1e-12; }\n";
+    "color = texture(uTexture, vec3(0.5, 0.5, 0.0)) * vec4(0.5, 0.0, 0.0, 1.0);\ndepth = view / 1000.0 + fragStaticLight.x * 1e-12; }\n";
 static const char *screenVS = "#version 410 core\nout vec2 fragTexCoords;\nvoid main() {\nfragTexCoords = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0;\n"
     "gl_Position = vec4(fragTexCoords * 2.0 - 1.0, 0.0, 1.0); }\n";
 static const char *lightingFS =
@@ -43,7 +43,7 @@ static const char *lightingFS =
     "in vec2 fragTexCoords;\nout vec4 outColor;\nfloat packGBufferMeta(bool a, bool b) { return 1.0; }\n"
     "float getSSAOValue(vec2 uv);\nvoid main() {\nvec2 texCoords = fragTexCoords;\nfloat depth = texture(uDepthTexture, texCoords).r;\n"
     "if (depth < 1.0) {\nvec4 color = texture(uColorTexture, texCoords) * getSSAOValue(texCoords);\n"
-    "vec4 p = InvViewProjectionMatrix * vec4(texCoords * 2.0 - 1.0, 0.5, 1.0);\nvec3 positionFromCameraWS = normalize(p.xyz) * depth * 1000.0;\n"
+    "vec4 p = InvViewProjectionMatrix * vec4(texCoords * 2.0 - 1.0, 0.5, 1.0);\nvec3 positionFromCameraWS = p.xyz / dot(p.xyz, normalize(CameraDirection.xyz)) * depth * 1000.0;\n"
     "vec4 fog = computeFog(positionFromCameraWS, CameraPosition, SunPositionWS, FogTopColor.rgb, FogFrontColor.rgb, FogBackColor.rgb, FogParams, "
     "FogMoodParamsA, FogHeightDensityAtViewer, uFogNoiseTexture, SceneBrightness.r);\n"
     "outColor = mix(color, fog, fog.a * 0.2);\n} else {\ndiscard;\n}\n}\nfloat getSSAOValue(vec2 uv) { return 1.0; }\n";
@@ -93,7 +93,7 @@ int main(int argc, char **argv)
     GL(PFNGLCHECKFRAMEBUFFERSTATUSPROC, glCheckFramebufferStatus); GL(PFNGLCLEARBUFFERFVPROC, glClearBufferfv); GL(PFNGLCLEARCOLORPROC, glClearColor); GL(PFNGLCLEARPROC, glClear);
     GL(PFNGLENABLEPROC, glEnable); GL(PFNGLDISABLEPROC, glDisable); GL(PFNGLVIEWPORTPROC, glViewport); GL(PFNGLDRAWELEMENTSPROC, glDrawElements); GL(PFNGLDRAWARRAYSPROC, glDrawArrays);
     GL(PFNGLREADPIXELSPROC, glReadPixels); GL(PFNGLGETERRORPROC, glGetError); GL(PFNGLSCISSORPROC, glScissor); GL(PFNGLGETUNIFORMBLOCKINDEXPROC, glGetUniformBlockIndex);
-    GL(PFNGLUNIFORMBLOCKBINDINGPROC, glUniformBlockBinding);
+    GL(PFNGLUNIFORMBLOCKBINDINGPROC, glUniformBlockBinding); GL(PFNGLPIXELSTOREIPROC, glPixelStorei);
 
     const char *source[3][2] = {{terrainVS, terrainFS}, {screenVS, lightingFS}, {screenVS, interfaceFS}};
     GLuint program[3];
@@ -177,7 +177,7 @@ int main(int argc, char **argv)
     struct timespec begin, time;
     clock_gettime(CLOCK_MONOTONIC, &begin);
     double length = atof(argv[2]), now = 0;
-    int frames = 0, polled = 0, hidden = 0, bare = 0, looks = 0, beyond = 0, checked = 0;
+    int frames = 0, polled = 0, hidden = 0, bare = 0, looks = 0, beyond = 0, checked = 0, step = 0;
     unsigned worst = 0;
     while (now < length) {
         clock_gettime(CLOCK_MONOTONIC, &time);
@@ -268,6 +268,28 @@ int main(int argc, char **argv)
                 else beyond += far, checked++;
             }
         }
+        static int shot;
+        if (getenv("SHOT") && !shot && now > length * 0.65) { // a picture to look at
+            shot = 1;
+            unsigned char *all = malloc(W * H * 3);
+            FILE *file = fopen(getenv("SHOT"), "wb");
+            glPixelStorei(GL_PACK_ALIGNMENT, 1);
+            glReadPixels(0, 0, W, H, GL_RGB, GL_UNSIGNED_BYTE, all);
+            glPixelStorei(GL_PACK_ALIGNMENT, 4);
+            fprintf(file, "P6 %d %d 255\n", W, H);
+            for (int y = H - 1; y >= 0; y--) fwrite(all + y * W * 3, 3, W, file);
+            fclose(file);
+            free(all);
+        }
+        // The game's ground is darker here than the distant one: no edge may show between them.
+        if (hidden == 2 && now > length * 0.9 && frames % 8 == 0) {
+            static unsigned char column[H * 4];
+            glReadPixels(W / 2, 0, 1, H, GL_RGBA, GL_UNSIGNED_BYTE, column);
+            for (int y = 8; y < H && column[y * 4 + 2] < 100; y++) {
+                int jump = abs(column[y * 4] - column[y * 4 - 32]);
+                step = jump > step ? jump : step;
+            }
+        }
         glUseProgram(program[2]);
         glEnable(GL_SCISSOR_TEST);
         glScissor(W - 80 - frames % 200, 30, 60, 20);
@@ -282,10 +304,10 @@ int main(int argc, char **argv)
         nanosleep(&(struct timespec){0, 8000000}, NULL); // gentle on whatever else uses the graphics card
     }
     int count;
-    printf("%d frames, %.0f fps, distant terrain in %d of %d pixels, %d of %d with F9, keys of the mod seen %d times, GL error %x\n", frames, frames / now, beyond, checked, bare, looks,
+    printf("%d frames, %.0f fps, distant terrain in %d of %d pixels, %d of %d with F9, largest step in the ground %d, keys of the mod seen %d times, GL error %x\n", frames, frames / now, beyond, checked, bare, looks, step,
            polled, worst);
     int off = getenv("NO_TERRAIN") != NULL;
-    if (worst || polled || GetKeyboardState(&count)[74] || !checked || !looks || bare || (off ? beyond : beyond < checked * 9 / 10)) { puts("FAIL"); return 1; }
+    if (worst || polled || GetKeyboardState(&count)[74] || !checked || !looks || bare || step > 60 || (off ? beyond : beyond < checked * 9 / 10)) { puts("FAIL"); return 1; }
     puts("PASS: game");
     fflush(stdout);
     _Exit(0);
