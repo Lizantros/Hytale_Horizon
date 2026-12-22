@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include "gl41.h"
 #include "horizons.h"
 #include "horizon_world.h"
@@ -18,7 +19,8 @@ enum { BIG = 96 << 20, TRIES_BLANK = 4, // the largest mesh, in bytes; tries for
        MAP = 2048, WINDOW = 256, MASK = 64, MASK_HIGH = 32 }; // surfels; surfels; nodes; in flight; bytes; meshes;
                                                               // cells; chunks; chunks; chunks upwards
 #define FADE 0.7f // of the way to the end of the game's terrain, where it begins to turn into the distant one
-enum { SURFELS, NATIVE, NONE, NODES, COMMANDS, CELLS_MAP, NBUF };
+enum { MAP_ROWS = 16 };
+enum { SURFELS, NATIVE, NONE, NODES, COMMANDS, CELLS_MAP, CELLS_NEXT, NBUF };
 
 // Meshes on their way from the game's buffers to the worker, one batch a frame.
 typedef struct {
@@ -63,7 +65,7 @@ static struct {
     // Free ranges of the pool, sorted.
     HwRange *free;
     int freeCount, freeCapacity;
-    int uploaded, full, comparing, lastMap, mapX, mapZ, started;
+    int uploaded, full, comparing, lastMap, maps, mapGone, mapX, mapZ, started;
     float reachTarget[HZ_SECTORS];
     HpPlace place;
     int away; // between two worlds
@@ -92,6 +94,7 @@ static struct {
     X(glBlitNamedFramebuffer, PFNGLBLITNAMEDFRAMEBUFFERPROC)                                                      \
     X(glCheckNamedFramebufferStatus, PFNGLCHECKNAMEDFRAMEBUFFERSTATUSPROC)                                        \
     X(glClearBufferfv, PFNGLCLEARBUFFERFVPROC)                                                                    \
+    X(glClearNamedBufferData, PFNGLCLEARNAMEDBUFFERDATAPROC)                                                      \
     X(glClientWaitSync, PFNGLCLIENTWAITSYNCPROC)                                                                  \
     X(glColorMaski, PFNGLCOLORMASKIPROC)                                                                          \
     X(glCompileShader, PFNGLCOMPILESHADERPROC)                                                                    \
@@ -332,9 +335,9 @@ void hz_setup(HzProc (*get)(const char *), char *(*read)(const char *, size_t *)
     hz.cover = program("horizons/compare.vert", "horizons/cover.frag");
     if (!hz.terrain || !hz.cover)
         return;
-    glCreateBuffers(NBUF, hz.buf);
-    int sizes[NBUF] = {POOL * (int)sizeof(HvSurfel), sizeof hz.mask, sizeof hz.mask, MAX_DRAWS * 16,
-                             MAX_DRAWS * 4 * 16, 16};
+    glCreateBuffers(CELLS_MAP, hz.buf); // the maps only when someone looks
+    int sizes[CELLS_MAP] = {POOL * (int)sizeof(HvSurfel), sizeof hz.mask, sizeof hz.mask, MAX_DRAWS * 16,
+                             MAX_DRAWS * 4 * 16};
     int pool = POOL;
     if (hz.plain) {
         GLint most = 0;
@@ -346,7 +349,7 @@ void hz_setup(HzProc (*get)(const char *), char *(*read)(const char *, size_t *)
         pool = most < POOL ? most / GRAIN * GRAIN : POOL;
         sizes[SURFELS] = pool * (int)sizeof(HvSurfel);
     }
-    for (int i = 0; i < NBUF; i++) {
+    for (int i = 0; i < CELLS_MAP; i++) {
         static const uint32_t nothing[MASK * MASK * MASK_HIGH / 32];
         glNamedBufferStorage(hz.buf[i], sizes[i], i == NONE ? nothing : NULL, GL_DYNAMIC_STORAGE_BIT);
         GLint allocated = 0;
@@ -822,6 +825,7 @@ static void restart(const char *known)
     }
     hz.stageAt = -1;
     hz.lastRender = -1;
+    hz.mapGone = 1;
     hz.started = 0;
     if (!hz.slot || hz.away)
         return;
@@ -1211,48 +1215,179 @@ unsigned hz_render(int frame, const float *scene, int depthUnit, int nearRadius,
     return hz.color;
 }
 
-// A map of the cache for the compare view: height and color of cells of 4 blocks.
-static void draw_map(void)
+// A map of the cache for the compare view: height and color of cells of 4 blocks. Drawing all of
+// it takes far longer than a frame, so each frame does a little, and the last whole one is shown.
+static struct {
+    uint32_t *cells;
+    uint8_t *fine; // level each cell comes from
+    struct {
+        int level, x, y, z;
+    } *node;
+    int nodes, capacity, at, band, x, z, busy, steps, told;
+    uint8_t used[MAP / MAP_ROWS], sent[2][MAP / MAP_ROWS]; // bands of rows with something in them: here, in each buffer
+    double longest;
+} map;
+
+static double map_clock(void)
 {
-    static uint32_t *cells;
-    static uint8_t *fine;
-    if (!cells) {
-        cells = malloc(MAP * MAP * 4);
-        fine = malloc(MAP * MAP);
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec * 1000 + (double)t.tv_nsec / 1e6;
+}
+
+static void map_begin(void)
+{
+    if (!map.cells) {
+        map.cells = calloc(MAP * MAP, 4);
+        map.fine = malloc(MAP * MAP);
+        if (!map.cells || !map.fine) {
+            free(map.cells);
+            free(map.fine);
+            map.cells = NULL;
+            map.fine = NULL;
+            return;
+        }
+        memset(map.fine, 255, MAP * MAP);
     }
-    if (!cells || !fine)
-        return;
-    memset(cells, 0, MAP * MAP * 4);
-    memset(fine, 255, MAP * MAP);
-    hw_lock();
+    map.nodes = map.at = map.band = map.steps = 0;
+    map.longest = 0;
+    map.x = hz.x;
+    map.z = hz.z;
     for (int level = HW_TOP; level >= 2; level--)
         for (HwNode *n = hw_nodes(level); n; n = n->next) {
-            int size = 1 << (level - 2), at = n->data.count[0] + n->data.count[1] + n->data.count[2];
-            for (int i = at; i < n->data.total; i++) {
-                const HvSurfel *s = &n->data.surfels[i];
-                int kind = hv_kind(s);
-                if (kind != HV_YP && kind < HV_LEAF)
-                    continue;
-                int x = (n->x * 32 + hv_x(s)) * size - hz.x / 4, z = (n->z * 32 + hv_z(s)) * size - hz.z / 4;
-                int y = ((n->y * 32 + hv_y(s) + 1) << level) + 1024;
-                uint32_t v = (uint32_t)(y < 1 ? 1 : y > 4095 ? 4095 : y) << 16 | (s->color & 255) >> 3 << 10 |
-                             (s->color >> 8 & 255) >> 3 << 5 | (s->color >> 16 & 255) >> 3;
-                for (int b = z < 0 ? 0 : z; b < z + size && b < MAP; b++)
-                    for (int a = x < 0 ? 0 : x; a < x + size && a < MAP; a++) {
-                        int c = b * MAP + a;
-                        if (fine[c] != level || v >> 16 > cells[c] >> 16) {
-                            cells[c] = v;
-                            fine[c] = (uint8_t)level;
-                        }
-                    }
+            // Finer nodes will cover it all.
+            int covered = level > 2 && n->childMask;
+            for (int i = 0; i < 8; i++)
+                covered &= !(n->childMask >> i & 1) || n->child[i];
+            if (covered)
+                continue;
+            if (map.nodes == map.capacity) {
+                int capacity = map.capacity ? map.capacity * 2 : 4096;
+                void *more = realloc(map.node, (size_t)capacity * sizeof *map.node);
+                if (!more)
+                    return;
+                map.node = more;
+                map.capacity = capacity;
+            }
+            map.node[map.nodes].level = level;
+            map.node[map.nodes].x = n->x;
+            map.node[map.nodes].y = n->y;
+            map.node[map.nodes++].z = n->z;
+        }
+    map.busy = 1;
+}
+
+static void map_node(const HwNode *n)
+{
+    int level = n->level, size = 1 << (level - 2), at = n->data.count[0] + n->data.count[1] + n->data.count[2];
+    for (int i = at; i < n->data.total; i++) {
+        const HvSurfel *s = &n->data.surfels[i];
+        int kind = hv_kind(s);
+        if (kind != HV_YP && kind < HV_LEAF)
+            continue;
+        int x = (n->x * 32 + hv_x(s)) * size - map.x / 4, z = (n->z * 32 + hv_z(s)) * size - map.z / 4;
+        int y = ((n->y * 32 + hv_y(s) + 1) << level) + 1024;
+        uint32_t v = (uint32_t)(y < 1 ? 1 : y > 4095 ? 4095 : y) << 16 | (s->color & 255) >> 3 << 10 |
+                     (s->color >> 8 & 255) >> 3 << 5 | (s->color >> 16 & 255) >> 3;
+        for (int b = z < 0 ? 0 : z; b < z + size && b < MAP; b++) {
+            map.used[b / MAP_ROWS] = 1;
+            for (int a = x < 0 ? 0 : x; a < x + size && a < MAP; a++) {
+                int c = b * MAP + a;
+                if (map.fine[c] != level || v >> 16 > map.cells[c] >> 16) {
+                    map.cells[c] = v;
+                    map.fine[c] = (uint8_t)level;
+                }
             }
         }
-    hw_unlock();
-    glDeleteBuffers(1, &hz.buf[CELLS_MAP]);
-    glCreateBuffers(1, &hz.buf[CELLS_MAP]);
-    glNamedBufferStorage(hz.buf[CELLS_MAP], MAP * MAP * 4, cells, 0);
-    hz.mapX = hz.x;
-    hz.mapZ = hz.z;
+    }
+}
+
+// Works on the map for about that many milliseconds. 1 once every node is in it.
+static int map_nodes(double end)
+{
+    if (map.at < map.nodes && hw_try_lock()) {
+        do {
+            const HwNode *n = hw_find(map.node[map.at].level, map.node[map.at].x, map.node[map.at].y, map.node[map.at].z);
+            if (n)
+                map_node(n);
+        } while (++map.at < map.nodes && map_clock() < end);
+        hw_unlock();
+    }
+    return map.at == map.nodes;
+}
+
+// Empties the bands with something in them.
+static void map_clear(int band)
+{
+    if (map.used[band]) {
+        memset(map.cells + band * MAP_ROWS * MAP, 0, MAP_ROWS * MAP * 4);
+        memset(map.fine + band * MAP_ROWS * MAP, 255, MAP_ROWS * MAP);
+    }
+    map.used[band] = 0;
+}
+
+static void map_step(int frame)
+{
+    enum { BANDS = MAP / MAP_ROWS };
+    double end = map_clock() + 1.5;
+    if (!map.busy) {
+        if (frame - hz.lastMap >= 30 && hw_try_lock()) {
+            map_begin();
+            hw_unlock();
+        }
+        return;
+    }
+    if (!map_nodes(end))
+        return;
+    for (; map.band < BANDS && map_clock() < end; map.band++) {
+        if (map.used[map.band] || map.sent[1][map.band])
+            glNamedBufferSubData(hz.buf[CELLS_NEXT], map.band * MAP_ROWS * MAP * 4, MAP_ROWS * MAP * 4,
+                                 map.cells + map.band * MAP_ROWS * MAP);
+        map.sent[1][map.band] = map.used[map.band];
+        map_clear(map.band);
+    }
+    if (map.band < BANDS)
+        return;
+    GLuint shown = hz.buf[CELLS_NEXT];
+    hz.buf[CELLS_NEXT] = hz.buf[CELLS_MAP];
+    hz.buf[CELLS_MAP] = shown;
+    uint8_t sent[BANDS];
+    memcpy(sent, map.sent[0], sizeof sent);
+    memcpy(map.sent[0], map.sent[1], sizeof sent);
+    memcpy(map.sent[1], sent, sizeof sent);
+    hz.mapX = map.x;
+    hz.mapZ = map.z;
+    hz.lastMap = frame;
+    map.busy = 0;
+    hz.maps++;
+}
+
+static void draw_map(int frame)
+{
+    const uint32_t none = 0;
+    if (!hz.buf[CELLS_MAP])
+        for (int i = CELLS_MAP; i <= CELLS_NEXT; i++) {
+            glCreateBuffers(1, &hz.buf[i]);
+            glNamedBufferStorage(hz.buf[i], MAP * MAP * 4, NULL, GL_DYNAMIC_STORAGE_BIT);
+            hz.mapGone = 1;
+        }
+    if (hz.mapGone) { // of another world
+        for (int i = CELLS_MAP; i <= CELLS_NEXT; i++)
+            glClearNamedBufferData(hz.buf[i], GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT, &none);
+        memset(map.sent, 0, sizeof map.sent);
+        for (int i = 0; map.cells && i < MAP / MAP_ROWS; i++)
+            map_clear(i);
+        map.busy = map.told = hz.mapGone = 0;
+        hz.lastMap = frame - 30;
+    }
+    int maps = hz.maps;
+    double from = map_clock();
+    map_step(frame);
+    double took = map_clock() - from;
+    map.steps++;
+    map.longest = took > map.longest ? took : map.longest;
+    if (hz.maps != maps && !map.told++)
+        hz.log("horizons: map of %d nodes drawn in %d frames, %.1f ms at most in one", map.nodes, map.steps, map.longest);
 }
 
 // Covers the target, normally the window, with the game's picture, the same view drawn from the Horizons cache alone
@@ -1285,10 +1420,7 @@ int hz_compare(unsigned target, int frame, const float *scene, int w, int h, int
         glGetIntegeri_v(GL_TEXTURE_BINDING_2D, i, &textures[i]);
         glGetIntegeri_v(GL_SAMPLER_BINDING, i, &samplers[i]);
     }
-    if (!hz.comparing || frame - hz.lastMap >= 30) {
-        draw_map();
-        hz.lastMap = frame;
-    }
+    draw_map(frame);
     hz.comparing = frame;
     int known = hz.started && hz.width && frame - hz.lastRender <= 1;
     glDisablei(GL_SCISSOR_TEST, 0);

@@ -460,7 +460,7 @@ int main(int argc, char **argv)
     clear(windowTexture, CW, CH, GL_RGBA, GL_UNSIGNED_BYTE, &blue);
     glGetIntegeri_v(GL_TEXTURE_BINDING_2D, 1, &bound);
     clear(depth, W, H, GL_RED, GL_FLOAT, &zero);
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 3 || (i < 500 && !hz.maps); i++) { // the map takes several frames
         render();
         clear(windowTexture, CW, CH, GL_RGBA, GL_UNSIGNED_BYTE, &blue);
         assert(hz_compare(window, frame - 1, scene, CW, CH, 96, 4096) && !error());

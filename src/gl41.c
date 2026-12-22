@@ -87,6 +87,19 @@ static void APIENTRY e_glNamedBufferSubData(GLuint buffer, GLintptr offset, GLsi
     r_glBufferSubData(GL_COPY_WRITE_BUFFER, offset, size, from);
     r_glBindBuffer(GL_COPY_WRITE_BUFFER, (GLuint)before);
 }
+// Only for whole numbers of 32 bits.
+static void APIENTRY e_glClearNamedBufferData(GLuint buffer, GLenum cell, GLenum format, GLenum type, const void *value)
+{
+    (void)cell; (void)format; (void)type;
+    GLint size = 0, before = integer(GL_COPY_WRITE_BUFFER);
+    r_glBindBuffer(GL_COPY_WRITE_BUFFER, buffer);
+    r_glGetBufferParameteriv(GL_COPY_WRITE_BUFFER, GL_BUFFER_SIZE, &size);
+    uint32_t *all = size > 0 ? malloc((size_t)size) : NULL;
+    for (int i = 0; all && i < size / 4; i++) all[i] = *(const uint32_t *)value;
+    if (all) r_glBufferSubData(GL_COPY_WRITE_BUFFER, 0, size, all);
+    free(all);
+    r_glBindBuffer(GL_COPY_WRITE_BUFFER, (GLuint)before);
+}
 static void APIENTRY e_glGetNamedBufferParameteriv(GLuint buffer, GLenum what, GLint *value)
 {
     *value = 0;
@@ -536,7 +549,7 @@ GlProc gl41_proc(const char *name)
 {
 #define E(function) {#function, (GlProc)e_##function}
     static const struct { const char *name; GlProc function; } stands[] = {
-        E(glCreateBuffers), E(glNamedBufferStorage), E(glNamedBufferSubData), E(glGetNamedBufferParameteriv), E(glCopyNamedBufferSubData),
+        E(glCreateBuffers), E(glNamedBufferStorage), E(glNamedBufferSubData), E(glClearNamedBufferData), E(glGetNamedBufferParameteriv), E(glCopyNamedBufferSubData),
         E(glMapNamedBufferRange), E(glDeleteBuffers), E(glBindBuffer), E(glBindBufferBase), E(glBindBufferRange), E(glGetIntegerv),
         E(glGetIntegeri_v), E(glGetInteger64i_v), E(glBindTextureUnit), E(glCreateTextures), E(glDeleteTextures), E(glTextureStorage2D),
         E(glGetTextureLevelParameteriv), E(glGetTextureSubImage), E(glNamedFramebufferTexture), E(glCheckNamedFramebufferStatus),
