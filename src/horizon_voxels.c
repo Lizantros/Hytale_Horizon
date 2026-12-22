@@ -294,6 +294,7 @@ int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas)
         free(model);
         return 0;
     }
+    int looked = 0, blank = 0; // surfaces, and those without a visible texel
     for (int kind = 0; kind < HV_MESHES; kind++) {
         const HvMesh *m = &mesh[kind];
         for (int i = 0; m->indices && i + 6 <= m->indexCount; i += 6) {
@@ -318,13 +319,15 @@ int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas)
                         push(&list, p[0], p[1], p[2], HV_WATER, q.sky, effect, rgb, 255);
                     continue;
                 }
-                float quarter[4], sum[3] = {0};
+                float quarter[4], sum[3] = {0}, seen = 0;
                 for (int k = 0; k < 4; k++) {
-                    surface(atlas, &q, (k & 1) * 0.5f, (k >> 1) * 0.5f, (k & 1) * 0.5f + 0.5f, (k >> 1) * 0.5f + 0.5f, rgb);
+                    seen += surface(atlas, &q, (k & 1) * 0.5f, (k >> 1) * 0.5f, (k & 1) * 0.5f + 0.5f, (k >> 1) * 0.5f + 0.5f, rgb);
                     quarter[k] = luminance(rgb);
                     for (int c = 0; c < 3; c++)
                         sum[c] += rgb[c] / 4;
                 }
+                looked++;
+                blank += seen <= 0;
                 solid[cell(p[0], p[1], p[2])] = 1;
                 push(&list, p[0], p[1], p[2], face, q.sky, 0, sum, detail(quarter));
                 continue;
@@ -332,6 +335,8 @@ int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas)
             // Models tell their block.
             int c = v->block & 0x7fff;
             float share = surface(atlas, &q, 0, 0, 1, 1, rgb);
+            looked++;
+            blank += share <= 0;
             if (share <= 0)
                 continue;
             if (kind == HV_MESH_MODELS && effect <= 15) // bending in the wind: plants, as one, or leaves
@@ -363,6 +368,10 @@ int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas)
     free(solid);
     free(leaf);
     free(model);
+    if (blank * 4 > looked) { // the textures of these blocks have not come yet
+        free(list.list);
+        return 0;
+    }
     return finish(out, &list);
 }
 

@@ -314,7 +314,19 @@ int main(int argc, char **argv)
     assert(count_pixels() == all);
 
     // An edit replaces the ground: half of the chunk is gone, the rest lies lower.
+    // The textures are read again for every world, before anything is recorded there: the game
+    // uses the same texture for all.
+    assert(!hz.atlasReady);
     int before = hz.recorded;
+    for (int i = 0; i < 300 && !hz.atlasReady; i++) {
+        chunk(0, 0, 1, 0, 0);
+        assert(hz.recorded == before || hz.atlasReady);
+        render();
+        usleep(1000);
+    }
+    assert(hz.atlasReady);
+    render();
+    before = hz.recorded;
     for (int i = 0; i < 3; i++) {
         chunk(1, 0, 1, -9, 0);
         render();

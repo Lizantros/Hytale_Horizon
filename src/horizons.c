@@ -51,7 +51,7 @@ static struct {
     int atlasW, atlasH, atlasPages, atlasPage, atlasNext, atlasTries;
     GLsync atlasFence;
     uint8_t *atlasCopy, *atlasMapped;
-    int atlasReady, atlasChanged;
+    int atlasReady, atlasChanged, atlasRow; // rows of the page already compared
     // Free ranges of the pool, sorted.
     HwRange *free;
     int freeCount, freeCapacity;
@@ -430,7 +430,7 @@ static void read_atlas(GLuint texture)
         hz.atlasW = w;
         hz.atlasH = h;
         hz.atlasPages = pages;
-        hz.atlasPage = hz.atlasTries = 0;
+        hz.atlasPage = hz.atlasTries = hz.atlasRow = 0;
         hz.atlasNext = hz.frame;
         hz.atlasReady = 0;
         const GLbitfield flags = GL_MAP_READ_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
@@ -439,7 +439,7 @@ static void read_atlas(GLuint texture)
         hz.atlasMapped = glMapNamedBufferRange(hz.atlasBuffer, 0, (GLsizeiptr)w * h * 4, flags);
         hz.atlasCopy = calloc((size_t)(w / 4) * (h / 4) * pages, 4);
     }
-    if (!hz.atlasMapped || !hz.atlasCopy || hz.atlasTries >= 4 || hz.frame < hz.atlasNext)
+    if (!hz.atlasMapped || !hz.atlasCopy || hz.frame < hz.atlasNext)
         return;
     if (!hz.atlasFence) {
         GLint buffer, row, rows, images, skip[3], alignment;
@@ -462,25 +462,41 @@ static void read_atlas(GLuint texture)
     GLenum state = glClientWaitSync(hz.atlasFence, 0, 0);
     if (state == GL_TIMEOUT_EXPIRED)
         return;
-    glDeleteSync(hz.atlasFence);
-    hz.atlasFence = NULL;
-    HvAtlas page;
-    if (state == GL_WAIT_FAILED || !hv_atlas(&page, hz.atlasMapped, hz.atlasW, hz.atlasH, 1))
+    // Later readings are done in small parts: a whole page would be felt as a hitch.
+    int rows = hz.atlasReady ? (hz.atlasH / 32 + 3) / 4 * 4 : hz.atlasH / 4 * 4, left = hz.atlasH / 4 * 4 - hz.atlasRow;
+    HvAtlas part;
+    if (rows > left)
+        rows = left;
+    if (state == GL_WAIT_FAILED ||
+        !hv_atlas(&part, hz.atlasMapped + (size_t)hz.atlasRow * hz.atlasW * 4, hz.atlasW, rows, 1)) {
+        glDeleteSync(hz.atlasFence);
+        hz.atlasFence = NULL;
+        hz.atlasRow = 0;
         return;
-    size_t bytes = (size_t)page.width * page.height * 4;
-    uint8_t *to = hz.atlasCopy + bytes * hz.atlasPage;
-    if (memcmp(to, page.texels, bytes)) {
-        memcpy(to, page.texels, bytes);
+    }
+    size_t line = (size_t)part.width * 4, bytes = line * (hz.atlasH / 4);
+    uint8_t *to = hz.atlasCopy + bytes * hz.atlasPage + line * (hz.atlasRow / 4);
+    if (memcmp(to, part.texels, line * part.height)) {
+        memcpy(to, part.texels, line * part.height);
         hz.atlasChanged = 1;
     }
-    free(page.texels);
+    free(part.texels);
+    hz.atlasRow += rows;
+    if (rows < left)
+        return;
+    glDeleteSync(hz.atlasFence);
+    hz.atlasFence = NULL;
+    hz.atlasRow = 0;
     if (++hz.atlasPage < hz.atlasPages)
         return;
     hz.atlasPage = 0;
-    hz.atlasNext = hz.frame + (900 << hz.atlasTries++);
+    // Servers send textures of their own, that may come late: never stop looking.
+    hz.atlasNext = hz.frame + (300 << hz.atlasTries);
+    if (hz.atlasTries < 5)
+        hz.atlasTries++;
     if (!hz.atlasChanged)
         return;
-    HvAtlas all = {malloc(bytes * hz.atlasPages), page.width, page.height, hz.atlasPages};
+    HvAtlas all = {malloc(bytes * hz.atlasPages), hz.atlasW / 4, hz.atlasH / 4, hz.atlasPages};
     if (!all.texels)
         return;
     memcpy(all.texels, hz.atlasCopy, bytes * hz.atlasPages);
@@ -718,6 +734,15 @@ static void restart(const char *known)
     hz.started = 0;
     if (!hz.slot || hz.away)
         return;
+    if (!known) {
+        // The game fills the same texture with the blocks of the next world or server.
+        hz.atlasReady = hz.atlasPage = hz.atlasRow = hz.atlasTries = 0;
+        hz.atlasNext = 0;
+        hz.atlasChanged = 1;
+        if (hz.atlasFence)
+            glDeleteSync(hz.atlasFence);
+        hz.atlasFence = NULL;
+    }
     open_world(known);
     hz.started = 1;
 }
