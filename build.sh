@@ -18,5 +18,8 @@ trap 'rm -rf -- "$stage"' EXIT
     "-I$sdk/include" "-I$vulkan/include" $(pkg-config --cflags cairo) "$root"/src/*.c -o "$stage/libhorizon.so" \
     -Wl,-z,defs -Wl,-Bsymbolic-functions -Wl,-soname,libSDL3.so '-Wl,-rpath,$ORIGIN' "-Wl,--version-script=$root/src/exports.map" \
     -Wl,--no-as-needed "$stage/original.so" -Wl,--as-needed $(pkg-config --libs cairo) -ldl -lpthread -lm
+# A function newer than that would keep the game from loading the mod.
+newest=$(LC_ALL=C grep -aoE 'GLIBC_2\.[0-9]+' "$stage/libhorizon.so" | sort -uV | tail -n 1)
+[[ ${newest#GLIBC_2.} -le 38 ]] || { echo "Needs $newest, newer than the one in Flatpak." >&2; exit 1; }
 mv -f -- "$stage/libhorizon.so" "$root/build/libhorizon.so"
 echo "Built $root/build/libhorizon.so"

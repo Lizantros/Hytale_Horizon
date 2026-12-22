@@ -685,7 +685,7 @@ void hz_mesh(int frame, int kind, const float *scene, const float *model, unsign
         hz.mask[bit >> 5] |= 1u << (bit & 31);
     if (kind == HV_MESH_BLOCKS)
     {
-        float *far = &hz.farthest[(int)((atan2f(model[14] + 16, model[12] + 16) / 6.28318531f + 1) * HZ_SECTORS) % HZ_SECTORS];
+        float *far = &hz.farthest[(int)(((float)atan2(model[14] + 16, model[12] + 16) / 6.28318531f + 1) * HZ_SECTORS) % HZ_SECTORS];
         *far = fmaxf(*far, hypotf(model[12] + 16, model[14] + 16));
     }
     if (kind == HV_MESH_MODELS && chunk[1] >= 0 && chunk[1] < MASK_HIGH)
