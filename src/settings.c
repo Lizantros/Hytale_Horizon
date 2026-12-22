@@ -30,6 +30,10 @@ const char *mod_directory(void)
     if (forced) snprintf(directory, sizeof directory, "%s", forced);
     else if (dladdr((void *)mod_directory, &self) && self.dli_fname) {
         const char *slash = strrchr(self.dli_fname, '/');
+#ifdef __APPLE__ // beside Hytale.app: a new file inside would break its signature
+        const char *app = strstr(self.dli_fname, "/Hytale.app/");
+        if (app) slash = app;
+#endif
         snprintf(directory, sizeof directory, "%.*s.horizon", slash ? (int)(slash + 1 - self.dli_fname) : 0, self.dli_fname);
     } else strcpy(directory, ".horizon");
     return directory;
