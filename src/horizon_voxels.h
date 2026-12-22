@@ -45,7 +45,8 @@ typedef struct {
     const uint32_t *indices;
     int vertexCount, indexCount;
 } HvMesh;
-int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas);
+// Returns 0 while the textures of many of its blocks are missing. With `whole` 0 it takes what there is.
+int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas, int whole);
 // The node with the part that comes from one kind of mesh replaced.
 int hv_merge(HvNode *out, const HvNode *old, const HvNode *fresh, int mesh);
 // The node twice as coarse, out of its eight parts (x + 2y + 4z), some of them NULL.

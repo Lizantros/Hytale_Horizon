@@ -12,7 +12,8 @@
 
 __attribute__((used)) static const char marker[] = "HYTALE_HORIZON_V1";
 
-enum { POOL = 12 << 20, GRAIN = 64, MAX_DRAWS = 8192, STAGES = 6, STAGE_BYTES = 4 << 20, STAGE_MESHES = 64,
+enum { BIG = 96 << 20, TRIES_BLANK = 4, // the largest mesh, in bytes; tries for one without textures
+       POOL = 12 << 20, GRAIN = 64, MAX_DRAWS = 8192, STAGES = 6, STAGE_BYTES = 4 << 20, STAGE_MESHES = 64,
        MAP = 2048, WINDOW = 256, MASK = 64, MASK_HIGH = 32 }; // surfels; surfels; nodes; in flight; bytes; meshes;
                                                               // cells; chunks; chunks; chunks upwards
 enum { SURFELS, NATIVE, NONE, NODES, COMMANDS, CELLS_MAP, NBUF };
@@ -24,13 +25,13 @@ typedef struct {
     int used, count, pending, submitted;
     GLsync fence;
     struct {
-        int x, y, z, kind, vertices, indices, vertexAt, indexAt;
+        int x, y, z, kind, vertices, indices, vertexAt, indexAt, last;
     } mesh[STAGE_MESHES];
 } Stage;
 
 // What was last recorded of each chunk mesh, to notice changes.
 typedef struct {
-    int x, y, z, kind, count, frame, used; // used: last drawn, 0 = free
+    int x, y, z, kind, count, frame, used, blank; // used: last drawn, 0 = free; blank: tries without textures
 } Seen;
 
 static struct {
@@ -40,7 +41,10 @@ static struct {
     GLuint shot, shotFbo;
     int shotW, shotH;
     float reach[HZ_SECTORS];
-    Stage stage[STAGES];
+    // The farthest chunk drawn by the game for each direction: in this frame, eased, and the least of neighbours.
+    float farthest[HZ_SECTORS], end[HZ_SECTORS], edge[HZ_SECTORS], nearestEdge;
+    Stage stage[STAGES + 1]; // the last one for a single mesh too large for the others
+    int large, refused, largest; // so far in this world
     int stageAt; // being filled this frame, -1 none
     Seen seen[1 << 15];
     int recorded;
@@ -534,7 +538,7 @@ static void poll_stages(void)
             s->fence = NULL;
             __atomic_store_n(&s->pending, state == GL_WAIT_FAILED ? 0 : s->count, __ATOMIC_RELEASE);
             for (int k = 0; state != GL_WAIT_FAILED && k < s->count; k++) {
-                HwJob job = {.x = s->mesh[k].x, .y = s->mesh[k].y, .z = s->mesh[k].z, .kind = s->mesh[k].kind,
+                HwJob job = {.x = s->mesh[k].x, .y = s->mesh[k].y, .z = s->mesh[k].z, .kind = s->mesh[k].kind, .last = s->mesh[k].last,
                              .pending = &s->pending};
                 job.mesh = (HvMesh){(const HvVertex *)(s->mapped + s->mesh[k].vertexAt),
                                     (const uint32_t *)(s->mapped + s->mesh[k].indexAt), s->mesh[k].vertices, s->mesh[k].indices};
@@ -558,7 +562,7 @@ static void close_stage(void)
 }
 
 // Copies the mesh of the current vertex array. Returns 0 to try again in a later frame.
-static int record(int x, int y, int z, int kind, int count)
+static int record(int x, int y, int z, int kind, int count, int last)
 {
     if (hz.stageAt < 0)
         for (int i = 0; i < STAGES && hz.stageAt < 0; i++)
@@ -607,6 +611,7 @@ static int record(int x, int y, int z, int kind, int count)
     s->mesh[s->count].indices = count;
     s->mesh[s->count].vertexAt = vertexAt;
     s->mesh[s->count].indexAt = indexAt;
+    s->mesh[s->count].last = last;
     s->count++;
     hz.recorded++;
     return 1;
@@ -623,6 +628,18 @@ void hz_mesh(int frame, int kind, const float *scene, const float *model, unsign
         memset(hz.models, 0, sizeof hz.models);
         poll_stages();
         read_atlas(atlas);
+        // Meshes whose textures had not come: again a little later, the last time as they are.
+        for (HwJob job; hw_refused(&job);) {
+            Seen *s = seen(job.x, job.y, job.z, job.kind == HV_MESH_FLUIDS ? job.kind + job.mesh.indexCount * 4 : job.kind);
+            if (!s)
+                continue;
+            hz.refused++;
+            s->blank++;
+            s->count = -1;
+            s->frame = frame + 100 * s->blank;
+            if (hz.atlasNext > frame + 60) // look at the textures again at once
+                hz.atlasNext = frame + 60, hz.atlasTries = 0;
+        }
     }
     int chunk[3];
     for (int i = 0; i < 3; i++) {
@@ -646,9 +663,9 @@ void hz_mesh(int frame, int kind, const float *scene, const float *model, unsign
     // A chunk can have several transparent meshes. They are told apart by their size.
     Seen *s = seen(chunk[0], chunk[1], chunk[2], kind == HV_MESH_FLUIDS ? kind + count * 4 : kind);
     // Edits nearly always change the number of indices. The rest is caught by a slow refresh.
-    if (!s || (s->count == count && frame - s->frame < 1800 + (bit & 511)))
+    if (!s || (s->count == count && frame - s->frame < 1800 + (bit & 511)) || (s->count < 0 && frame < s->frame))
         return;
-    if (record(chunk[0], chunk[1], chunk[2], kind, count)) {
+    if (record(chunk[0], chunk[1], chunk[2], kind, count, s->blank >= TRIES_BLANK)) {
         s->count = count;
         s->frame = frame;
     }
@@ -735,6 +752,9 @@ static void restart(const char *known)
     for (int n; (n = hw_released(r, 64));)
         for (int i = 0; i < n; i++)
             give_back(r[i]);
+    if (hz.large || hz.refused)
+        hz.log("horizons: %d large meshes recorded, up to %d MB, %d came before their textures", hz.large, hz.largest >> 20, hz.refused);
+    hz.large = hz.refused = hz.largest = 0;
     memset(hz.seen, 0, sizeof hz.seen);
     memset(hz.mask, 0, sizeof hz.mask);
     memset(hz.reach, 0, sizeof hz.reach);

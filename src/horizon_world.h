@@ -22,6 +22,7 @@ typedef struct {
     int x, y, z, kind; // chunk, HV_MESH_*
     HvMesh mesh;       // must stay valid until *pending drops
     int *pending;      // decremented when done
+    int last;          // no further try: take it even where textures are missing
 } HwJob;
 
 typedef struct {
@@ -31,6 +32,7 @@ typedef struct {
 // `candidates` are folders of worlds this may be one of; hw_match tells which, or -1.
 void hw_start(const char *directory, int fresh, char (*candidate)[4200], int candidates, void (*log)(const char *, ...));
 int hw_match(void);
+int hw_refused(HwJob *out); // a mesh whose textures were missing, to be sent again later; or 0
 const char *hw_path(void);
 void hw_stop(int discard); // saves everything, or deletes the folder
 void hw_focus(float x, float z, int nativeRadius, int farRadius, int base);
