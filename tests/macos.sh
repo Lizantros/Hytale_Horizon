@@ -40,8 +40,8 @@ done
 log=$stage/UserData/Logs/2026-01-01_10-00-00_client.log
 printf '%s\n' '2026-01-01 10:00:00.0|INFO|X.AppStartup|Connecting to singleplayer world "Test"' \
     '2026-01-01 10:00:00.0|INFO|X.AppGameLoading|GameInstance.OnWorldJoined' > "$log"
-# The log is held open, as the game does.
-"$macos/HytaleClient" "$macos/libSDL3.dylib" 20 9>> "$log" > "$out/game.txt" 2>&1 &
+# The log is held open, as the game does. Long, as a Mac without a graphics card shows few frames.
+"$macos/HytaleClient" "$macos/libSDL3.dylib" 90 9>> "$log" > "$out/game.txt" 2>&1 &
 game=$!
 sleep 2
 if remove; then fail 'removed while the game runs'; fi

@@ -1,57 +1,114 @@
 # Hytale Horizon
 
-Distant terrain for Hytale on Linux, without a shader pack. Horizon remembers the terrain you have
-seen and draws it beyond the view distance of the game, in the game's own look. It also brings
-NVIDIA frame generation and Reflex, and has its own menu.
+See further in Hytale. Horizon remembers the terrain you have been near and draws it beyond the view
+distance of the game, in the game's own look. No shader pack needed.
 
-Not affiliated with Hypixel Studios or NVIDIA. It only changes what is drawn: it cannot show places
-you have not seen, and it reads or sends nothing on the network.
+It only changes what is drawn. It cannot show places you have not been near, leaves out caves, and
+reads or sends nothing on the network. Not affiliated with Hypixel Studios or NVIDIA.
 
-## What you need
+| | Windows | Mac (Apple silicon) | Linux |
+|---|---|---|---|
+| Distant terrain and menu | yes | yes | yes |
+| NVIDIA frame generation and Reflex | not yet | no | yes |
+| Tried in the real game | **not yet** | **not yet** | yes |
 
-- Linux on x86_64, with Hytale from its Flatpak launcher (or another folder, see below)
-- OpenGL 4.5 for distant terrain
-- For **frame generation**: a GeForce RTX 40 or newer; 3x and more need an RTX 50
-- For **Reflex**: an NVIDIA card whose driver has `VK_NV_low_latency2`
-- To build: a C compiler, `pkg-config`, Python 3, and the headers of cairo and OpenGL
+The Windows and Mac versions are new. They pass automatic tests on real Windows and macOS systems
+with a small stand-in for the game, but nobody has played with them yet. If something goes wrong,
+uninstall and tell us in the [issues](https://github.com/Lizantros/Hytale_Horizon/issues), with the
+file `horizon.log` (see [Something is wrong](#something-is-wrong)).
 
-## Install
+## Install on Windows
 
-Close Hytale, then:
+1. Download `Hytale-Horizon-Windows.zip` from the [releases](https://github.com/Lizantros/Hytale_Horizon/releases).
+2. Right-click it, choose **Extract All**, and open the new folder.
+3. Close Hytale, then double-click **Install.bat**.
+4. Start Hytale as usual and press **Home**.
+
+Windows may show "Windows protected your PC", because the files are not signed by a company. If you
+downloaded them from the page above, choose **More info**, then **Run anyway**.
+
+To remove it, close Hytale and double-click **Uninstall.bat**.
+
+## Install on a Mac
+
+You need a Mac with Apple silicon (M1 or newer).
+
+1. Download `Hytale-Horizon-macOS.zip` from the [releases](https://github.com/Lizantros/Hytale_Horizon/releases)
+   and double-click it to extract it.
+2. Close Hytale and open the app **Terminal**.
+3. Type `bash` and a space, drag **install.sh** from the new folder into the window, and press Return.
+4. Start Hytale as usual and press **Home** (**fn + left arrow** on a MacBook).
+
+To remove it, do the same with **uninstall.sh**.
+
+If Terminal is not allowed to change Hytale, turn it on in **System Settings > Privacy & Security >
+App Management**, install again, then turn it off.
+
+**What this changes:** macOS only lets Hytale load files signed by Hypixel. The installer therefore
+signs Hytale again on your own Mac. Until you uninstall, Hytale runs without Apple's check of
+Hypixel's signature and without the protection that keeps other libraries out of it. macOS may also
+ask again for permissions such as the microphone. Uninstalling puts Hypixel's signature back.
+
+## Install on Linux
+
+You need an x86_64 computer, a C compiler, `pkg-config`, Python 3, and the headers of cairo and
+OpenGL. Close Hytale, then:
 
 ```bash
+git clone https://github.com/Lizantros/Hytale_Horizon.git
+cd Hytale_Horizon
 ./build.sh
 ./install.sh
 ```
 
-The build downloads NVIDIA's DLSS headers and frame generation library, and Khronos' Vulkan headers.
-They are pinned by checksum and are not part of this repository; NVIDIA's license applies to its files.
+The build downloads NVIDIA's frame generation files and Khronos' Vulkan headers, which have their own
+licenses. `./install.sh --uninstall` removes Horizon.
 
-Run `./install.sh` again after an update of the game. `./install.sh --uninstall` puts the game's own
-library back, and keeps your settings and terrain in `Client/.horizon`. For a game in another place,
-add `--client /path/to/Client`.
+Frame generation needs a GeForce RTX 40 or newer, and 3x or more an RTX 50. Reflex needs an NVIDIA
+card whose driver has `VK_NV_low_latency2`.
 
-Horizon and Aurora Shaders hook the game in the same place, so only one can be installed at a time.
-`./install.sh --terrain <Client>/.aurora/horizons` copies the terrain Aurora has saved.
+## After an update of Hytale
+
+Close the game and install again, the same way. Your settings and terrain are kept, also when you
+uninstall. Horizon and Aurora Shaders use the same place, so only one can be installed at a time.
 
 ## Keys
 
 | Key | |
 |---|---|
-| **Home** | Open or close the menu; another key can be chosen there |
+| **Home** | Open or close the menu; you can choose another key there |
 | **Ctrl**, held in the menu | Play while the menu stays open |
-| **Ctrl+F9** | Compare the game, the same view from the recorded terrain alone, and a map of it |
+| **F9** | See the game without Horizon's terrain, and back; it goes on remembering |
+| **Ctrl + F9** | Compare the game, the remembered terrain alone, and a map of it |
+
+The menu is in English, and can be switched to French.
 
 ## Good to know
 
 - Terrain appears in the distance once you have been near it. Each world, server and dimension has
-  its own folder. Caves and overhangs are left out.
-- Distant terrain costs graphics power. It can replace a part of the view distance of the game.
-- Frame generation makes motion look smoother; it does not make the game react faster. Moving
-  creatures can show artifacts.
-- `Client/.horizon/horizon.log` tells what happened when something does not work.
+  its own.
+- Distant terrain costs graphics power. If the game gets slow, choose a shorter distance in the
+  menu, or lower the view distance of the game.
+- Frame generation makes motion look smoother, but the game does not react faster. Moving creatures
+  can show artifacts.
 
-## Tests
+## Something is wrong
+
+Horizon keeps its files in the folder `.horizon`, with `horizon.log`, inside the game's `Client` folder:
+
+- Windows: `%APPDATA%\Hytale\install\release\package\game\latest\Client`
+- Mac: `~/Library/Application Support/Hytale/install/release/package/game/latest/Client`
+- Linux: `~/.var/app/com.hypixel.HytaleLauncher/data/Hytale/install/release/package/game/latest/Client`
+
+If Hytale is somewhere else, the Windows installer asks for that folder. On Mac and Linux, add
+`--client /path/to/Client` after `install.sh`. If the game no longer starts, uninstall Horizon, or
+repair Hytale in its launcher.
+
+## For developers
+
+`build-windows.sh` builds the Windows version on Linux with MinGW-w64, `build-macos.sh` the Mac
+version on a Mac, and `tools/package.sh Windows|macOS` puts the download together. GitHub does all of
+that and runs `tests/windows.ps1` and `tests/macos.sh` for each push. On Linux:
 
 ```bash
 tests/horizons.sh
@@ -62,4 +119,5 @@ python3 tests/test_install.py
 HYTALE_SHADERS=/path/to/game/shaders python3 tests/test_shaders.py
 ```
 
-`tests/game.sh` runs a tiny stand-in for the game in a hidden screen and needs gamescope and SDL3.
+`HORIZON_GL41=1 tests/horizons.sh` tries what Macs use, `CANVAS=1 tests/menu.sh` the menu of Windows
+and Mac. `tests/game.sh` runs a stand-in for the game in a hidden screen and needs gamescope and SDL3.
