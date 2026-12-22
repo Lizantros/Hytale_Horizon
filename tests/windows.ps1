@@ -13,6 +13,7 @@ $logs = Join-Path $stage 'UserData\Logs'
 $library = Join-Path $client 'SDL3.dll'
 $original = Join-Path $client 'SDL3_horizon.dll'
 $env:HORIZON_NO_PAUSE = '1'
+$owner = '11111111-2222-3333-4444-555555555555'
 [void](New-Item -ItemType Directory -Force $client, $logs, $Out)
 $Out = (Resolve-Path $Out).ProviderPath
 Copy-Item "$built\game.exe" "$client\HytaleClient.exe"
@@ -20,8 +21,14 @@ Copy-Item "$built\menu.exe" $client
 Copy-Item $Sdl $library
 if ($Mesa) { Copy-Item "$Mesa\*.dll" $client }
 [IO.File]::WriteAllLines("$logs\2026-01-01_10-00-00_client.log", [string[]]@(
-    '2026-01-01 10:00:00.0|INFO|X.AppStartup|Connecting to singleplayer world "Test"',
-    '2026-01-01 10:00:00.0|INFO|X.AppGameLoading|GameInstance.OnWorldJoined'))
+    '2026-01-01 10:00:00.0|INFO|HytaleClient.Application.AppStartup|Connecting to singleplayer world "Test/"... ',
+    "2026-01-01 10:00:00.0|INFO|HytaleClient.Networking.SingleplayerServer|SERVER - [ServerAuthManager] Singleplayer mode, owner: Me ($owner) ",
+    "2026-01-01 10:00:00.0|INFO|HytaleClient.Networking.SingleplayerServer|SERVER - [INFO] [World|default] Adding player 'x' to world 'default' at location null ($owner) ",
+    '2026-01-01 10:00:00.0|INFO|HytaleClient.Networking.PacketHandler|Received JoinWorldPacket ',
+    '2026-01-01 10:00:00.0|INFO|HytaleClient.Application.AppGameLoading|GameInstance.OnWorldJoined() '))
+$world = Join-Path $stage 'UserData\Saves\Test\universe\worlds\default'
+[void](New-Item -ItemType Directory -Force $world)
+[IO.File]::WriteAllText("$world\config.json", '{"Version": 5, "UUID": {"$binary": "one==", "$type": "04"}}')
 
 function Check($ok, [string]$what) { if (-not $ok) { throw "FAIL: $what" }; Write-Host "ok: $what" }
 function Hash($path) { (Get-FileHash -LiteralPath $path).Hash }
@@ -32,6 +39,7 @@ function Run([string]$bat, [int]$expected = 0, [string]$folder = $client) {
     $text
 }
 $sdlHash = Hash $Sdl
+$record = 176 # bytes, of a Record in src/horizon_world.c
 $modHash = Hash "$built\SDL3.dll"
 
 [void](Run 'Install.bat' 1 $stage) # not the game's folder
@@ -46,6 +54,10 @@ try {
     Check ($LASTEXITCODE -eq 0) 'menu'
     Remove-Item .horizon\settings.txt -ErrorAction SilentlyContinue
     foreach ($way in 'normal', 'gl41') {
+        if ($way -eq 'gl41') { # an empty file of an older version, which the start brings up to date
+            $old = Join-Path (Get-ChildItem .horizon\horizons -Directory)[0].FullName 'v1.900.900.bin'
+            [IO.File]::WriteAllBytes($old, [byte[]](@(0x56485541, 1, $record, 0) | ForEach-Object { [BitConverter]::GetBytes([int]$_) }))
+        }
         $env:HORIZON_GL41 = if ($way -eq 'gl41') { '1' } else { $null }
         $game = Start-Process .\HytaleClient.exe -PassThru -NoNewWindow -RedirectStandardOutput "$Out\$way.txt" -RedirectStandardError "$Out\$way-errors.txt" `
             -ArgumentList 'SDL3.dll', '20', '--user-dir', "`"$(Join-Path $stage 'UserData')`""
@@ -58,7 +70,9 @@ try {
         Check ($game.ExitCode -eq 0) "game, $way"
     }
     $env:HORIZON_GL41 = $null
-    Check (@(Get-ChildItem .horizon\horizons -Directory -Filter 'solo-*').Count -ge 1) 'terrain has a folder for the world'
+    Check ([IO.File]::ReadAllBytes($old)[4] -eq 2) 'older terrain is brought up to date'
+    $folders = @(Get-ChildItem .horizon\horizons -Directory -Filter 'solo-Test-default-*')
+    Check ($folders.Count -eq 1) 'terrain has a folder for the world'
 } finally { Pop-Location }
 
 # An update of the game puts a new SDL3.dll there.
