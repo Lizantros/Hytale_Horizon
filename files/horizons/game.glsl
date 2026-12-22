@@ -10,6 +10,13 @@ bool horizonCovers()
     // between the two, around trees or through the game's water.
     return uHookHorizonValid != 0 && texelFetch(uHookHorizon, ivec2(gl_FragCoord.xy), 0).a > 0.0;
 }
+// How much of the game's water has turned into the distant water that lies just behind it.
+float horizonWater()
+{
+    if (uHookHorizonValid == 0) return 0.0;
+    vec4 surface = texelFetch(uHookHorizon, ivec2(gl_FragCoord.xy), 0);
+    return surface.a > 0.0 && (uint(surface.g) & 65536u) != 0u ? clamp(surface.b, 0.0, 1.0) : 0.0;
+}
 #endif
 // Without fog, as for the blocks shown in menus, the game has no FogParams. macOS takes neither an
 // unknown name nor a comment after #if.

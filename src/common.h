@@ -33,7 +33,7 @@ char *read_file(const char *name, size_t *size); // of .horizon/files; the calle
 void log_line(const char *format, ...) __attribute__((format(printf, 1, 2)));
 
 // ---- shaders.c
-enum { SHADER_OTHER, SHADER_TERRAIN, SHADER_LIGHTING, SHADER_SKY, SHADER_CLOUDS, SHADER_QUAD, SHADER_INTERFACE };
+enum { SHADER_OTHER, SHADER_TERRAIN, SHADER_LIGHTING, SHADER_SKY, SHADER_CLOUDS, SHADER_QUAD, SHADER_INTERFACE, SHADER_FLUID };
 int shader_kind(const char *source, int vertex);
 int shader_mesh(const char *source);                 // HV_MESH_* of a terrain vertex shader, or -1
 char *shader_patch(const char *source, int kind, const char *extra); // NULL when nothing fits

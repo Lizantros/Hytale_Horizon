@@ -90,5 +90,27 @@ int main(void)
     const HvNode *part[8] = {&node};
     HvNode up;
     assert(hv_parent(&up, part) && !up.count[HV_LEAF] && up.total > 0);
+    hv_free(&up);
+
+    // The surface of a lake stays at the same height, whatever the size of the voxels.
+    HvSurfel lake[32 * 32];
+    for (int height = 1; height <= 32; height++) {
+        for (int i = 0; i < 32 * 32; i++)
+            lake[i] = (HvSurfel){(uint32_t)((i & 31) | (height - 1) << 5 | (i >> 5) << 10 | HV_WATER << 15) | 18u << 22, 0xffff0000u};
+        node = (HvNode){.surfels = malloc(sizeof lake), .total = 32 * 32};
+        node.count[HV_WATER] = 32 * 32;
+        memcpy(node.surfels, lake, sizeof lake);
+        for (int level = 1; level <= 5; level++) {
+            const HvNode *below[8] = {&node};
+            assert(hv_parent(&up, below) && up.count[HV_WATER] == up.total && up.total);
+            for (int i = 0; i < up.total; i++) {
+                float top = ((float)hv_y(&up.surfels[i]) + (float)(up.surfels[i].color >> 24) / 255) * (float)(1 << level);
+                assert(top > (float)height - 0.01f && top < (float)height + 0.13f);
+            }
+            hv_free(&node);
+            node = up;
+        }
+        hv_free(&node);
+    }
     puts("PASS: voxels");
 }

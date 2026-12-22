@@ -16,7 +16,8 @@ enum { HV_POST = 1023 };
 typedef struct {
     uint32_t place; // x 5, y 5, z 5, kind 3, sky light 4, then 10 bits: the octahedral normal of
                     // leaves, or for faces 1 when they come from a model rather than a block
-    uint32_t color; // r 8, g 8, b 8, detail 8 (faces: 4 x 2 bits of brightness; leaves: coverage)
+    uint32_t color; // r 8, g 8, b 8, detail 8 (faces: 4 x 2 bits of brightness; leaves: coverage;
+                    // water: how high in its voxel the surface is)
 } HvSurfel;
 
 typedef struct {
@@ -51,6 +52,8 @@ int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas, in
 int hv_merge(HvNode *out, const HvNode *old, const HvNode *fresh, int mesh);
 // The node twice as coarse, out of its eight parts (x + 2y + 4z), some of them NULL.
 int hv_parent(HvNode *out, const HvNode *const part[8]);
+// Height of water in a voxel, in 1/255, from that of the voxel of the finer level at y.
+int hv_water_top(int y, int top);
 void hv_free(HvNode *node);
 
 static inline int hv_x(const HvSurfel *s) { return s->place & 31; }
