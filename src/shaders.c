@@ -1,0 +1,96 @@
+// Recognises the few shaders of the game that matter here, and adds to them what distant terrain
+// needs: the terrain itself in the lighting, nothing of the sky in front of it, and the fog moved
+// behind it. The rest of each shader stays as the game wrote it.
+#include <stdlib.h>
+#include <string.h>
+#include "common.h"
+#include "horizon_voxels.h"
+
+int shader_kind(const char *source, int vertex)
+{
+    static const struct { int kind, vertex; const char *has[2]; } known[] = {
+        {SHADER_TERRAIN, 1, {"vertPositionAndDoubleSidedAndBlockId", "fragStaticLight"}},
+        {SHADER_LIGHTING, 0, {"uTopDownProjectionTexture", "getSSAOValue("}},
+        {SHADER_SKY, 0, {"uDrawSkySunMoonStars", "uStarsTexture"}},
+        {SHADER_CLOUDS, 0, {"uUVMotionParams", "uCloudsTextureCount"}},
+        {SHADER_QUAD, 0, {"uniform int uMipLevel", "USE_COLOR_AND_OPACITY"}},
+        {SHADER_INTERFACE, 0, {"uMaskTextureAtlas", "fragScissor"}},
+    };
+    for (unsigned i = 0; i < sizeof known / sizeof *known; i++)
+        if (known[i].vertex == vertex && strstr(source, known[i].has[0]) && strstr(source, known[i].has[1])) return known[i].kind;
+    return SHADER_OTHER;
+}
+
+int shader_mesh(const char *source)
+{
+    // Item models and previews use the same shader.
+    if (strstr(source, "#define ANIMATED 1") || strstr(source, "#define USE_SCENE_DATA_OVERRIDE 1")) return -1;
+    if (strstr(source, "#define ALPHA_BLEND 1")) return HV_MESH_FLUIDS;
+    if (!strstr(source, "#define DEFERRED 1")) return -1;
+    return strstr(source, "#define ALPHA_TEST 1") ? HV_MESH_MODELS : HV_MESH_BLOCKS;
+}
+
+typedef struct {
+    int at, skip;     // where, and how much of the game's text goes away
+    const char *text; // what comes instead
+} Edit;
+
+static char *apply(const char *source, const Edit *edit, int edits)
+{
+    size_t size = strlen(source) + 1;
+    for (int i = 0; i < edits; i++) size += strlen(edit[i].text);
+    char *result = malloc(size), *to = result;
+    if (!result) return NULL;
+    int from = 0;
+    for (int i = 0; i < edits; i++) {
+        memcpy(to, source + from, (size_t)(edit[i].at - from));
+        to += edit[i].at - from;
+        to = stpcpy(to, edit[i].text);
+        from = edit[i].at + edit[i].skip;
+    }
+    strcpy(to, source + from);
+    return result;
+}
+
+static const char *last(const char *text, const char *wanted)
+{
+    const char *found = NULL;
+    while ((text = strstr(text, wanted))) found = text++;
+    return found;
+}
+
+char *shader_patch(const char *source, int kind, const char *extra)
+{
+    static const char fogOld[] = "FogBackColor.rgb, FogParams,", sky[] = "discard;";
+    const char *entry = last(source, "void main()"), *open = entry ? strchr(entry, '{') : NULL;
+    if (!extra || !open || kind < SHADER_TERRAIN || kind > SHADER_QUAD) return NULL;
+    // Blocks shown in menus have neither a scene nor its fog.
+    if (kind == SHADER_TERRAIN && strstr(source, "#define USE_SCENE_DATA_OVERRIDE 1")) return NULL;
+    char *before = malloc(strlen(extra) + 128);
+    if (!before) return NULL;
+    int lit = kind == SHADER_LIGHTING, fogged = lit || kind == SHADER_TERRAIN;
+    strcpy(before, "\n");
+    if (fogged) strcat(before, "#define HORIZON_FOG\n");
+    if (lit) strcat(before, "#define HORIZON_SURFACE\n");
+    if (kind == SHADER_TERRAIN) strcat(before, "#define HORIZON_VERTEX\n");
+    strcat(strcat(before, extra), "\n");
+#define AT(place) (int)((place) - source)
+    Edit edit[4] = {{AT(entry), 0, before}};
+    int edits = 1;
+    char *result = NULL;
+    if (fogged) {
+        const char *fog = strstr(open, fogOld), *miss = lit ? last(open, sky) : NULL; // the branch for the sky
+        if (!fog || !strstr(source, "vec4 FogParams;") || (lit && (!miss || miss < fog))) goto done;
+        edit[edits++] = (Edit){AT(fog), sizeof fogOld - 1, "FogBackColor.rgb, horizonFog(positionFromCameraWS),"};
+        if (lit) edit[edits++] = (Edit){AT(miss), sizeof sky - 1, "if (!horizonSurface(texCoords, outColor)) discard;"};
+    } else {
+        // Quads far away are the sun and the moon.
+        edit[edits++] = (Edit){AT(open) + 1, 0, kind == SHADER_QUAD ? "\n    if (gl_FragCoord.z > 0.9995 && horizonCovers()) discard;\n"
+                                                                    : "\n    if (horizonCovers()) discard;\n"};
+    }
+#undef AT
+    result = apply(source, edit, edits);
+done:
+    free(before);
+    return result;
+}
