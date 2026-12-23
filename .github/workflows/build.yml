@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -q && sudo apt-get install -yq gcc-mingw-w64-x86-64
-      - run: ./build-windows.sh && ./build-windows.sh tests && tools/package.sh Windows && tools/package.sh Windows --frame-generation
+      - run: ./build-windows.sh && ./build-windows.sh tests && tools/package.sh Windows
       - run: gcc -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Werror -fsyntax-only -Isrc -Ithird_party/DLSS/include -Ithird_party/vulkan/include src/framegen/*.c # for Linux
       - uses: actions/upload-artifact@v4
         with: {name: windows-build, path: build, retention-days: 3}
@@ -82,7 +82,7 @@ jobs:
           mv macos/Hytale-Horizon-macOS.zip .
           for file in Hytale-Horizon-*.zip; do
             unzip -l "$file"
-            if unzip -l "$file" | grep -iE 'nvngx|ngx-dlss|framegen|nvidia'; then echo "$file must not have this"; exit 1; fi
+            if unzip -l "$file" | grep -iE 'nvngx|ngx-dlss'; then echo "NVIDIA's library must not be in $file"; exit 1; fi
           done
           gh release create "$GITHUB_REF_NAME" Hytale-Horizon-*.zip --verify-tag --prerelease \
             --title "Hytale Horizon $GITHUB_REF_NAME (test version)" --notes-file .github/release-notes.md

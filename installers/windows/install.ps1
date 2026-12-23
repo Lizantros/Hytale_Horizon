@@ -63,7 +63,6 @@ $nvidiaHash = '8D59D49B36410DD6B62FEF2503A5871D347415BD85D943FA0848563A95DD50C7'
 function Test-Wanted([bool]$before) {
     if ($FrameGeneration) { return $true }
     if ($NoFrameGeneration) { return $false }
-    if (-not (Test-Path -LiteralPath $builtPart)) { return $false } # a download without that part
     if ($env:HORIZON_NO_PAUSE) { return $before }
     $cards = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'NVIDIA.*RTX' })
     if (-not $cards.Count) { return $before }
@@ -142,7 +141,7 @@ try {
     $wanted = Test-Wanted (Test-Path -LiteralPath $part)
     if ($wanted) {
         if (-not (Test-Path -LiteralPath $builtPart)) {
-            Stop-Here 'This download does not have frame generation. Nothing was changed.'
+            Stop-Here 'Some files of Hytale Horizon are missing. Extract the whole zip file again. Nothing was changed.'
         }
         $installedLibrary = Join-Path $part 'nvngx_dlssg.dll'
         $download = Get-Nvidia $installedLibrary

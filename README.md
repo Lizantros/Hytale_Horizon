@@ -9,7 +9,7 @@ reads or sends nothing on the network. Not affiliated with Hypixel Studios or NV
 | | Windows | Mac (Apple silicon) | Linux |
 |---|---|---|---|
 | Distant terrain and menu | yes | yes | yes |
-| NVIDIA frame generation and Reflex | not in the download | no | optional |
+| NVIDIA frame generation and Reflex | optional, **untested** | no | optional |
 | Tried in the real game | **not yet** | **not yet** | yes |
 
 The Windows and Mac versions are new. They pass automatic tests on real Windows and macOS systems
@@ -32,8 +32,12 @@ downloaded them from the page above, choose **More info**, then **Run anyway**.
 
 To remove it, close Hytale and double-click **Uninstall.bat**.
 
-NVIDIA frame generation and Reflex are not in this download. Their Windows version exists only in the
-source, and nobody has run it on a real card yet.
+**Frame generation and Reflex** are an optional part for GeForce RTX cards. If you have one, the
+installer asks whether to add them; press Enter to leave them out. If you say yes, it downloads one
+file of 7 MB from NVIDIA, which has its own license. They are **untested on Windows**: nobody has run
+them on a real card there yet. If the game misbehaves, run **Install.bat** again and answer `n`.
+Frame generation may need **Hardware-accelerated GPU scheduling**, in **Settings > System > Display >
+Graphics**.
 
 ## Install on a Mac
 

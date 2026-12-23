@@ -50,11 +50,6 @@ Check ((Hash $library) -eq $modHash -and (Hash $original) -eq $sdlHash) 'install
 [void](Run 'Install.bat')
 Check ((Hash $library) -eq $modHash -and (Hash $original) -eq $sdlHash) 'installed again'
 Check (-not (Test-Path -LiteralPath $part)) 'frame generation is left out unless asked for'
-[void](Run 'Install.bat' 1 $client '-FrameGeneration') # not in the download for players
-$plain = $package
-$package = "$package-framegen"
-[void](Run 'Install.bat')
-Check (-not (Test-Path -LiteralPath $part)) 'frame generation is left out unless asked for, when it is there'
 [void](Run 'Install.bat' 0 $client '-FrameGeneration')
 Check ((Get-Item -LiteralPath "$part\nvngx_dlssg.dll").Length -eq 7506544) 'frame generation is added'
 [void](Run 'Install.bat' 0 $client '-NoFrameGeneration')
@@ -92,10 +87,6 @@ try {
     $folders = @(Get-ChildItem .horizon\horizons -Directory -Filter 'solo-Test-default-*')
     Check ($folders.Count -eq 1) 'terrain has a folder for the world'
 } finally { Pop-Location }
-
-$package = $plain
-[void](Run 'Install.bat')
-Check (-not (Test-Path -LiteralPath $part)) 'a download without frame generation takes it away'
 
 # An update of the game puts a new SDL3.dll there.
 [IO.File]::WriteAllBytes($library, [IO.File]::ReadAllBytes($Sdl) + [byte[]](1, 2, 3))

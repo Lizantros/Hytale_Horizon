@@ -12,6 +12,10 @@ game.
 - **Linux:** build it from the source, as the README explains.
 
 Then press **Home** in the game. The [README](https://github.com/Lizantros/Hytale_Horizon#readme) has all
-the steps, the keys, and how to uninstall. NVIDIA frame generation and Reflex are not in these downloads.
+the steps, the keys, and how to uninstall.
 
-Unofficial, and not affiliated with Hypixel Studios.
+**Optional on Windows, and untested:** NVIDIA frame generation and Reflex, for GeForce RTX cards. The
+installer asks before adding them, and then downloads one file from NVIDIA. They have never run on a real
+card on Windows. Distant terrain works without them.
+
+Hytale Horizon is under the MIT license. Unofficial, and not affiliated with Hypixel Studios.
