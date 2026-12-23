@@ -24,14 +24,14 @@ typedef struct {
 
 // What was last recorded of each chunk mesh, to notice changes.
 typedef struct {
-    int x, y, z, kind, count, frame, used, blank; // used: last drawn, 0 = free; blank: tries without textures
+    int x, y, z, kind, count, frame, used, blank, taken; // used: last drawn, 0 = free; blank: tries without textures
 } Seen;
 
 static struct {
     Stage stage[STAGES + 1]; // the last one for a single mesh too large for the others
     int filling;             // the stage of this frame, -1 none
     Seen seen[1 << 15];
-    int recorded;                // since the start
+    int recorded;                // since the start, without those looked at again
     int large, refused, largest; // so far in this world
 } recorder = {.filling = -1};
 
@@ -187,7 +187,6 @@ static int record(int x, int y, int z, int kind, int count, int last)
     s->count++;
     if (s == &recorder.stage[STAGES])
         s->fence = gl.FenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-    recorder.recorded++;
     return 1;
 }
 
@@ -270,11 +269,19 @@ void hz_mesh(int frame, int kind, const float *scene, const float *model, unsign
     count += (int)(offset / 4);
     // A chunk can have several transparent meshes. They are told apart by their size.
     Seen *s = seen(chunk[0], chunk[1], chunk[2], kind == HV_MESH_FLUIDS ? kind + count * 4 : kind);
-    // Edits nearly always change the number of indices. The rest is caught by a slow refresh.
-    if (!s || (s->count == count && frame - s->frame < 1800 + (native_bit(chunk[0], chunk[1], chunk[2]) & 511)) || (s->count < 0 && frame < s->frame))
+    // Edits nearly always change the number of indices, but light does not, and it often comes after the mesh.
+    // So a new one is looked at again soon, and any of them now and then. Without a change that costs little.
+    static const int again[] = {120, 600, 1800};
+    enum { AGAIN = sizeof again / sizeof *again };
+    int rest = s ? again[s->taken < AGAIN ? s->taken : AGAIN - 1] : 0;
+    if (rest)
+        rest += native_bit(chunk[0], chunk[1], chunk[2]) % (rest / 3); // not all at once
+    if (!s || (s->count == count && frame - s->frame < rest) || (s->count < 0 && frame < s->frame))
         return;
     double from = seconds();
     if (record(chunk[0], chunk[1], chunk[2], kind, count, s->blank >= TRIES_BLANK)) {
+        s->taken = s->count == count ? s->taken + 1 : 0;
+        recorder.recorded += !s->taken;
         s->count = count;
         s->frame = frame;
     }
