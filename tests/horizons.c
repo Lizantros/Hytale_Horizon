@@ -501,6 +501,16 @@ int main(int argc, char **argv)
     chunk(3, 0, 1, 5, 0);
     chunkKind = HV_MESH_BLOCKS;
     assert(recorder.recorded == ashore + 1);
+    // So do models, with the leaves of trees, which come between the two.
+    for (int i = 0; i < 20; i++)
+        render(), usleep(1000);
+    for (int x = 0; x < 100; x++)
+        chunk(0, x, 2, 5, 0);
+    ashore = recorder.recorded;
+    chunkKind = HV_MESH_MODELS;
+    chunk(0, 0, 2, 5, 0);
+    chunkKind = HV_MESH_BLOCKS;
+    assert(recorder.recorded == ashore + 1);
     render();
     assert(hw_flush(60));
     here = (HpPlace){.known = 1, .ready = 1, .visit = 5, .name = "solo-one"};

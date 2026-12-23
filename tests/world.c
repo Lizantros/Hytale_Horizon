@@ -4,6 +4,7 @@
 #include <dirent.h>
 #include <stdarg.h>
 #include "../src/horizons/world.c"
+#include "trees.h"
 
 static int problems;
 static void say(const char *format, ...)
@@ -94,6 +95,42 @@ static void cut(const char *path, long length)
     assert(f && fwrite(data, 1, (size_t)length, f) == (size_t)length && !fclose(f));
 }
 
+static HwNode *put(int x, int y, HvNode data, uint8_t leaves)
+{
+    block_of(0, x, 0);
+    HwNode *n = find(0, x, y, 0);
+    if (!n) n = insert(0, x, y, 0);
+    assert(n);
+    store(n, data, leaves);
+    if (leaves & HW_OWN) learn(n);
+    queue_rebuild(n);
+    return n;
+}
+
+// Chunks far away come without their leaves. They get some like those of the trees seen whole, into the
+// air above as well, until the game shows their own.
+static void forest(const char *path)
+{
+    snprintf(hw.path, sizeof hw.path, "%s", path);
+    hw.log = say;
+    HwNode *far = put(20, 3, trees(0, 20, 0x305070), 0);
+    rebuild_some(1 << 30);
+    assert(!far->childMask && !leaves_of(&far->data, 0, 32) && !find(0, 20, 4, 0)); // no tree is known yet
+    for (int i = 0; i < 8; i++) put(i * 2, 3, trees(1, 0, 0x305070), HW_OWN);
+    rebuild_some(1 << 30);
+    HwNode *above = find(0, 20, 4, 0), *coarse = find(1, 10, 1, 0);
+    assert(far->childMask == HW_GROWN && leaves_of(&far->data, 26, 32) > 500 && !leaves_of(&far->data, 0, 26));
+    assert(above && above->childMask == HW_GROWN && leaves_of(&above->data, 0, 2) > 100 && coarse && coarse->data.count[HV_LEAF] > 50);
+    int guessed = leaves_of(&far->data, 0, 32);
+    HwNode *whole = find(0, 0, 3, 0);
+    assert(whole->childMask == HW_OWN && leaves_of(&whole->data, 0, 32) == 1904);
+    put(20, 3, trees(1, 20, 0x305070), HW_OWN);
+    rebuild_some(1 << 30);
+    assert(far->childMask == HW_OWN && leaves_of(&far->data, 0, 32) != guessed && !above->data.total);
+    clean_up();
+    printf("forest: %d leaves for trees seen from afar\n", guessed);
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2);
@@ -104,6 +141,8 @@ int main(int argc, char **argv)
                                .uv = {(uint16_t)((k == 1 || k == 2) * 32), (uint16_t)((k >= 2) * 32), 0, 0},
                                .normal = 128 | 255 << 8 | 128 << 16, .tint = 0xffffff, .light = 0xff000000u};
     const char *world = in(root, "world"), *file = in(root, "world/v0.0.0.bin"), *aside = in(root, "world/v0.0.0.bin.damaged");
+
+    forest(in(root, "forest"));
 
     // Three chunks, saved and read again.
     begin(world);

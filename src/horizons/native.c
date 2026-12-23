@@ -9,6 +9,7 @@ static struct {
     uint32_t mask[MASK * MASK * MASK_HIGH / 32], models[MASK * MASK * MASK_HIGH / 32];
     // The farthest chunk for each direction: in this frame, eased, and the least of neighbours.
     float farthest[HZ_SECTORS], end[HZ_SECTORS], edge[HZ_SECTORS], nearestEdge;
+    float bare;     // see native_bare, 0 for nowhere
     double updated; // when the edge was eased last
 } native;
 
@@ -23,6 +24,7 @@ void native_reset(void)
     native_begin();
     memset(native.end, 0, sizeof native.end);
     memset(native.farthest, 0, sizeof native.farthest);
+    native.bare = 0;
 }
 
 int native_bit(int x, int y, int z)
@@ -69,7 +71,8 @@ void native_update_edge(float nearRadius)
     for (int i = 0; i < HZ_SECTORS; i++) {
         if (!native.farthest[i] && native.end[i])
             continue; // not in view
-        float end = fminf(fmaxf(native.farthest[i], nearRadius * 0.6f), nearRadius * 1.5f);
+        float far = native.bare > 0 ? fminf(native.farthest[i], native.bare + 24) : native.farthest[i];
+        float end = fminf(fmaxf(far, nearRadius * 0.6f), nearRadius * 1.5f);
         native.end[i] = native.end[i] ? native.end[i] + (end - native.end[i]) * (end > native.end[i] ? further : closer) : end;
     }
     memset(native.farthest, 0, sizeof native.farthest);
@@ -81,5 +84,6 @@ void native_update_edge(float nearRadius)
     }
 }
 
+void native_bare(float distance) { native.bare = distance; }
 const float *native_edge(void) { return native.edge; }
 int native_inside(float distance) { return distance < fminf(native.nearestEdge * FADE, native.nearestEdge - 48); }

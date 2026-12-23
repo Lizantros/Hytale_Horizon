@@ -4,7 +4,8 @@ See further in Hytale. Horizon remembers the terrain you have been near and draw
 distance of the game, in the game's own look. No shader pack needed.
 
 It only changes what is drawn. It cannot show places you have not been near, leaves out caves, and
-reads or sends nothing on the network. Not affiliated with Hypixel Studios or NVIDIA.
+reads or sends nothing on the network. Where the game shows a distant tree without its leaves, Horizon
+draws some like those of the same kind nearby, until you come closer. Not affiliated with Hypixel Studios or NVIDIA.
 
 | | Windows | Mac (Apple silicon) | Linux |
 |---|---|---|---|

@@ -38,7 +38,9 @@ struct, and its header says what others may do with it.
 | `recorder.c`, `atlas.c` | copy meshes and block textures from the GPU, without waiting for it | render |
 | `world.c` | owns all nodes, their files and levels; recognises worlds that servers do not name | worker |
 | `voxels.c`, `lakes.c` | meshes to surfels, eight nodes to a coarser one, water that was lost; no OpenGL | worker |
-| `view.c`, `native.c`, `reach.c` | what to draw: finer nearby, nothing where the game draws | render |
+| `crowns.c` | leaves for trees that were seen without: learns their shape and color from whole trees | worker |
+| `view.c`, `native.c` | what to draw: finer nearby, nothing where the game draws | render |
+| `reach.c` | where the land is known, so that the game's fog stays off it | render |
 | `pool.c`, `renderer.c`, `gpu.c` | surfels on the GPU, and the picture of them | render |
 | `compare.c`, `visit.c`, `place.c` | the compare view; opening the folder of the world; where the player is | render |
 
@@ -47,6 +49,9 @@ of a voxel, up to level 5. A *surfel* is one visible face, tuft of leaves or pie
 (`voxels.h`). Files are `horizons/<world>/v<level>.<x>.<z>.bin`. When the meaning of their content
 changes, raise `VERSION` in `world.c`: coarse levels are then made again from level 0 in the background,
 and level 0 stays as it is, because the player would have to walk there again.
+
+The game draws no leaves for the chunks farthest away. `crowns.c` guesses them, and a node of level 0
+tells which it has in `childMask`: `HW_OWN` from the game, `HW_GROWN` guessed. Those of the game always win.
 
 The worker owns the nodes. The render thread reads them under `hw_lock`, and only tries to take it: when
 the worker is busy, the last view serves again.
@@ -80,7 +85,7 @@ does the writing, so a line costs the game some microseconds.
 
 - OpenGL functions above 4.1 need a replacement in `gl/gl41.c`, and Cairo functions one in `src/canvas`.
 - The library must load with the glibc of the Flatpak runtime; `build.sh` checks that.
-- Prefixes: `hz_` distant terrain, `hw_` its worker, `hv_` voxels, `hl_` lakes, `hp_` place, `hf_` frame
-  generation.
+- Prefixes: `hz_` distant terrain, `hw_` its worker, `hv_` voxels, `hc_` crowns, `hl_` lakes, `hp_` place,
+  `hf_` frame generation.
 - Run `tests/all.sh` before each push. GitHub runs it too, and the tests for Windows and macOS.
 - A bug that is fixed gets a test that fails without the fix.

@@ -425,6 +425,33 @@ int hv_merge(HvNode *out, const HvNode *old, const HvNode *fresh, int mesh)
     return finish(out, &list);
 }
 
+int hv_crown(HvNode *out, const HvNode *node, const uint32_t leaves[CELLS])
+{
+    List list = {0};
+    uint8_t *solid = calloc(CELLS, 1);
+    Sum *leaf = calloc(CELLS, sizeof *leaf);
+    if (!solid || !leaf) {
+        free(solid);
+        free(leaf);
+        return 0;
+    }
+    for (int i = 0; i < node->total; i++) {
+        const HvSurfel *s = &node->surfels[i];
+        if (hv_kind(s) < HV_LEAF)
+            solid[s->place & 0x7fff] = 1;
+    }
+    for (int i = 0; i < CELLS; i++)
+        if (leaves[i])
+            leaf[i] = (Sum){(float)(leaves[i] & 255) / 255, (float)(leaves[i] >> 8 & 255) / 255, (float)(leaves[i] >> 16 & 255) / 255, 1, 1};
+    add_leaves(&list, leaf, solid, NULL);
+    free(solid);
+    free(leaf);
+    HvNode fresh;
+    int ok = finish(&fresh, &list) && hv_merge(out, node, &fresh, HV_MESH_MODELS);
+    hv_free(&fresh);
+    return ok;
+}
+
 // Meshes of plants do not tell the ground, which comes in another one.
 void hv_bushes(HvNode *node)
 {

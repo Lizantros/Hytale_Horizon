@@ -128,10 +128,13 @@ static int record(int x, int y, int z, int kind, int count, int last)
     if (recorder.filling < 0)
         return 0;
     Stage *s = &recorder.stage[recorder.filling];
-    // The game draws its water last. On a fast journey the ground alone would fill every batch, and
-    // rivers would stay dry: some room is kept.
-    int fluid = kind == HV_MESH_FLUIDS;
-    if (s->count >= (fluid ? STAGE_MESHES : STAGE_MESHES * 3 / 4) || s->used > (fluid ? STAGE_BYTES / 2 : STAGE_BYTES / 4))
+    // The game draws its ground first, then models with the leaves of trees, and its water last. On a fast
+    // journey the ground alone would fill every batch: some room is kept for each of the others.
+    static const struct { int meshes, bytes; } room[HV_MESHES] = {
+        [HV_MESH_BLOCKS] = {STAGE_MESHES / 2, STAGE_BYTES / 4},
+        [HV_MESH_MODELS] = {STAGE_MESHES * 3 / 4, STAGE_BYTES * 3 / 8},
+        [HV_MESH_FLUIDS] = {STAGE_MESHES, STAGE_BYTES / 2}};
+    if (s->count >= room[kind].meshes || s->used > room[kind].bytes)
         return 0;
     static const char *names[3] = {"vertPositionAndDoubleSidedAndBlockId", "vertTexCoords", "vertDataPacked"};
     GLint current = 0, elements = 0, buffer[3], bytes = 0, indexBytes = 0;

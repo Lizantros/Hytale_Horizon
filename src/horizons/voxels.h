@@ -60,6 +60,8 @@ int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas, in
 int hv_merge(HvNode *out, const HvNode *old, const HvNode *fresh, int mesh);
 // Finds the bushes among the leaves of a node of the finest level.
 void hv_bushes(HvNode *node);
+// A chunk with leaves in the cells (x + 32y + 1024z) that have a color with 1 above it, instead of its own.
+int hv_crown(HvNode *out, const HvNode *node, const uint32_t leaves[HV_SIDE * HV_SIDE * HV_SIDE]);
 // The node twice as coarse, out of its eight parts (x + 2y + 4z), some of them NULL. `finest`: they are chunks.
 int hv_parent(HvNode *out, const HvNode *const part[8], int finest);
 // Height of water in a voxel, in 1/255, from that of the voxel of the finer level at y.

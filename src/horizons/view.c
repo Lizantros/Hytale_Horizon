@@ -68,12 +68,12 @@ static void visit(HwNode *n)
     d = sqrtf(d);
     if (d > (float)view.farRadius || !n->data.total)
         return;
+    if (!n->level && !view.all && n->data.count[HV_LEAF] > 40 && native_has(n->x, n->y, n->z, view.eye) &&
+        !native_has_models(n->x, n->y, n->z) && visible(lo, side))
+        bareNear = bare++ && bareNear < (int)d ? bareNear : (int)d;
     float across = hypotf(fabsf(view.eye[0] - lo[0] - side / 2) + side / 2, fabsf(view.eye[2] - lo[2] - side / 2) + side / 2);
     if (!n->level && !view.all && native_inside(across) && native_has(n->x, n->y, n->z, view.eye)) {
         n->gpuUsed = hz.rendered;
-        if (n->data.count[HV_LEAF] > 40 && !native_has_models(n->x, n->y, n->z) && visible(lo, side)) {
-            bareNear = bare++ && bareNear < (int)d ? bareNear : (int)d;
-        }
         if (n->data.count[HV_WATER] && pool_resident(n) && visible(lo, side))
             emit(n, lo, side, HV_WATER);
         return; // Hytale's
@@ -119,6 +119,7 @@ void view_choose(const float *scene, int height, int nativeRadius, int farRadius
     pool_evict();
     reach_update();
     hw_unlock();
+    native_bare(bare >= 3 ? (float)bareNear : 0); // fewer may only be on their way to the graphics card
     if (bare && hz.rendered % 3000 == 0)
         hz.log("horizons: Hytale leaves out the leaves of %d chunks, the nearest %d blocks away", bare, bareNear);
     if (hz.plain)

@@ -8,6 +8,7 @@ void native_add(const int chunk[3], int kind, const float corner[3]); // HV_MESH
 int native_bit(int x, int y, int z); // place of a chunk in the mask, which repeats every 64
 int native_has(int x, int y, int z, const float eye[3]);
 int native_has_models(int x, int y, int z); // such as leaves; the game leaves them out far away
+void native_bare(float distance); // from here on the game draws trees without their leaves; 0: nowhere
 void native_upload(void);
 
 // The game's terrain turns into the distant one before it ends, so that nobody sees it end.
