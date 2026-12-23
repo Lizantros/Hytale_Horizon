@@ -148,13 +148,52 @@ int main(void)
             if (hv_kind(s) != HV_YP)
                 continue;
             assert(hv_lit(s) == (hv_x(s) << level < 16));
-            assert(!hv_lit(s) || (s->color >> 24 & 7) > (s->color >> 27 & 7)); // more red than green
+            assert(!hv_lit(s) || ((s->color & 7) > (s->color >> 8 & 7) && !hv_shines(s))); // more red than green
             *(hv_lit(s) ? &lit : &dark) += 1;
         }
         assert(lit && lit == dark && hv_parent(&up, below, level == 0));
         hv_free(&node);
         node = up;
     }
+
+    // Lava shines by itself, on every level, and what else the game draws with full light. The leaves
+    // beside a lamp are lit as well, also when they only cover a part of their place.
+    for (int what = 0; what < 3; what++) {
+        vertices = count = 0;
+        lamp = what == 2 ? 0x2080ff : 0;
+        for (int i = 0; i < 256; i++)
+            cube(i & 15, 7, i >> 4);
+        lamp = 0;
+        for (int i = 0; i < vertices; i++) {
+            vertex[i].tint |= (uint32_t)(what == 0 ? HV_LAVA : what == 1 ? 30 | 2 << 6 : 0) << 24;
+            vertex[i].block = (int16_t)((i / 24 & 15) | 7 << 5 | (i / 24 >> 4) << 10);
+        }
+        HvMesh glowing[HV_MESHES] = {{0}};
+        glowing[what == 0 ? HV_MESH_FLUIDS : what == 1 ? HV_MESH_BLOCKS : HV_MESH_MODELS] = (HvMesh){vertex, indices, vertices, count};
+        hv_free(&node);
+        assert(hv_chunk(&node, glowing, &atlas, 1));
+        for (int level = 0; level <= 3; level++) {
+            const HvNode *below[8] = {&node};
+            assert(node.total && node.count[what == 0 ? HV_WATER : what == 1 ? HV_YP : HV_LEAF]);
+            for (int i = 0; i < node.total; i++) {
+                assert(hv_lit(&node.surfels[i]) && hv_shines(&node.surfels[i]) == (what < 2));
+                int red = hv_rgb(&node.surfels[i]) & 255, blue = hv_rgb(&node.surfels[i]) >> 16;
+                assert(red > 190 && red < 210 && blue < 8); // still the color of wood
+            }
+            assert(hv_parent(&up, below, level == 0));
+            hv_free(&node);
+            node = up;
+        }
+    }
+
+    // Files of earlier versions: any color may end in the bit that now stands for lamps.
+    HvSurfel past[4] = {{HV_YP << 15, 0x55ffffffu}, {HV_YP << 15 | 1u << 31, (7u | 4 << 3 | 1 << 6) << 24 | 0x806040u},
+                        {HV_WATER << 15 | (uint32_t)HV_LAVA << 22, 0xe02069f9u}, {HV_WATER << 15 | 18u << 22, 0xe0ff0000u}};
+    HvNode file = {.surfels = past, .total = 4};
+    hv_modernize(&file);
+    assert(!hv_lit(&past[0]) && past[0].color == 0x55feffffu);
+    assert(hv_lit(&past[1]) && !hv_shines(&past[1]) && !(past[1].place >> 31) && past[1].color == (0x55000000u | 0x806040u | 7 | 4 << 8 | 1 << 17 | HV_LIT));
+    assert(hv_shines(&past[2]) && past[2].color >> 24 == 0xe0 && !hv_lit(&past[3]) && past[3].color >> 24 == 0xe0);
     hv_free(&node);
 
     // The surface of a lake stays at the same height, whatever the size of the voxels.

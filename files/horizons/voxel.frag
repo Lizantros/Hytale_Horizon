@@ -1,6 +1,7 @@
 #version 410 core
 flat in vec3 color;
 flat in uint info;
+flat in uint lamps; // their light, as in the lowest bits of a surfel
 flat in uint seed;
 flat in vec3 normal;
 flat in float share;
@@ -36,7 +37,7 @@ void main() {
         uint face = kind == 7u ? 3u : kind;
         n = vec3(0);
         n[face>>1] = (face&1u) == 1u ? 1.0 : -1.0;
-        if (kind != 7u && (info&8u) == 0u) {
+        if (kind != 7u) {
             uint quarter = uint(uv.x >= 0.5)+2u*uint(uv.y >= 0.5);
             rgb *= 1.0+0.15*(float((detail>>(quarter*2u))&3u)-1.0);
         }
@@ -45,7 +46,8 @@ void main() {
     n /= abs(n.x)+abs(n.y)+abs(n.z);
     vec2 o = n.y >= 0.0 ? n.xz : (1.0-abs(n.zx))*vec2(n.x < 0.0 ? -1.0 : 1.0,n.z < 0.0 ? -1.0 : 1.0);
     uvec2 e = uvec2(clamp(o*0.5+0.5,0.0,1.0)*254.0+0.5); // exact for the faces
-    // Where lamps shine, their light and the number of the face take the place of the normal.
-    uint facing = (info&8u) != 0u ? kind|detail<<8|1u<<23 : e.x|e.y<<8;
-    result = vec4(float(c.r|c.g<<8|c.b<<16), float(facing|((info>>4)&15u)<<17|(kind == 7u ? 1u<<16 : 0u)|(kind == 6u ? 1u<<21 : 0u)|((info&131072u) != 0u ? 1u<<22 : 0u)), share, viewDepth);
+    uint albedo = c.r|c.g<<8|c.b<<16;
+    if (lamps != 0u) albedo = (albedo&0xf8f8f8u)|lamps;
+    bool water = kind == 7u && (info&8u) == 0u;
+    result = vec4(float(albedo), float(e.x|e.y<<8|((info>>4)&15u)<<17|(water ? 1u<<16 : 0u)|(lamps != 0u ? 1u<<23 : 0u)|(kind == 6u ? 1u<<21 : 0u)|((info&131072u) != 0u ? 1u<<22 : 0u)), share, viewDepth);
 }

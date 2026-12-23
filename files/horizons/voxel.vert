@@ -11,7 +11,8 @@ layout(location=0) uniform mat4 vp;
 layout(location=4) uniform vec3 eye; // relative to the window
 layout(location=5) uniform ivec2 wrap; // chunk of the world at the corner of the window
 flat out vec3 color;
-flat out uint info;   // kind, lit by lamps, sky light, detail (0 for plants on the ground) or their light, two bits (see below), and from bit 18 the pixels it may cover
+flat out uint lamps;
+flat out uint info;   // kind, 1 for lava, sky light, detail (0 for plants on the ground), two bits (see below), and from bit 18 the pixels it may cover
 flat out uint seed;
 layout(location=6) uniform float fade; // from this part of the way to its end the game's terrain turns into this one
 layout(location=7) uniform vec3 tint; // of water, from the weather
@@ -35,12 +36,15 @@ void main() {
     int size = node.w&63;
     float scale = float(size);
     ivec3 block = node.xyz + voxel*size;
-    color = vec3(s.y&255u,(s.y>>8)&255u,(s.y>>16)&255u)/255.0;
+    // Where lamps shine, their light is in the lowest bits, all of them for what shines itself.
+    lamps = (s.y&65536u) != 0u ? s.y&0x070707u : 0u;
+    uint rgb = lamps != 0u ? (s.y&0xf8f8f8u)|0x040404u : s.y;
+    color = vec3(rgb&255u,(rgb>>8)&255u,(rgb>>16)&255u)/255.0;
     // As in the game's MapChunkVS.glsl. White water got its color there, after it was recorded.
     if (kind == 7u && s.x>>22 == 18u) color *= mix(vec3(1),tint,0.8);
     else if (kind == 7u && s.x>>22 == 20u) color = mix(color,0.88*tint,0.8);
     info = kind | ((s.x>>18)&15u)<<4 | (s.y>>24)<<8 | uint(node.w>>6)<<18;
-    if (kind < 6u) info |= (s.x>>31)<<3;
+    if (kind == 7u && s.x>>22 == 21u) info |= 8u;
     seed = uint(block.x*73856093) ^ uint(block.y*19349663) ^ uint(block.z*83492791);
     normal = vec3(0,1,0);
     uv = corner[gl_VertexID&3];

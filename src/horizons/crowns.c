@@ -50,7 +50,7 @@ static void look_at(const HvNode *node, Look look[SIDE * SIDE * SIDE])
             continue; // the ends of a trunk have another color
         l->sides++;
         for (int c = 0; c < 3; c++)
-            l->sum[c] += s->color >> (c * 8) & 255;
+            l->sum[c] += hv_rgb(s) >> (c * 8) & 255;
     }
 }
 
@@ -134,7 +134,7 @@ int hc_learn(const HvNode *node)
     for (int i = node->total - 1; i >= 0; i--) {
         const HvSurfel *s = &node->surfels[i];
         if (hv_kind(s) == HV_LEAF && s->place >> 22 < HV_LOW && s->color >> 24 > HV_PLANT)
-            leaves[s->place & 0x7fff] = (s->color & 0xffffff) | 1u << 24;
+            leaves[s->place & 0x7fff] = hv_rgb(s) | 1u << 24;
     }
     spread();
     int news = 0;

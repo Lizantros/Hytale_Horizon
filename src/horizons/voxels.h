@@ -17,16 +17,17 @@ enum { HV_LOW = 1022, HV_PLANT = 77 };
 
 // Effects of water in the game's vertices. Other transparent blocks, such as crystals, come as
 // surfels of water too, with effects above.
-enum { HV_WATER_FIRST = 18, HV_WATER_LAST = 21 };
+enum { HV_WATER_FIRST = 18, HV_WATER_LAST = 21, HV_LAVA = 21 };
+#define HV_LIT 0x10000u
 
 typedef struct {
     uint32_t place; // x 5, y 5, z 5, kind 3, sky light 4, then 10 bits: the octahedral normal of
                     // leaves, or for faces 1 when they come from a model rather than a block and
-                    // 8 bits: how far the ground lies below the top of its voxel, in 1/255 of it,
-                    // and 1 when lamps shine on it
-    uint32_t color; // r 8, g 8, b 8, detail 8 (faces: 4 x 2 bits of brightness, or the light of lamps,
-                    // r 3, g 3, b 2, each the square root; leaves: coverage; water: how high in its
-                    // voxel the surface is)
+                    // 8 bits: how far the ground lies below the top of its voxel, in 1/255 of it
+    uint32_t color; // r 8, g 8, b 8, detail 8 (faces: 4 x 2 bits of brightness; leaves: coverage;
+                    // water: how high in its voxel the surface is). With HV_LIT, lamps shine on it:
+                    // the lowest bits of r (3), g (3) and b (2, above HV_LIT) are the square root of
+                    // their light, and all of them set mean that it shines itself, like lava.
 } HvSurfel;
 
 typedef struct {
@@ -68,9 +69,13 @@ int hv_crown(HvNode *out, const HvNode *node, const uint32_t leaves[HV_SIDE * HV
 int hv_parent(HvNode *out, const HvNode *const part[8], int finest);
 // Height of water in a voxel, in 1/255, from that of the voxel of the finer level at y.
 int hv_water_top(int y, int top);
+// Changes a node out of a file of an earlier version to what is described above.
+void hv_modernize(HvNode *node);
 void hv_free(HvNode *node);
 
-static inline int hv_lit(const HvSurfel *s) { return s->place >> 31; } // faces
+static inline int hv_lit(const HvSurfel *s) { return (s->color & HV_LIT) != 0; }
+static inline int hv_shines(const HvSurfel *s) { return (s->color & 0x070707) == 0x070707; }
+static inline uint32_t hv_rgb(const HvSurfel *s) { return hv_lit(s) ? (s->color & 0xf8f8f8) | 0x040404 : s->color & 0xffffff; } // without the light
 static inline int hv_lowered(const HvSurfel *s) { return s->place >> 23 & 255; } // faces
 static inline int hv_x(const HvSurfel *s) { return s->place & 31; }
 static inline int hv_y(const HvSurfel *s) { return s->place >> 5 & 31; }

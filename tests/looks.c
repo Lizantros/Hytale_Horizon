@@ -9,7 +9,7 @@
 #include "context.h"
 #include "scene.h"
 
-enum { W = 960, H = 540, SCENE = 256, SHORE = W / 4, LAMP = W / 8, UP = 127 | 127 << 8 | 15 << 17, WATER = 1 << 16 };
+enum { W = 960, H = 540, SCENE = 256, SHORE = W / 4, LAMP = W / 8, LAVA = 8, UP = 127 | 127 << 8 | 15 << 17, WATER = 1 << 16 };
 #define GL(type, name) static type name;
 #define ALL(X)                                                                                                                     \
     X(PFNGLCREATESHADERPROC, glCreateShader) X(PFNGLSHADERSOURCEPROC, glShaderSource) X(PFNGLCOMPILESHADERPROC, glCompileShader)    \
@@ -83,6 +83,13 @@ static void direction(int x, int y, float out[3])
     out[2] = -1;
 }
 
+// As voxel.frag gives the light of lamps to a pixel.
+static void set_light(float *pixel, int levels)
+{
+    pixel[0] = (float)(((int)pixel[0] & 0xf8f8f8) | 0x10000 | levels);
+    pixel[1] = (float)((int)pixel[1] | 1 << 23);
+}
+
 static void light(float seconds, float lamps, Picture to)
 {
     glUniform2f(glGetUniformLocation(program, "uHookHorizonLooks"), seconds, lamps);
@@ -143,7 +150,9 @@ int main(int argc, char **argv)
             surface[y][x][0] = (float)(land ? 70 | 110 << 8 | 50 << 16 : 30 | 80 << 8 | 130 << 16);
             surface[y][x][1] = (float)(UP | (land ? 0 : WATER));
             if (x < LAMP && y < H / 4) // an orange lamp shines on the ground
-                surface[y][x][1] = (float)(3 | (7 | 4 << 3 | 1 << 6) << 8 | 15 << 17 | 1 << 23);
+                set_light(surface[y][x], 7 | 4 << 8 | 1 << 17);
+            if (x < LAMP && y >= H / 4 && y < H / 4 + LAVA) // and a stream of lava, in the shadow of the night
+                surface[y][x][0] = 0xf8 | 0x68 << 8 | 0x20 << 16, surface[y][x][1] = 127 | 127 << 8, set_light(surface[y][x], 0x060707);
             surface[y][x][3] = -60 / way[1];
         }
     static float open[H][W];
@@ -208,6 +217,11 @@ int main(int argc, char **argv)
                 continue;
             if (x < SHORE) {
                 assert(!memcmp(plain[y][x], waves[y][x], sizeof plain[y][x]));
+                if (x < LAMP && y >= H / 4 && y < H / 4 + LAVA) { // as bright as its texture, when the lights are on
+                    assert(fabsf(plain[y][x][0] - 252 / 255.0f) < 0.01f && fabsf(plain[y][x][1] - 108 / 255.0f) < 0.01f);
+                    assert(plain[y][x][3] == 2 && dark[y][x][3] == 0 && dark[y][x][0] < plain[y][x][0] / 2);
+                    continue;
+                }
                 // Without their light the ground there is like the rest of it.
                 const float *lit = plain[y][x], *ground = dark[y][LAMP];
                 for (int i = 0; i < 3; i++)

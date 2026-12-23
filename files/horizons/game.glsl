@@ -125,21 +125,15 @@ vec3 horizonReflect(vec3 color, vec3 ray, float sky, float lit)
 }
 vec3 horizonNormal(uint info)
 {
-    if ((info & (1u << 23)) != 0u) { // lit by lamps: a face of a cube
-        vec3 normal = vec3(0.0);
-        normal[(info & 7u) >> 1] = (info & 1u) != 0u ? 1.0 : -1.0;
-        return normal;
-    }
     vec2 p = vec2(info & 255u, (info >> 8) & 255u) / 127.0 - 1.0;
     vec3 normal = vec3(p.x, 1.0 - abs(p.x) - abs(p.y), p.y);
     if (normal.y < 0.0) normal.xz = (1.0 - abs(normal.zx)) * vec2(normal.x < 0.0 ? -1.0 : 1.0, normal.z < 0.0 ? -1.0 : 1.0);
     return normalize(normal);
 }
-// The light of lamps, as in horizons/voxels.h.
-vec3 horizonLamps(uint info)
+// The light of lamps in the lowest bits of a color, as in horizons/voxels.h.
+vec3 horizonLamps(uint color)
 {
-    if ((info & (1u << 23)) == 0u) return vec3(0.0);
-    vec3 level = vec3((info >> 8) & 7u, (info >> 11) & 7u, (info >> 14) & 3u) / vec3(7.0, 7.0, 3.0);
+    vec3 level = vec3(color & 7u, (color >> 8) & 7u, (color >> 17) & 3u) / vec3(7.0, 7.0, 3.0);
     return 2.0 * level * level * uHookHorizonLooks.y;
 }
 // How much of the sun gets there, past the hills around.
@@ -165,6 +159,9 @@ void horizonShade(vec2 uv, out vec4 result, out vec3 ray)
 {
     vec4 surface = texelFetch(uHookHorizon, ivec2(gl_FragCoord.xy), 0);
     uint color = uint(surface.r), info = uint(surface.g);
+    bool lit = (info & (1u << 23)) != 0u, shines = lit && (color & 0x070707u) == 0x070707u && uHookHorizonLooks.y > 0.0;
+    vec3 lamps = lit ? horizonLamps(color) : vec3(0.0);
+    if (lit) color = (color & 0xf8f8f8u) | 0x040404u;
     vec3 albedo = vec3(color & 255u, (color >> 8) & 255u, color >> 16) / 255.0;
     vec3 normal = horizonNormal(info);
     float sky = float((info >> 17) & 15u) / 15.0;
@@ -172,18 +169,19 @@ void horizonShade(vec2 uv, out vec4 result, out vec3 ray)
     ray = point.xyz / point.w;
     ray *= surface.a / max(dot(ray, normalize(CameraDirection.xyz)), 0.0001);
     float sun = horizonSun(ray);
-    vec3 light = max(SunLightColor.rgb * SunLightColor.a * sky * sun, horizonLamps(info)) * (0.6 + max(0.4 * clamp(normal.y, 0.0, 1.0), 0.2 * abs(normal.z)));
+    vec3 light = max(SunLightColor.rgb * SunLightColor.a * sky * sun, lamps) * (0.6 + max(0.4 * clamp(normal.y, 0.0, 1.0), 0.2 * abs(normal.z)));
 #ifdef HORIZON_HAS_AMBIENT
     light += computeSkyAmbient(normal, SunPositionWS, AmbientBackColor, AmbientFrontColor, AmbientIntensity, sky);
 #endif
-    result.rgb = albedo * light;
+    result.rgb = shines ? albedo : albedo * light; // lava needs no light
     if (uHookHorizonLooks.x >= 0.0 && (info & 65536u) != 0u && ray.y < 0.0) result.rgb = horizonReflect(result.rgb, ray, sky, sun);
 #ifdef HORIZON_HAS_FOG
     vec4 fog = computeFog(ray, CameraPosition, SunPositionWS, FogTopColor.rgb, FogFrontColor.rgb, FogBackColor.rgb,
                           horizonFog(ray), horizonMood(ray), FogHeightDensityAtViewer, uFogNoiseTexture, SceneBrightness.r);
     result.rgb = mix(result.rgb, fog.rgb, fog.a);
+    shines = shines && fog.a < 0.9; // as in the game
 #endif
-    result.a = packGBufferMeta(false, false);
+    result.a = packGBufferMeta(false, shines);
 }
 bool horizonSurface(vec2 uv, out vec4 result)
 {
