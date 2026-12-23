@@ -78,23 +78,6 @@ static double seconds(void)
     return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
 }
 
-// For the worker. Windows lets a thread of low priority wait for seconds while the game keeps every
-// core busy. With the lock in its hands the render thread would wait too, so it is not low meanwhile.
-static void worker_lock(void)
-{
-#ifdef _WIN32
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
-#endif
-    pthread_mutex_lock(&hw.lock);
-}
-static void worker_unlock(void)
-{
-    pthread_mutex_unlock(&hw.lock);
-#ifdef _WIN32
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-#endif
-}
-
 static int grow(void *array, int count, int *capacity, size_t size)
 {
     if (count < *capacity)
@@ -231,11 +214,11 @@ static void save_block(Block *b)
     if (ok && rename(temp, path) == 0) {
         b->unsaved = 0;
         double took = seconds() - from;
-        worker_lock();
+        pthread_mutex_lock(&hw.lock);
         hw.saved.files++;
         hw.saved.bytes += bytes;
         hw.saved.longest = fmax(hw.saved.longest, took);
-        worker_unlock();
+        pthread_mutex_unlock(&hw.lock);
     } else {
         unlink(temp);
         b->changed = seconds();
@@ -282,14 +265,14 @@ static void read_block(const Block *b)
     Record r;
     HvNode data;
     for (uint32_t i = 0; f && i < count && read_node(f, b->x, b->z, &r, &data); i++) {
-        worker_lock();
+        pthread_mutex_lock(&hw.lock);
         HwNode *n = find(b->level, r.x, r.y, r.z) ? NULL : insert(b->level, r.x, r.y, r.z);
         if (n) {
             n->data = data;
             n->childMask = (uint8_t)r.childMask;
             memcpy(n->columns, r.columns, sizeof n->columns);
         }
-        worker_unlock();
+        pthread_mutex_unlock(&hw.lock);
         if (!n)
             hv_free(&data);
     }
@@ -442,9 +425,9 @@ static void mark(HwNode *n)
     block_of(n->level + 1, x, z);
     HwNode *parent = find(n->level + 1, x, y, z);
     if (!parent) {
-        worker_lock();
+        pthread_mutex_lock(&hw.lock);
         parent = insert(n->level + 1, x, y, z);
-        worker_unlock();
+        pthread_mutex_unlock(&hw.lock);
     }
     if (parent)
         queue_rebuild(parent);
@@ -452,7 +435,7 @@ static void mark(HwNode *n)
 
 static void replace(HwNode *n, HvNode data, const uint32_t columns[HV_SIDE], uint8_t childMask)
 {
-    worker_lock();
+    pthread_mutex_lock(&hw.lock);
     HvNode old = n->data;
     n->data = data;
     n->childMask = childMask;
@@ -460,7 +443,7 @@ static void replace(HwNode *n, HvNode data, const uint32_t columns[HV_SIDE], uin
     n->gpuStale = 1;
     if (!data.total)
         release(n);
-    worker_unlock();
+    pthread_mutex_unlock(&hw.lock);
     hv_free(&old);
 }
 
@@ -487,10 +470,10 @@ static void take(HwJob *job)
     int ok = hv_chunk(&fresh, mesh, &hw.atlas, !job->last);
     __atomic_fetch_sub(job->pending, 1, __ATOMIC_ACQ_REL);
     if (!ok) {
-        worker_lock();
+        pthread_mutex_lock(&hw.lock);
         if (hw.refusedCount < HW_REFUSED)
             hw.refused[hw.refusedCount++] = *job;
-        worker_unlock();
+        pthread_mutex_unlock(&hw.lock);
         return;
     }
     if (job->last && !fresh.total && n && n->data.total) // nothing to see: keep what is known
@@ -503,9 +486,9 @@ static void take(HwJob *job)
     if (!n) {
         if (!fresh.total)
             return;
-        worker_lock();
+        pthread_mutex_lock(&hw.lock);
         n = insert(0, job->x, job->y, job->z);
-        worker_unlock();
+        pthread_mutex_unlock(&hw.lock);
     }
     ok = n && hv_merge(&merged, &n->data, &fresh, job->kind);
     hv_free(&fresh);
@@ -600,13 +583,13 @@ static void unload_far(void)
             save_block(b);
         if (b->unsaved)
             continue;
-        worker_lock();
+        pthread_mutex_lock(&hw.lock);
         for (HwNode *n = hw.list[b->level], *next; n; n = next) {
             next = n->next;
             if (in_block(n, b))
                 drop(n);
         }
-        worker_unlock();
+        pthread_mutex_unlock(&hw.lock);
         *b = hw.blocks[--hw.blockCount];
         i--;
     }
@@ -641,6 +624,8 @@ static void stay_behind(void)
 #elif defined(__APPLE__)
     pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
 #elif defined(_WIN32)
+    // Once only: each change takes away what Windows adds for a thread that has waited long, and
+    // while the game keeps every core busy this one would never run.
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 #endif
 }
@@ -731,7 +716,7 @@ static void *work(void *unused)
     for (;;) {
         HwJob batch[8];
         int count = 0;
-        worker_lock();
+        pthread_mutex_lock(&hw.lock);
         if (!hw.quit && !hw.jobCount && !more) {
             hw.busy = 0;
             struct timespec until;
@@ -744,7 +729,7 @@ static void *work(void *unused)
         hw.busy = 1;
         int quit = hw.quit, focused = hw.focused;
         if (quit && hw.discard) {
-            worker_unlock();
+            pthread_mutex_unlock(&hw.lock);
             break;
         }
         if (hw.nextAtlas.texels) {
@@ -755,7 +740,7 @@ static void *work(void *unused)
         while (hw.atlas.texels && hw.jobCount && count < 8 && !quit)
             batch[count++] = hw.jobs[--hw.jobCount];
         int waiting = hw.jobCount;
-        worker_unlock();
+        pthread_mutex_unlock(&hw.lock);
         for (int i = 0; i < count; i++)
             take(&batch[i]);
         double now = seconds();
