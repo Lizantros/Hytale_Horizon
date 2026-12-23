@@ -1,0 +1,165 @@
+// See renderer.h.
+#include <math.h>
+#include <string.h>
+#include "horizons/compare.h"
+#include "horizons/native.h"
+#include "horizons/pool.h"
+#include "horizons/recorder.h"
+#include "horizons/renderer.h"
+#include "horizons/view.h"
+#include "horizons/visit.h"
+
+static struct {
+    GLuint terrain, cover; // programs
+    GLuint nodes, fbo, depth;
+    int detail;
+    float waterTint[3];
+} renderer = {.detail = 100, .waterTint = {0.1f, 0.5f, 0.8f}};
+
+int renderer_setup(void)
+{
+    renderer.terrain = gpu_program("horizons/voxel.vert", "horizons/voxel.frag");
+    renderer.cover = gpu_program("horizons/compare.vert", "horizons/cover.frag");
+    if (!renderer.terrain || !renderer.cover)
+        return 0;
+    gl.CreateBuffers(BUFFERS, hz.buffer);
+    const int mask = MASK * MASK * MASK_HIGH / 8;
+    int sizes[BUFFERS] = {POOL * (int)sizeof(HvSurfel), mask, mask, MAX_DRAWS * 16, MAX_DRAWS * 4 * 16};
+    int pool = POOL;
+    if (hz.plain) {
+        GLint most = 0;
+        gl.GetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &most);
+        if (most < 1 << 20) {
+            hz.log("horizons: this driver reads only %d cells of a buffer", most);
+            return 0;
+        }
+        pool = most < POOL ? most / GRAIN * GRAIN : POOL;
+        sizes[SURFELS] = pool * (int)sizeof(HvSurfel);
+        hz.log("horizons: room for %d of %d surfels", pool, POOL);
+    }
+    for (int i = 0; i < BUFFERS; i++) {
+        static const uint32_t nothing[MASK * MASK * MASK_HIGH / 32];
+        gl.NamedBufferStorage(hz.buffer[i], sizes[i], i == NONE ? nothing : NULL, GL_DYNAMIC_STORAGE_BIT);
+        GLint allocated = 0;
+        gl.GetNamedBufferParameteriv(hz.buffer[i], GL_BUFFER_SIZE, &allocated);
+        if (allocated != sizes[i]) {
+            hz.log("horizons: allocation failed");
+            return 0;
+        }
+    }
+    pool_setup(pool);
+    gl.CreateVertexArrays(1, &hz.vao);
+    gl.CreateVertexArrays(1, &renderer.nodes);
+    gl.VertexArrayVertexBuffer(renderer.nodes, 0, hz.buffer[NODES], 0, 16);
+    gl.EnableVertexArrayAttrib(renderer.nodes, 0);
+    gl.VertexArrayAttribIFormat(renderer.nodes, 0, 4, GL_INT, 0);
+    gl.VertexArrayAttribBinding(renderer.nodes, 0, 0);
+    gl.VertexArrayBindingDivisor(renderer.nodes, 0, 1);
+    gl.CreateFramebuffers(1, &renderer.fbo);
+    return 1;
+}
+
+static int resize(int w, int h)
+{
+    if (hz.width == w && hz.height == h)
+        return 1;
+    hz.width = hz.height = 0;
+    gl.DeleteTextures(1, &hz.color);
+    gl.DeleteTextures(1, &renderer.depth);
+    gl.CreateTextures(GL_TEXTURE_2D, 1, &hz.color);
+    gl.CreateTextures(GL_TEXTURE_2D, 1, &renderer.depth);
+    gl.TextureStorage2D(hz.color, 1, GL_RGBA32F, w, h);
+    gl.TextureStorage2D(renderer.depth, 1, GL_DEPTH_COMPONENT32F, w, h);
+    gl.NamedFramebufferTexture(renderer.fbo, GL_COLOR_ATTACHMENT0, hz.color, 0);
+    gl.NamedFramebufferTexture(renderer.fbo, GL_DEPTH_ATTACHMENT, renderer.depth, 0);
+    if (gl.CheckNamedFramebufferStatus(renderer.fbo, GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+        return 0;
+    hz.width = w;
+    hz.height = h;
+    return 1;
+}
+
+void renderer_draw(const float *scene, int depthUnit)
+{
+    gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, renderer.fbo);
+    gl.Disablei(GL_SCISSOR_TEST, 0);
+    gl.Disablei(GL_BLEND, 0);
+    gl.Disable(GL_CULL_FACE);
+    gl.Enable(GL_DEPTH_TEST);
+    gl.DepthMask(GL_TRUE);
+    gl.ColorMaski(0, 1, 1, 1, 1);
+    const float zero[4] = {0}, one = 1;
+    gl.ClearBufferfv(GL_COLOR, 0, zero);
+    gl.ClearBufferfv(GL_DEPTH, 0, &one);
+    if (!view.commands)
+        return;
+    if (depthUnit >= 0) {
+        // Nothing is drawn where the scene covers the sky.
+        gl.DepthFunc(GL_ALWAYS);
+        gl.ColorMaski(0, 0, 0, 0, 0);
+        gl.UseProgram(renderer.cover);
+        gl.Uniform1i(0, depthUnit);
+        gl.UniformMatrix4fv(1, 1, GL_FALSE, scene + 96);
+        gl.Uniform3f(5, scene[136], scene[137], scene[138]);
+        gl.Uniform2f(6, scene[145], FADE);
+        gl.Uniform1fv(8, HZ_SECTORS, native_edge());
+        gl.BindVertexArray(hz.vao);
+        gl.DrawArrays(GL_TRIANGLES, 0, 3);
+        gl.ColorMaski(0, 1, 1, 1, 1);
+    }
+    gl.DepthFunc(GL_LESS);
+    gl.BindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, hz.buffer[SURFELS]);
+    gl.BindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, hz.buffer[depthUnit < 0 ? NONE : NATIVE]);
+    gl.UseProgram(renderer.terrain);
+    gl.UniformMatrix4fv(0, 1, GL_FALSE, scene + 64);
+    gl.Uniform3f(4, scene[132] - (float)view.x, scene[133], scene[134] - (float)view.z);
+    gl.Uniform2i(5, view.x / 32, view.z / 32);
+    gl.Uniform1fv(8, HZ_SECTORS, native_edge());
+    gl.Uniform1f(6, FADE);
+    gl.Uniform3f(7, renderer.waterTint[0], renderer.waterTint[1], renderer.waterTint[2]);
+    gl.BindVertexArray(renderer.nodes);
+    if (hz.plain) {
+        gl41_draw(view.command, view.node, view.commands);
+        return;
+    }
+    gl.BindBuffer(GL_DRAW_INDIRECT_BUFFER, hz.buffer[COMMANDS]);
+    gl.MultiDrawArraysIndirect(GL_TRIANGLES, NULL, view.commands, 0);
+}
+
+void hz_detail(int percent) { renderer.detail = percent; }
+void hz_water(const float tint[3]) { memcpy(renderer.waterTint, tint, sizeof renderer.waterTint); }
+
+unsigned hz_render(int frame, const float *scene, int depthUnit, int nearRadius, int farRadius)
+{
+    if (!hz.mode || hz.away || hz.available != 1 || !scene || depthUnit < 0 || depthUnit >= 32)
+        return 0;
+    if (!hz.started)
+        visit_start();
+    visit_recognise();
+    GLint vp[4], texture = 0, tw = 0, th = 0;
+    gl.GetIntegerv(GL_VIEWPORT, vp);
+    int w = vp[2], h = vp[3];
+    if (vp[0] || vp[1] || w <= 0 || h <= 0 || w > 8192 || h > 8192)
+        return 0;
+    gl.GetIntegeri_v(GL_TEXTURE_BINDING_2D, depthUnit, &texture);
+    if (!texture)
+        return 0;
+    gl.GetTextureLevelParameteriv(texture, 0, GL_TEXTURE_WIDTH, &tw);
+    gl.GetTextureLevelParameteriv(texture, 0, GL_TEXTURE_HEIGHT, &th);
+    if (tw != w || th != h || !resize(w, h))
+        return 0;
+    if (hz.rendered == frame)
+        return hz.color;
+    hz.rendered = frame;
+    if (hz.frame != frame) { // the game has drawn no terrain at all
+        recorder_idle(frame);
+    }
+    State state;
+    gpu_save(&state);
+    native_update_edge((float)nearRadius);
+    view_choose(scene, h, nearRadius, farRadius, renderer.detail, compare_active(frame));
+    hw_focus(scene[132], scene[134], nearRadius, farRadius, view.base);
+    renderer_draw(scene, depthUnit);
+    gpu_restore(&state);
+    return hz.color;
+}

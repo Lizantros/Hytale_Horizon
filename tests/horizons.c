@@ -2,6 +2,7 @@
 // from vertex buffers, the worker, coarser levels, files, native chunks, drawing and GL state.
 #include <assert.h>
 #include <stdarg.h>
+#include <stdio.h>
 #ifdef __APPLE__
 #include <OpenGL/CGLTypes.h>
 #include <dlfcn.h>
@@ -9,7 +10,10 @@
 #include <EGL/egl.h>
 #endif
 #include <unistd.h>
-#include "../src/horizons/horizons.c"
+// With what these keep to themselves.
+#include "../src/horizons/atlas.c"
+#include "../src/horizons/compare.c"
+#include "../src/horizons/recorder.c"
 
 enum { W = 161, H = 97, TILES = 40, MESHES = 4 };
 static PFNGLGETERRORPROC error;
@@ -18,7 +22,7 @@ static PFNGLTEXSUBIMAGE2DPROC texSubImage;
 static PFNGLGETTEXIMAGEPROC getTexImage;
 static PFNGLDELETEVERTEXARRAYSPROC deleteArrays;
 static PFNGLVERTEXATTRIBIPOINTERPROC attribute;
-static GLuint atlas, depth, fixture, array[MESHES], vertices[MESHES], elements[MESHES];
+static GLuint blockTextures, depth, fixture, array[MESHES], vertices[MESHES], elements[MESHES];
 static int indexCount[MESHES], frame = 1;
 static float scene[208], pixels[H][W][4];
 
@@ -67,7 +71,7 @@ static void clear(GLuint texture, int w, int h, GLenum format, GLenum type, cons
     assert(w * h * 4 <= (int)sizeof all);
     for (int i = 0; i < w * h; i++)
         memcpy(all + i * 4, value, 4);
-    glGetIntegerv(GL_TEXTURE_BINDING_2D, &before);
+    gl.GetIntegerv(GL_TEXTURE_BINDING_2D, &before);
     bindTexture(GL_TEXTURE_2D, texture);
     texSubImage(GL_TEXTURE_2D, 0, 0, 0, w, h, format, type, all);
     bindTexture(GL_TEXTURE_2D, (GLuint)before);
@@ -75,7 +79,7 @@ static void clear(GLuint texture, int w, int h, GLenum format, GLenum type, cons
 static void readTexture(GLuint texture, GLenum type, void *to)
 {
     GLint before;
-    glGetIntegerv(GL_TEXTURE_BINDING_2D, &before);
+    gl.GetIntegerv(GL_TEXTURE_BINDING_2D, &before);
     bindTexture(GL_TEXTURE_2D, texture);
     getTexImage(GL_TEXTURE_2D, 0, GL_RGBA, type, to);
     bindTexture(GL_TEXTURE_2D, (GLuint)before);
@@ -125,22 +129,22 @@ static void ground(int mesh, int y, int rows)
     }
     if (array[mesh]) {
         deleteArrays(1, &array[mesh]);
-        glDeleteBuffers(1, &vertices[mesh]);
-        glDeleteBuffers(1, &elements[mesh]);
+        gl.DeleteBuffers(1, &vertices[mesh]);
+        gl.DeleteBuffers(1, &elements[mesh]);
     }
-    glCreateVertexArrays(1, &array[mesh]);
-    glCreateBuffers(1, &vertices[mesh]);
-    glCreateBuffers(1, &elements[mesh]);
-    glNamedBufferStorage(vertices[mesh], count * 4 * (int)sizeof *v, v, 0);
-    glNamedBufferStorage(elements[mesh], count * 6 * 4, index, 0);
-    glBindVertexArray(array[mesh]);
-    glBindBuffer(GL_ARRAY_BUFFER, vertices[mesh]);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, elements[mesh]);
+    gl.CreateVertexArrays(1, &array[mesh]);
+    gl.CreateBuffers(1, &vertices[mesh]);
+    gl.CreateBuffers(1, &elements[mesh]);
+    gl.NamedBufferStorage(vertices[mesh], count * 4 * (int)sizeof *v, v, 0);
+    gl.NamedBufferStorage(elements[mesh], count * 6 * 4, index, 0);
+    gl.BindVertexArray(array[mesh]);
+    gl.BindBuffer(GL_ARRAY_BUFFER, vertices[mesh]);
+    gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, elements[mesh]);
     static const char *names[3] = {"vertPositionAndDoubleSidedAndBlockId", "vertTexCoords", "vertDataPacked"};
     static const GLenum types[3] = {GL_SHORT, GL_UNSIGNED_SHORT, GL_UNSIGNED_INT};
     for (int i = 0; i < 3; i++) {
-        GLint at = glGetAttribLocation(fixture, names[i]);
-        glEnableVertexArrayAttrib(array[mesh], (GLuint)at);
+        GLint at = gl.GetAttribLocation(fixture, names[i]);
+        gl.EnableVertexArrayAttrib(array[mesh], (GLuint)at);
         attribute((GLuint)at, 4, types[i], sizeof *v, (void *)(size_t)(i * 8));
     }
     indexCount[mesh] = count * 6;
@@ -153,21 +157,21 @@ static void hills(int kind)
 {
     ground(3, 0, 32);
     HvVertex *v = calloc(1024 * 4, sizeof *v);
-    glBindBuffer(GL_ARRAY_BUFFER, vertices[3]);
+    gl.BindBuffer(GL_ARRAY_BUFFER, vertices[3]);
     ((PFNGLGETBUFFERSUBDATAPROC)proc("glGetBufferSubData"))(GL_ARRAY_BUFFER, 0, 1024 * 4 * (int)sizeof *v, v);
     for (int i = 0; i < 1024; i++)
         for (int k = 0; k < 4; k++)
             v[i * 4 + k].position[1] = (int16_t)((4 + (i % 32 * kind + i / 32 * (kind + 2)) % 23) * 512);
     GLuint fresh;
-    glCreateBuffers(1, &fresh);
-    glNamedBufferStorage(fresh, 1024 * 4 * (int)sizeof *v, v, 0);
-    glBindVertexArray(array[3]);
-    glBindBuffer(GL_ARRAY_BUFFER, fresh);
+    gl.CreateBuffers(1, &fresh);
+    gl.NamedBufferStorage(fresh, 1024 * 4 * (int)sizeof *v, v, 0);
+    gl.BindVertexArray(array[3]);
+    gl.BindBuffer(GL_ARRAY_BUFFER, fresh);
     static const GLenum types[3] = {GL_SHORT, GL_UNSIGNED_SHORT, GL_UNSIGNED_INT};
     static const char *names[3] = {"vertPositionAndDoubleSidedAndBlockId", "vertTexCoords", "vertDataPacked"};
     for (int i = 0; i < 3; i++)
-        attribute((GLuint)glGetAttribLocation(fixture, names[i]), 4, types[i], sizeof *v, (void *)(size_t)(i * 8));
-    glDeleteBuffers(1, &vertices[3]);
+        attribute((GLuint)gl.GetAttribLocation(fixture, names[i]), 4, types[i], sizeof *v, (void *)(size_t)(i * 8));
+    gl.DeleteBuffers(1, &vertices[3]);
     vertices[3] = fresh;
     free(v);
 }
@@ -181,14 +185,14 @@ static void chunk(int mesh, int x, int y, int z, int skip)
     model[12] = (float)x * 32 - scene[132];
     model[13] = (float)y * 32 - scene[133];
     model[14] = (float)z * 32 - scene[134];
-    glUseProgram(fixture);
-    glBindVertexArray(array[mesh]);
-    hz_mesh(frame, chunkKind, scene, model, atlas, indexCount[mesh] - skip, (size_t)skip * 4);
+    gl.UseProgram(fixture);
+    gl.BindVertexArray(array[mesh]);
+    hz_mesh(frame, chunkKind, scene, model, blockTextures, indexCount[mesh] - skip, (size_t)skip * 4);
 }
 
 static GLuint render(void)
 {
-    glUseProgram(0);
+    gl.UseProgram(0);
     return hz_render(frame++, scene, 2, 96, 4096);
 }
 
@@ -235,15 +239,15 @@ int main(int argc, char **argv)
     hz_place(&here);
     hz_select(2);
 
-    fixture = glCreateProgram();
-    GLuint vertex = compile(GL_VERTEX_SHADER, "fixture.vert");
+    fixture = gl.CreateProgram();
+    GLuint vertex = gpu_shader(GL_VERTEX_SHADER, "fixture.vert");
     assert(vertex);
-    glAttachShader(fixture, vertex);
-    glLinkProgram(fixture);
+    gl.AttachShader(fixture, vertex);
+    gl.LinkProgram(fixture);
     static unsigned char white[32 * 32 * 4];
     memset(white, 255, sizeof white);
-    glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &atlas);
-    bindTexture(GL_TEXTURE_2D_ARRAY, atlas);
+    gl.CreateTextures(GL_TEXTURE_2D_ARRAY, 1, &blockTextures);
+    bindTexture(GL_TEXTURE_2D_ARRAY, blockTextures);
     ((PFNGLTEXIMAGE3DPROC)proc("glTexImage3D"))(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, 32, 32, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, white);
     ((PFNGLTEXPARAMETERIPROC)proc("glTexParameteri"))(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_LEVEL, 0);
     ground(0, 8, 32);
@@ -265,12 +269,12 @@ int main(int argc, char **argv)
     scene[78] = -0.2f;
     scene[137] = -c;
     scene[138] = -c;
-    glCreateTextures(GL_TEXTURE_2D, 1, &depth);
-    glTextureStorage2D(depth, 1, GL_R32F, W, H);
-    glBindTextureUnit(2, depth);
+    gl.CreateTextures(GL_TEXTURE_2D, 1, &depth);
+    gl.TextureStorage2D(depth, 1, GL_R32F, W, H);
+    gl.BindTextureUnit(2, depth);
     float one = 1, zero = 0;
     clear(depth, W, H, GL_RED, GL_FLOAT, &one);
-    glViewport(0, 0, W, H);
+    gl.Viewport(0, 0, W, H);
 
     // Many chunks in one frame: each mesh is recorded once, also when it comes without its start.
     for (int i = 0; i < 1500; i++) {
@@ -278,12 +282,12 @@ int main(int argc, char **argv)
             for (int x = -TILES / 2; x < TILES / 2; x++)
                 chunk(0, x, 1, z, x & 1 && i > 200 ? 600 : 0);
         render();
-        if (hz.recorded >= TILES * TILES)
+        if (recorder.recorded >= TILES * TILES)
             i = i < 1480 ? 1480 : i;
         usleep(1000);
     }
-    printf("%d meshes recorded for %d chunks, error %x\n", hz.recorded, TILES * TILES, error());
-    assert(hz.recorded == TILES * TILES && !error());
+    printf("%d meshes recorded for %d chunks, error %x\n", recorder.recorded, TILES * TILES, error());
+    assert(recorder.recorded == TILES * TILES && !error());
     assert(hw_flush(60));
 
     // Everything shown by the game is left to it, what it leaves out in a frame is drawn.
@@ -332,17 +336,17 @@ int main(int argc, char **argv)
     assert(native > 100 && gaps == 0);
 
     // The game's state survives.
-    glEnable(GL_CULL_FACE);
-    glEnablei(GL_SCISSOR_TEST, 0);
-    glEnablei(GL_BLEND, 0);
-    glDepthMask(GL_FALSE);
-    glColorMaski(0, 1, 0, 1, 0);
+    gl.Enable(GL_CULL_FACE);
+    gl.Enablei(GL_SCISSOR_TEST, 0);
+    gl.Enablei(GL_BLEND, 0);
+    gl.DepthMask(GL_FALSE);
+    gl.ColorMaski(0, 1, 0, 1, 0);
     assert(render() && !error());
     GLboolean mask[4], writes;
-    glGetBooleani_v(GL_COLOR_WRITEMASK, 0, mask);
-    glGetBooleanv(GL_DEPTH_WRITEMASK, &writes);
-    assert(mask[0] && !mask[1] && mask[2] && !mask[3] && !writes && !glIsEnabled(GL_DEPTH_TEST));
-    assert(glIsEnabled(GL_CULL_FACE) && glIsEnabledi(GL_SCISSOR_TEST, 0) && glIsEnabledi(GL_BLEND, 0));
+    gl.GetBooleani_v(GL_COLOR_WRITEMASK, 0, mask);
+    gl.GetBooleanv(GL_DEPTH_WRITEMASK, &writes);
+    assert(mask[0] && !mask[1] && mask[2] && !mask[3] && !writes && !gl.IsEnabled(GL_DEPTH_TEST));
+    assert(gl.IsEnabled(GL_CULL_FACE) && gl.IsEnabledi(GL_SCISSOR_TEST, 0) && gl.IsEnabledi(GL_BLEND, 0));
 
     // Nothing in front of the scene.
     clear(depth, W, H, GL_RED, GL_FLOAT, &zero);
@@ -383,17 +387,17 @@ int main(int argc, char **argv)
     groundEffect = 18;
     ground(3, 12, 32);
     groundEffect = 0;
-    for (int i = 0; i < 300 && !hz.atlasReady; i++)
+    for (int i = 0; i < 300 && !atlas.ready; i++)
         chunk(0, 0, 1, 0, 0), render(), usleep(1000);
     for (int i = 0; i < 100; i++)
         render(), usleep(1000);
     for (int x = 0; x < 100; x++)
         chunk(0, x, 1, 5, 0);
-    int ashore = hz.recorded;
+    int ashore = recorder.recorded;
     chunkKind = HV_MESH_FLUIDS;
     chunk(3, 0, 1, 5, 0);
     chunkKind = HV_MESH_BLOCKS;
-    assert(hz.recorded == ashore + 1);
+    assert(recorder.recorded == ashore + 1);
     render();
     assert(hw_flush(60));
     here = (HpPlace){.known = 1, .ready = 1, .visit = 5, .name = "solo-one"};
@@ -403,49 +407,49 @@ int main(int argc, char **argv)
     // An edit replaces the ground: half of the chunk is gone, the rest lies lower.
     // The textures are read again for every world, before anything is recorded there: the game
     // uses the same texture for all.
-    assert(!hz.atlasReady);
-    int before = hz.recorded;
-    for (int i = 0; i < 300 && !hz.atlasReady; i++) {
+    assert(!atlas.ready);
+    int before = recorder.recorded;
+    for (int i = 0; i < 300 && !atlas.ready; i++) {
         chunk(0, 0, 1, 0, 0);
-        assert(hz.recorded == before || hz.atlasReady);
+        assert(recorder.recorded == before || atlas.ready);
         render();
         usleep(1000);
     }
-    assert(hz.atlasReady);
+    assert(atlas.ready);
     render();
-    before = hz.recorded;
+    before = recorder.recorded;
 
     // Behind a portal: a texture of another size may have the same name.
     PFNGLDELETETEXTURESPROC deleteTextures = (void *)proc("glDeleteTextures");
-    GLuint old = atlas;
-    deleteTextures(1, &atlas);
-    glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &atlas);
+    GLuint old = blockTextures;
+    deleteTextures(1, &blockTextures);
+    gl.CreateTextures(GL_TEXTURE_2D_ARRAY, 1, &blockTextures);
     static unsigned char taller[32 * 64 * 2 * 4];
     memset(taller, 255, sizeof taller);
-    bindTexture(GL_TEXTURE_2D_ARRAY, atlas);
+    bindTexture(GL_TEXTURE_2D_ARRAY, blockTextures);
     ((PFNGLTEXIMAGE3DPROC)proc("glTexImage3D"))(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, 32, 64, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, taller);
     ((PFNGLTEXPARAMETERIPROC)proc("glTexParameteri"))(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_LEVEL, 0);
-    printf("texture %u made anew as %u\n", old, atlas);
-    hz.atlas = atlas; // as if it always got the same name
-    hz.atlasNext = 0;
-    for (int i = 0; i < 300 && (hz.atlasH != 64 || !hz.atlasReady); i++) {
+    printf("texture %u made anew as %u\n", old, blockTextures);
+    atlas.texture = blockTextures; // as if it always got the same name
+    atlas.next = 0;
+    for (int i = 0; i < 300 && (atlas.height != 64 || !atlas.ready); i++) {
         chunk(0, 0, 1, 0, 0);
         render();
         usleep(1000);
     }
-    assert(hz.atlasH == 64 && hz.atlasPages == 2 && hz.atlasReady && !error());
+    assert(atlas.height == 64 && atlas.pages == 2 && atlas.ready && !error());
     render();
-    before = hz.recorded;
+    before = recorder.recorded;
 
     // What players build can take far more than the land of the game.
     ground(3, 8, 1300);
-    for (int i = 0; i < 100 && hz.recorded == before; i++) {
+    for (int i = 0; i < 100 && recorder.recorded == before; i++) {
         chunk(3, 5, 9, 5, 0);
         render();
         usleep(1000);
     }
-    assert(hz.recorded == before + 1 && hz.large == 1 && !error());
-    for (int i = 0; i < 100 && (hz.stage[STAGES].fence || hz.stage[STAGES].submitted); i++)
+    assert(recorder.recorded == before + 1 && recorder.large == 1 && !error());
+    for (int i = 0; i < 100 && (recorder.stage[STAGES].fence || recorder.stage[STAGES].submitted); i++)
         render(), usleep(2000);
     assert(hw_flush(60));
     hw_lock();
@@ -454,15 +458,15 @@ int main(int argc, char **argv)
         if (n->x == 5 && n->y == 9 && n->z == 5)
             huge = n->data.total;
     hw_unlock();
-    printf("mesh of %d MB: %d surfels\n", hz.largest >> 20, huge);
+    printf("mesh of %d MB: %d surfels\n", recorder.largest >> 20, huge);
     assert(huge >= 1024);
-    before = hz.recorded;
+    before = recorder.recorded;
 
     for (int i = 0; i < 3; i++) {
         chunk(1, 0, 1, -9, 0);
         render();
     }
-    assert(hz.recorded == before + 1);
+    assert(recorder.recorded == before + 1);
     settle();
     hw_lock();
     HwNode *edited = NULL;
@@ -479,23 +483,23 @@ int main(int argc, char **argv)
     static unsigned char view_[CH][CW][4];
     GLuint window, windowTexture;
     GLint bound = 0, after = 0, port[4];
-    glCreateFramebuffers(1, &window);
-    glCreateTextures(GL_TEXTURE_2D, 1, &windowTexture);
-    glTextureStorage2D(windowTexture, 1, GL_RGBA8, CW, CH);
-    glNamedFramebufferTexture(window, GL_COLOR_ATTACHMENT0, windowTexture, 0);
+    gl.CreateFramebuffers(1, &window);
+    gl.CreateTextures(GL_TEXTURE_2D, 1, &windowTexture);
+    gl.TextureStorage2D(windowTexture, 1, GL_RGBA8, CW, CH);
+    gl.NamedFramebufferTexture(window, GL_COLOR_ATTACHMENT0, windowTexture, 0);
     const unsigned blue = 0xffff0000;
     clear(windowTexture, CW, CH, GL_RGBA, GL_UNSIGNED_BYTE, &blue);
-    glGetIntegeri_v(GL_TEXTURE_BINDING_2D, 1, &bound);
+    gl.GetIntegeri_v(GL_TEXTURE_BINDING_2D, 1, &bound);
     clear(depth, W, H, GL_RED, GL_FLOAT, &zero);
-    for (int i = 0; i < 3 || (i < 500 && !hz.maps); i++) { // the map takes several frames
+    for (int i = 0; i < 3 || (i < 500 && !map.done); i++) { // the map takes several frames
         render();
         clear(windowTexture, CW, CH, GL_RGBA, GL_UNSIGNED_BYTE, &blue);
         assert(hz_compare(window, frame - 1, scene, CW, CH, 96, 4096) && !error());
     }
-    glGetIntegeri_v(GL_TEXTURE_BINDING_2D, 1, &after);
-    glGetIntegerv(GL_VIEWPORT, port);
+    gl.GetIntegeri_v(GL_TEXTURE_BINDING_2D, 1, &after);
+    gl.GetIntegerv(GL_VIEWPORT, port);
     assert(after == bound && port[2] == W && port[3] == H);
-    assert(glIsEnabled(GL_CULL_FACE) && glIsEnabledi(GL_SCISSOR_TEST, 0) && glIsEnabledi(GL_BLEND, 0));
+    assert(gl.IsEnabled(GL_CULL_FACE) && gl.IsEnabledi(GL_SCISSOR_TEST, 0) && gl.IsEnabledi(GL_BLEND, 0));
     readTexture(windowTexture, GL_UNSIGNED_BYTE, view_);
     int game = 0, cache = 0, map = 0;
     for (int i = 0; i < CH; i++)

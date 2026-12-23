@@ -1,0 +1,78 @@
+// See native.h.
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include "horizons/native.h"
+
+static struct {
+    uint32_t mask[MASK * MASK * MASK_HIGH / 32], models[MASK * MASK * MASK_HIGH / 32];
+    // The farthest chunk for each direction: in this frame, eased, and the least of neighbours.
+    float farthest[HZ_SECTORS], end[HZ_SECTORS], edge[HZ_SECTORS], nearestEdge;
+} native;
+
+void native_begin(void)
+{
+    memset(native.mask, 0, sizeof native.mask);
+    memset(native.models, 0, sizeof native.models);
+}
+
+void native_reset(void)
+{
+    native_begin();
+    memset(native.end, 0, sizeof native.end);
+    memset(native.farthest, 0, sizeof native.farthest);
+}
+
+int native_bit(int x, int y, int z)
+{
+    return ((z & (MASK - 1)) * MASK + (x & (MASK - 1))) * MASK_HIGH + y;
+}
+
+void native_add(const int chunk[3], int kind, const float corner[3])
+{
+    int bit = native_bit(chunk[0], chunk[1], chunk[2]), inside = chunk[1] >= 0 && chunk[1] < MASK_HIGH;
+    if (inside)
+        native.mask[bit >> 5] |= 1u << (bit & 31);
+    if (inside && kind == HV_MESH_MODELS)
+        native.models[bit >> 5] |= 1u << (bit & 31);
+    if (kind != HV_MESH_BLOCKS)
+        return;
+    float x = corner[0] + 16, z = corner[2] + 16;
+    float *far = &native.farthest[(int)(((float)atan2(z, x) / 6.28318531f + 1) * HZ_SECTORS) % HZ_SECTORS];
+    *far = fmaxf(*far, hypotf(x, z));
+}
+
+int native_has(int x, int y, int z, const float eye[3])
+{
+    int cx = (int)floorf(eye[0] / 32), cz = (int)floorf(eye[2] / 32), bit = native_bit(x, y, z);
+    return abs(x - cx) < MASK / 2 && abs(z - cz) < MASK / 2 && y >= 0 && y < MASK_HIGH && native.mask[bit >> 5] >> (bit & 31) & 1;
+}
+
+int native_has_models(int x, int y, int z)
+{
+    int bit = native_bit(x, y, z);
+    return native.models[bit >> 5] >> (bit & 31) & 1;
+}
+
+void native_upload(void) { gl.NamedBufferSubData(hz.buffer[NATIVE], 0, sizeof native.mask, native.mask); }
+
+// A wall in front of the camera says nothing about where the terrain ends: come closer only slowly.
+void native_update_edge(float nearRadius)
+{
+    for (int i = 0; i < HZ_SECTORS; i++) {
+        if (!native.farthest[i] && native.end[i])
+            continue; // not in view
+        float end = fminf(fmaxf(native.farthest[i], nearRadius * 0.6f), nearRadius * 1.5f);
+        native.end[i] = native.end[i] ? native.end[i] + (end - native.end[i]) * (end > native.end[i] ? 0.03f : 0.01f) : end;
+    }
+    memset(native.farthest, 0, sizeof native.farthest);
+    native.nearestEdge = 1e9f;
+    for (int i = 0; i < HZ_SECTORS; i++) {
+        float a = native.end[(i + HZ_SECTORS - 1) % HZ_SECTORS], b = native.end[(i + 1) % HZ_SECTORS];
+        native.edge[i] = fminf(native.end[i], fminf(a, b));
+        native.nearestEdge = fminf(native.nearestEdge, native.edge[i]);
+    }
+}
+
+const float *native_edge(void) { return native.edge; }
+int native_inside(float distance) { return distance < fminf(native.nearestEdge * FADE, native.nearestEdge - 48); }
