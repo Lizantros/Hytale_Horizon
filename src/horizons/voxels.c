@@ -452,20 +452,24 @@ int hv_crown(HvNode *out, const HvNode *node, const uint32_t leaves[CELLS])
     return ok;
 }
 
-// Meshes of plants do not tell the ground, which comes in another one.
+// Meshes of plants do not tell the ground, nor those of objects the water: each comes in another one.
 void hv_bushes(HvNode *node)
 {
-    uint32_t ground[32][32] = {{0}}, leaves[32][32] = {{0}}; // a bit for each y
+    uint32_t ground[32][32] = {{0}}, leaves[32][32] = {{0}}, water[32][32] = {{0}}; // a bit for each y
     for (int i = 0; i < node->total; i++) {
         const HvSurfel *s = &node->surfels[i];
         if (hv_kind(s) == HV_YP && !is_object(s))
             ground[hv_z(s)][hv_x(s)] |= 1u << hv_y(s);
         else if (hv_kind(s) == HV_LEAF && s->place >> 22 != HV_POST)
             leaves[hv_z(s)][hv_x(s)] |= 1u << hv_y(s);
+        else if (hv_kind(s) == HV_WATER && !is_crystal(s))
+            water[hv_z(s)][hv_x(s)] |= 1u << hv_y(s);
     }
     for (int i = 0; i < node->total; i++) {
         HvSurfel *s = &node->surfels[i];
         int x = hv_x(s), y = hv_y(s), z = hv_z(s);
+        if (is_object(s)) // below the surface, which is a little lower than its block
+            s->place = (s->place & ((1u << 23) - 1)) | (water[z][x] >> y & 1 ? 60u << 23 : 0);
         if (hv_kind(s) != HV_LEAF || s->place >> 22 >= HV_LOW || !y || !(ground[z][x] >> (y - 1) & 1))
             continue;
         if (y == 31 || !(leaves[z][x] >> (y + 1) & 1))
@@ -527,6 +531,41 @@ static int lowered(const uint8_t *state, const uint8_t *fine, int i, int highest
     return first ? (510 - (highest || !second ? first : second)) / 2 : 0;
 }
 
+// What the 64x64 columns of the area hold, before it gets coarser.
+typedef struct {
+    uint64_t leaves[WIDE * WIDE], ground[WIDE * WIDE]; // a bit for each y
+    int water[WIDE * WIDE];                            // height of the highest surface, in 1/255 of a voxel; 0 for none
+} Columns;
+
+static void read_columns(Columns *c, const HvNode *const part[8])
+{
+    for (int k = 0; k < 8; k++)
+        for (int i = 0; part[k] && i < part[k]->total; i++) {
+            const HvSurfel *s = &part[k]->surfels[i];
+            int at = (hv_x(s) + (k & 1) * 32) | (hv_z(s) + (k >> 2) * 32) << 6, y = hv_y(s) + (k >> 1 & 1) * 32, kind = hv_kind(s);
+            if (kind == HV_LEAF && s->place >> 22 != HV_POST)
+                c->leaves[at] |= 1ull << y;
+            else if (kind == HV_YP && !is_object(s))
+                c->ground[at] |= 1ull << y;
+            else if (kind == HV_WATER && !is_crystal(s) && y * 255 + (int)(s->color >> 24) > c->water[at])
+                c->water[at] = y * 255 + (int)(s->color >> 24);
+        }
+}
+
+// Whether something this high is below the surface of a lake: not that of one far above it.
+static int drowned(const Columns *c, int at, int top) { return top <= c->water[at] && c->water[at] - top < 24 * 255; }
+
+// The ground that leaves stand on, for herbs and bushes of two blocks at most, or -1.
+static int stands_on(const Columns *c, int at, int y)
+{
+    int low = y, high = y;
+    while (low > 0 && c->leaves[at] >> (low - 1) & 1)
+        low--;
+    while (high < WIDE - 1 && c->leaves[at] >> (high + 1) & 1)
+        high++;
+    return high - low < 2 && low > 0 && c->ground[at] >> (low - 1) & 1 ? low - 1 : -1;
+}
+
 int hv_parent(HvNode *out, const HvNode *const part[8], int finest)
 {
     List list = {0};
@@ -540,9 +579,13 @@ int hv_parent(HvNode *out, const HvNode *const part[8], int finest)
     int *waterEffect = calloc(CELLS, sizeof *waterEffect), *waterTop = calloc(CELLS, sizeof *waterTop), ok = 0;
     uint8_t *waterCount = calloc(CELLS, 1), *bush = calloc(CELLS, 1), *tree = calloc(CELLS, 1);
     uint8_t *fine = calloc(WIDE_CELLS, 1), *low = calloc(CELLS, 1), *open = calloc(CELLS, 1);
-    if (!state || !faces || !queue || !sum || !leaf || !water || !solid || !border || !thin || !kept || !post || !waterEffect || !waterTop || !waterCount || !bush || !tree || !fine || !low || !open)
+    uint8_t *dry = calloc(CELLS, 1);
+    Sum *herb = calloc(CELLS, sizeof *herb);
+    Columns *columns = calloc(1, sizeof *columns);
+    if (!dry || !herb || !columns || !state || !faces || !queue || !sum || !leaf || !water || !solid || !border || !thin || !kept || !post || !waterEffect || !waterTop || !waterCount || !bush || !tree || !fine || !low || !open)
         goto done;
     static const int step[6] = {-1, 1, -WIDE, WIDE, -WIDE * WIDE, WIDE * WIDE};
+    read_columns(columns, part);
     for (int k = 0; k < 8; k++) {
         const HvNode *n = part[k];
         for (int i = 0; n && i < n->total; i++) {
@@ -551,11 +594,20 @@ int hv_parent(HvNode *out, const HvNode *const part[8], int finest)
             int at = p[0] | p[1] << 6 | p[2] << 12, coarse = cell(p[0] / 2, p[1] / 2, p[2] / 2);
             float rgb[3] = {(s->color & 255) / 255.f, (s->color >> 8 & 255) / 255.f, (s->color >> 16 & 255) / 255.f};
             float sky = (s->place >> 18 & 15) / 15.f;
+            int column = p[0] | p[2] << 6;
             if (kind == HV_LEAF) {
+                if (drowned(columns, column, p[1] * 255)) // nobody sees the plants of a lake from afar
+                    continue;
                 // The game lets its plants sink into the ground with the distance: there are none this far.
                 int cover = (int)(s->color >> 24), code = (int)(s->place >> 22);
                 if (finest && cover <= HV_PLANT && code != HV_POST)
                     continue;
+                // Bushes only color their ground: as voxels they would be larger than they are, and darker.
+                int below = finest && code != HV_POST ? stands_on(columns, column, p[1]) : -1;
+                if (below >= 0) {
+                    accumulate(&herb[cell(p[0] / 2, below / 2, p[2] / 2)], rgb, sky, cover / 255.f);
+                    continue;
+                }
                 tree[coarse] |= !finest && code < HV_LOW;
                 accumulate(s->place >> 22 == HV_POST ? &post[coarse] : &leaf[coarse], rgb, sky, (s->color >> 24) / 255.f);
                 continue;
@@ -576,6 +628,7 @@ int hv_parent(HvNode *out, const HvNode *const part[8], int finest)
             }
             state[at] = SOLID;
             fine[at] = (uint8_t)hv_lowered(s);
+            dry[coarse] |= !drowned(columns, column, p[1] * 255 + 255 - fine[at]);
             // An object is no part of the ground: what it has no face for is open all the same. Else it
             // would go on into the unknown air around it, as large blocks.
             faces[at] |= (uint8_t)(1 << kind | (finest && is_object(s) ? 63 : 0));
@@ -615,7 +668,7 @@ int hv_parent(HvNode *out, const HvNode *const part[8], int finest)
                 int a = x + k % 3 - 1, b = z + k / 3 % 3 - 1, h = y + k / 9;
                 beside = !((a | b | h) & ~31) && solid[cell(a, h, b)];
             }
-            if (!above && (beside || (y && solid[i - 32])))
+            if ((!above && (beside || (y && solid[i - 32]))) || !dry[i])
                 continue;
             kept[i] = 1;
             Sum all = {0};
@@ -642,6 +695,11 @@ int hv_parent(HvNode *out, const HvNode *const part[8], int finest)
             open[i] = unknown ? border[i] >> HV_YP & 1 : !solid[i + 32];
             low[i] = (uint8_t)(open[i] && !covered ? lowered(state, fine, i, unknown) : 0);
             covered = 1;
+            // What lies under water must not come out of it, only because voxels get larger.
+            if (waterCount[i] && !dry[i]) {
+                int under = 255 - waterTop[i] + 48;
+                low[i] = (uint8_t)(under > 255 ? 255 : under > low[i] ? under : low[i]);
+            }
         }
     }
     for (int i = 0; i < CELLS; i++) {
@@ -688,6 +746,14 @@ int hv_parent(HvNode *out, const HvNode *const part[8], int finest)
             if (total.weight <= 0)
                 continue;
             float rgb[3] = {total.r / total.weight, total.g / total.weight, total.b / total.weight};
+            const Sum *h = &herb[i];
+            if (k == HV_YP && h->weight > 0) {
+                float share = 0.4f * fminf(h->weight / 4, 1), was = luminance(rgb);
+                float own[3] = {h->r / h->weight, h->g / h->weight, h->b / h->weight}, light = luminance(own);
+                float lift = light > 0.004f ? fmaxf(0.85f * was / light, 1) : 1; // the light between its leaves is lost
+                for (int c = 0; c < 3; c++)
+                    rgb[c] += share * (fminf(own[c] * lift, 1) - rgb[c]);
+            }
             for (int q = 0; q < 4; q++)
                 if (quarter[q] < 0)
                     quarter[q] = luminance(rgb);
@@ -741,5 +807,8 @@ done:
     free(fine);
     free(low);
     free(open);
+    free(dry);
+    free(herb);
+    free(columns);
     return ok;
 }

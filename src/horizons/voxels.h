@@ -58,7 +58,7 @@ int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas, in
 // The node with the part that comes from one kind of mesh replaced. Water and crystals are separate
 // meshes of the same kind: they leave each other alone.
 int hv_merge(HvNode *out, const HvNode *old, const HvNode *fresh, int mesh);
-// Finds the bushes among the leaves of a node of the finest level.
+// Finds the bushes among the leaves of a node of the finest level, and the objects that lie in water.
 void hv_bushes(HvNode *node);
 // A chunk with leaves in the cells (x + 32y + 1024z) that have a color with 1 above it, instead of its own.
 int hv_crown(HvNode *out, const HvNode *node, const uint32_t leaves[HV_SIDE * HV_SIDE * HV_SIDE]);

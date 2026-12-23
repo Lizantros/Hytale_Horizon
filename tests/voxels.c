@@ -4,6 +4,7 @@
 #include "../src/horizons/voxels.h"
 #include "trees.h"
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -204,6 +205,7 @@ int main(void)
     dig(0, 0), dig(1, 0);
     hl_fill(0, 0, 2, basin_node, pour);
     assert(!poured);
+
     // A banner high in the air has no underside. It stays as small as it is, at every level.
     HvSurfel cloth[8];
     for (int i = 0; i < 8; i++)
@@ -247,12 +249,55 @@ int main(void)
     const HvNode *grass[8] = {&land};
     assert(hv_parent(&up, grass, 1) && up.count[HV_YP] == 256 && !up.count[HV_LEAF]);
     hv_free(&up);
+    // Bushes only give their ground a little of their color, however dark they are.
     for (int i = 0; i < 4; i++)
-        meadow[1024 + (i & 1) + (i >> 1) * 32].color |= 255u << 24;
+        meadow[1024 + (i & 1) + (i >> 1) * 32].color = 0xff103010u;
+    assert(hv_parent(&up, grass, 1) && up.count[HV_YP] == 256 && !up.count[HV_LEAF]);
+    for (int i = 0; i < up.total; i++)
+        if (hv_kind(&up.surfels[i]) == HV_YP) {
+            int bushy = !hv_x(&up.surfels[i]) && !hv_z(&up.surfels[i]);
+            assert((up.surfels[i].color & 0xffffff) == 0x20a040 ? !bushy : bushy && (up.surfels[i].color >> 8 & 255) > 130);
+        }
+    hv_free(&up);
     hv_bushes(&land);
     assert(meadow[1024].place >> 22 == HV_LOW);
-    assert(hv_parent(&up, grass, 1) && up.count[HV_LEAF] == 1 && up.surfels[up.total - 1].place >> 22 == HV_LOW);
-    hv_free(&up);
+
+    // Kelp that ends just below the surface of a lake stays there at every level, and so do its leaves.
+    for (int height = 9; height <= 24; height++) {
+        node = (HvNode){.surfels = malloc(8192 * sizeof(HvSurfel))};
+        for (int kind = 0; kind < HV_KINDS; kind++)
+            for (int i = 0; i < 1024; i++) {
+                int x = i & 31, z = i >> 5, stem = x / 4 % 2 && z / 4 % 2;
+                uint32_t at = (uint32_t)(x | z << 10 | kind << 15) | 15u << 18;
+                HvSurfel *next = &node.surfels[node.total];
+                if (kind == HV_YP)
+                    next[0] = (HvSurfel){at | (uint32_t)(stem ? height - 1 : 2) << 5 | (uint32_t)stem << 22, 0x55208040u};
+                else if (kind == HV_LEAF && x == 1)
+                    next[0] = (HvSurfel){at | (uint32_t)height << 5 | 100u << 22, 0xff208040u};
+                else if (kind == HV_WATER)
+                    next[0] = (HvSurfel){at | (uint32_t)height << 5 | 19u << 22, 0xffff0000u};
+                else
+                    continue;
+                node.count[kind]++;
+                node.total++;
+            }
+        for (int level = 1; level <= 4; level++) {
+            const HvNode *lake[8] = {&node};
+            float size = (float)(1 << level), surface = 0, highest = 0;
+            assert(hv_parent(&up, lake, level == 1) && !up.count[HV_LEAF] && up.count[HV_WATER] == 1024 >> level * 2);
+            for (int i = 0; i < up.total; i++) {
+                const HvSurfel *u = &up.surfels[i];
+                if (hv_kind(u) == HV_WATER)
+                    surface = ((float)hv_y(u) + (float)(u->color >> 24) / 255) * size - 0.1f;
+                else
+                    highest = fmaxf(highest, ((float)hv_y(u) + 1 - (float)hv_lowered(u) / 255) * size);
+            }
+            assert(highest > 0 && highest < surface);
+            hv_free(&node);
+            node = up;
+        }
+        hv_free(&node);
+    }
 
     // Trees that were seen without their leaves get them as those of their kind have them.
     HvNode oak = trees(1, 0, 0x305070), bare = trees(0, 0, 0x305070), dead = trees(0, 0, 0x606060), other = trees(0, 0, 0x9090c0);
