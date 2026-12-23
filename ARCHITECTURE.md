@@ -1,0 +1,68 @@
+# How Hytale Horizon is built
+
+The game links against `libSDL3`. The mod takes the place of that library, passes everything on to the
+original beside it, and puts its own functions in front of a few: the swap of a frame, the input, and
+`SDL_GL_GetProcAddress`, which lets it see the game's OpenGL calls. It never touches the game's files,
+memory or network.
+
+```
+src/hook      between the game and everything else
+src/horizons  distant terrain
+src/menu      the menu and the frame counter
+src/framegen  NVIDIA frame generation and Reflex, a library of its own that is optional
+src/core      settings, files, clock
+src/gl        what OpenGL 4.1 lacks, for Macs
+src/canvas    the few Cairo functions the menu needs, for Windows and macOS
+src/windows   the few POSIX functions the mod needs, for Windows
+files         shaders and fonts, installed in .horizon/files
+```
+
+Each part has one public header: `horizons/horizons.h`, `menu/menu.h` and `framegen/framegen.h`. Only
+`src/hook` knows them all; the parts do not know each other. A module keeps its state in a `static`
+struct, and its header says what others may do with it.
+
+## A frame
+
+1. `programs.c` recognises the shaders that matter when the game compiles them (`shaders.c`), and adds
+   distant terrain to its lighting, sky and fog.
+2. `camera.c` keeps copies of the scene data the game uploads.
+3. `terrain.c` hands each terrain mesh the game draws to `hz_mesh`, and calls `hz_render` right before
+   the lighting, which then mixes both by depth.
+4. `hook.c`, at the swap: draws the compare view and the menu (`overlay.c`), then lets `generator.c`
+   show the frame, or the game when frame generation is off.
+
+## Distant terrain
+
+| File | Task | Thread |
+|---|---|---|
+| `recorder.c`, `atlas.c` | copy meshes and block textures from the GPU, without waiting for it | render |
+| `world.c` | owns all nodes, their files and levels; recognises worlds that servers do not name | worker |
+| `voxels.c`, `lakes.c` | meshes to surfels, eight nodes to a coarser one, water that was lost; no OpenGL | worker |
+| `view.c`, `native.c`, `reach.c` | what to draw: finer nearby, nothing where the game draws | render |
+| `pool.c`, `renderer.c`, `gpu.c` | surfels on the GPU, and the picture of them | render |
+| `compare.c`, `visit.c`, `place.c` | the compare view; opening the folder of the world; where the player is | render |
+
+A *node* is a cube of 32³ voxels. At level 0 it is a chunk of the game, and each level doubles the size
+of a voxel, up to level 5. A *surfel* is one visible face, tuft of leaves or piece of water, in 8 bytes
+(`voxels.h`). Files are `horizons/<world>/v<level>.<x>.<z>.bin`. When the meaning of their content
+changes, raise `VERSION` in `world.c`: coarse levels are then made again from level 0 in the background,
+and level 0 stays as it is, because the player would have to walk there again.
+
+The worker owns the nodes. The render thread reads them under `hw_lock`, and only tries to take it: when
+the worker is busy, the last view serves again.
+
+## Frame generation
+
+`hook/generator.c` loads `.horizon/framegen/horizon-framegen.so` when it is there and the card is one of
+NVIDIA's, and calls it through the table in `framegen.h`; without it, the menu does not mention it. In
+the library, `overlay.c` holds all that is special to Linux windows and `ngx.c` loads DLSS. A version for
+Windows needs its own of these two and handles instead of file descriptors in `framegen.c`. Raise
+`HF_VERSION` when the table changes.
+
+## Rules
+
+- OpenGL functions above 4.1 need a replacement in `gl/gl41.c`, and Cairo functions one in `src/canvas`.
+- The library must load with the glibc of the Flatpak runtime; `build.sh` checks that.
+- Prefixes: `hz_` distant terrain, `hw_` its worker, `hv_` voxels, `hl_` lakes, `hp_` place, `hf_` frame
+  generation.
+- Run the tests in the README before each push. GitHub runs those for Windows and macOS.

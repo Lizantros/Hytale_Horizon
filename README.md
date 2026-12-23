@@ -9,7 +9,7 @@ reads or sends nothing on the network. Not affiliated with Hypixel Studios or NV
 | | Windows | Mac (Apple silicon) | Linux |
 |---|---|---|---|
 | Distant terrain and menu | yes | yes | yes |
-| NVIDIA frame generation and Reflex | not yet | no | yes |
+| NVIDIA frame generation and Reflex | not yet | no | optional |
 | Tried in the real game | **not yet** | **not yet** | yes |
 
 The Windows and Mac versions are new. They pass automatic tests on real Windows and macOS systems
@@ -64,11 +64,19 @@ cd Hytale_Horizon
 ./install.sh
 ```
 
-The build downloads NVIDIA's frame generation files and Khronos' Vulkan headers, which have their own
-licenses. `./install.sh --uninstall` removes Horizon.
+`./install.sh --uninstall` removes Horizon.
 
-Frame generation needs a GeForce RTX 40 or newer, and 3x or more an RTX 50. Reflex needs an NVIDIA
-card whose driver has `VK_NV_low_latency2`.
+**Frame generation and Reflex** are an optional part for NVIDIA cards. The installer asks the first
+time, and leaves them out unless you say yes. To add or remove them later:
+
+```bash
+./install.sh --frame-generation
+./install.sh --no-frame-generation
+```
+
+Adding them downloads NVIDIA's frame generation files and Khronos' Vulkan headers, which have their own
+licenses. Frame generation needs a GeForce RTX 40 or newer, and 3x or more an RTX 50. Reflex needs a
+card whose driver has `VK_NV_low_latency2`. The menu only shows what your card can use.
 
 ## After an update of Hytale
 
@@ -110,6 +118,8 @@ repair Hytale in its launcher.
 
 ## For developers
 
+[ARCHITECTURE.md](ARCHITECTURE.md) explains how the code is laid out.
+
 `build-windows.sh` builds the Windows version on Linux with MinGW-w64, `build-macos.sh` the Mac
 version on a Mac, and `tools/package.sh Windows|macOS` puts the download together. GitHub does all of
 that and runs `tests/windows.ps1` and `tests/macos.sh` for each push. On Linux:
@@ -124,4 +134,5 @@ HYTALE_SHADERS=/path/to/game/shaders python3 tests/test_shaders.py
 ```
 
 `HORIZON_GL41=1 tests/horizons.sh` tries what Macs use, `CANVAS=1 tests/menu.sh` the menu of Windows
-and Mac. `tests/game.sh` runs a stand-in for the game in a hidden screen and needs gamescope and SDL3.
+and Mac. `tests/game.sh` runs a stand-in for the game in a hidden screen and needs gamescope, SDL3,
+an NVIDIA card and `./build.sh --frame-generation`.

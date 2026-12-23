@@ -3,7 +3,7 @@
 # With --frame-generation it also builds the optional part for NVIDIA cards, in build/framegen.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-[[ $(uname -sm) == 'Linux x86_64' ]] || { echo 'Hytale Horizon is for Linux on x86_64.' >&2; exit 1; }
+[[ $(uname -sm) == 'Linux x86_64' ]] || { echo 'This builds for Linux on x86_64.' >&2; exit 1; }
 pkg-config --exists cairo || { echo 'Install pkg-config and the headers of cairo first.' >&2; exit 1; }
 case ${1:-} in
     '' | --frame-generation) ;;
