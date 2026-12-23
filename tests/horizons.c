@@ -85,18 +85,23 @@ static void readTexture(GLuint texture, GLenum type, void *to)
     bindTexture(GL_TEXTURE_2D, (GLuint)before);
 }
 
+static int problems;
 static void report(const char *format, ...)
 {
     va_list args;
+    problems += !strncmp(format, PROBLEM, sizeof PROBLEM - 1);
     va_start(args, format);
     vfprintf(stderr, format, args);
     fputc('\n', stderr);
     va_end(args);
 }
 
+static const char *missing = ""; // a file that is not there
 static char *load(const char *name, size_t *size)
 {
     (void)size;
+    if (!strcmp(name, missing))
+        return NULL;
     if (!strcmp(name, "fixture.vert"))
         return strdup("#version 410 core\nin ivec4 vertPositionAndDoubleSidedAndBlockId;in uvec4 vertTexCoords;"
                       "in uvec4 vertDataPacked;void main(){gl_Position=vec4(vertPositionAndDoubleSidedAndBlockId)"
@@ -493,6 +498,12 @@ int main(int argc, char **argv)
     clear(windowTexture, CW, CH, GL_RGBA, GL_UNSIGNED_BYTE, &blue);
     gl.GetIntegeri_v(GL_TEXTURE_BINDING_2D, 1, &bound);
     clear(depth, W, H, GL_RED, GL_FLOAT, &zero);
+    // Without its shader only this view is missing, and not all distant terrain.
+    missing = "horizons/compare.frag";
+    assert(!problems && !hz_compare(window, frame - 1, scene, CW, CH, 96, 4096) && !hz_compare(window, frame - 1, scene, CW, CH, 96, 4096));
+    assert(problems == 1 && hz.available == 1 && render());
+    missing = "";
+    compare.failed = 0;
     for (int i = 0; i < 3 || (i < 500 && !map.done); i++) { // the map takes several frames
         render();
         clear(windowTexture, CW, CH, GL_RGBA, GL_UNSIGNED_BYTE, &blue);
@@ -599,5 +610,6 @@ int main(int argc, char **argv)
             assert(!(pixels[i][j][3] > 0) || !((unsigned)pixels[i][j][1] >> 16 & 1));
 
     hz_select(0);
+    assert(problems == 1); // the one above
     puts("PASS: recording, native chunks, view from above, GL state, occlusion, reach, files, edits, compare view, worlds");
 }
