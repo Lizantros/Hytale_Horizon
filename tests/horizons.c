@@ -21,6 +21,7 @@ static PFNGLBINDTEXTUREPROC bindTexture;
 static PFNGLTEXSUBIMAGE2DPROC texSubImage;
 static PFNGLGETTEXIMAGEPROC getTexImage;
 static PFNGLDELETEVERTEXARRAYSPROC deleteArrays;
+static PFNGLGETQUERYOBJECTUIVPROC getQuery;
 static PFNGLVERTEXATTRIBIPOINTERPROC attribute;
 static GLuint blockTextures, depth, fixture, array[MESHES], vertices[MESHES], elements[MESHES];
 static int indexCount[MESHES], frame = 1;
@@ -232,6 +233,7 @@ int main(int argc, char **argv)
     texSubImage = (void *)proc("glTexSubImage2D");
     getTexImage = (void *)proc("glGetTexImage");
     deleteArrays = (void *)proc("glDeleteVertexArrays");
+    getQuery = (void *)proc("glGetQueryObjectuiv");
     attribute = (void *)proc("glVertexAttribIPointer");
     hz_setup(proc, load, report, argv[1]);
     assert(hz.available == 1);
@@ -356,9 +358,23 @@ int main(int argc, char **argv)
     assert(mask[0] && !mask[1] && mask[2] && !mask[3] && !writes && !gl.IsEnabled(GL_DEPTH_TEST));
     assert(gl.IsEnabled(GL_CULL_FACE) && gl.IsEnabledi(GL_SCISSOR_TEST, 0) && gl.IsEnabledi(GL_BLEND, 0));
 
-    // Nothing in front of the scene.
+    // Nothing in front of the scene, and the graphics card does not even look at the terrain. A single
+    // open pixel is enough to have it back.
     clear(depth, W, H, GL_RED, GL_FLOAT, &zero);
-    assert(render() && count_pixels() == 0);
+    GLuint drawn, primitives = 1;
+    gl.GenQueries(1, &drawn);
+    gl.BeginQuery(GL_PRIMITIVES_GENERATED, drawn);
+    assert(render());
+    gl.EndQuery(GL_PRIMITIVES_GENERATED);
+    getQuery(drawn, GL_QUERY_RESULT, &primitives);
+    printf("%u triangles behind a wall, error %x\n", primitives, error());
+    assert(count_pixels() == 0 && primitives <= 1); // that of the cover
+    static float hole[H][W];
+    hole[H / 4][W / 2] = 1;
+    bindTexture(GL_TEXTURE_2D, depth);
+    texSubImage(GL_TEXTURE_2D, 0, 0, 0, W, H, GL_RED, GL_FLOAT, hole);
+    bindTexture(GL_TEXTURE_2D, 0);
+    assert(render() && count_pixels() == 1 && !error());
     clear(depth, W, H, GL_RED, GL_FLOAT, &one);
 
     // The fog may move out to the end of the known terrain, about 600 blocks away.

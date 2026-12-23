@@ -14,6 +14,7 @@
 static struct {
     GLuint terrain, cover; // programs
     GLuint nodes, fbo, depth;
+    GLuint open; // query: whether the scene leaves any place to distant terrain
     int detail;
     float waterTint[3];
 } renderer = {.detail = 100, .waterTint = {0.1f, 0.5f, 0.8f}};
@@ -58,6 +59,7 @@ int renderer_setup(void)
     gl.CreateVertexArrays(1, &hz.vao);
     gl.CreateVertexArrays(1, &renderer.nodes);
     gl.VertexArrayElementBuffer(renderer.nodes, hz.buffer[CORNERS]);
+    gl.GenQueries(1, &renderer.open);
     gl.VertexArrayVertexBuffer(renderer.nodes, 0, hz.buffer[NODES], 0, 16);
     gl.EnableVertexArrayAttrib(renderer.nodes, 0);
     gl.VertexArrayAttribIFormat(renderer.nodes, 0, 4, GL_INT, 0);
@@ -96,13 +98,18 @@ void renderer_draw(const float *scene, int depthUnit)
     gl.Enable(GL_DEPTH_TEST);
     gl.DepthMask(GL_TRUE);
     gl.ColorMaski(0, 1, 1, 1, 1);
-    const float zero[4] = {0}, one = 1;
+    const float zero[4] = {0}, one = 1, none = 0;
     gl.ClearBufferfv(GL_COLOR, 0, zero);
-    gl.ClearBufferfv(GL_DEPTH, 0, &one);
+    gl.ClearBufferfv(GL_DEPTH, 0, depthUnit < 0 ? &one : &none);
     if (!view.commands)
         return;
+    GLint counting = 1;
     if (depthUnit >= 0) {
-        // Nothing is drawn where the scene covers the sky.
+        // Nothing is drawn where the scene covers the sky. In a cave or a house that is everywhere, and
+        // the graphics card leaves out all of it.
+        gl.GetQueryiv(GL_ANY_SAMPLES_PASSED, GL_CURRENT_QUERY, &counting); // by the game
+        if (!counting)
+            gl.BeginQuery(GL_ANY_SAMPLES_PASSED, renderer.open);
         gl.DepthFunc(GL_ALWAYS);
         gl.ColorMaski(0, 0, 0, 0, 0);
         gl.UseProgram(renderer.cover);
@@ -113,6 +120,8 @@ void renderer_draw(const float *scene, int depthUnit)
         gl.Uniform1fv(8, HZ_SECTORS, native_edge());
         gl.BindVertexArray(hz.vao);
         gl.DrawArrays(GL_TRIANGLES, 0, 3);
+        if (!counting)
+            gl.EndQuery(GL_ANY_SAMPLES_PASSED);
         gl.ColorMaski(0, 1, 1, 1, 1);
     }
     gl.DepthFunc(GL_LESS);
@@ -126,12 +135,16 @@ void renderer_draw(const float *scene, int depthUnit)
     gl.Uniform1f(6, FADE);
     gl.Uniform3f(7, renderer.waterTint[0], renderer.waterTint[1], renderer.waterTint[2]);
     gl.BindVertexArray(renderer.nodes);
+    if (!counting)
+        gl.BeginConditionalRender(renderer.open, GL_QUERY_WAIT);
     if (hz.plain)
         gl41_draw(view.command, view.node, view.commands);
     else {
         gl.BindBuffer(GL_DRAW_INDIRECT_BUFFER, hz.buffer[COMMANDS]);
         gl.MultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_SHORT, NULL, view.commands, 0);
     }
+    if (!counting)
+        gl.EndConditionalRender();
 }
 
 void hz_detail(int percent) { renderer.detail = percent; }
