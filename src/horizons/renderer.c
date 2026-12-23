@@ -2,6 +2,7 @@
 #include <math.h>
 #include <string.h>
 #include "core/clock.h"
+#include "core/log.h"
 #include "horizons/compare.h"
 #include "horizons/native.h"
 #include "horizons/pool.h"
@@ -13,6 +14,7 @@
 static struct {
     GLuint terrain, cover; // programs
     GLuint nodes, fbo, depth;
+    int failedWidth, failedHeight; // the driver has no picture of this size
     int detail;
     float waterTint[3];
 } renderer = {.detail = 100, .waterTint = {0.1f, 0.5f, 0.8f}};
@@ -31,7 +33,7 @@ int renderer_setup(void)
         GLint most = 0;
         gl.GetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &most);
         if (most < 1 << 20) {
-            hz.log("horizons: this driver reads only %d cells of a buffer", most);
+            hz.log(PROBLEM "horizons: this driver reads only %d cells of a buffer", most);
             return 0;
         }
         pool = most < POOL ? most / GRAIN * GRAIN : POOL;
@@ -44,7 +46,7 @@ int renderer_setup(void)
         GLint allocated = 0;
         gl.GetNamedBufferParameteriv(hz.buffer[i], GL_BUFFER_SIZE, &allocated);
         if (allocated != sizes[i]) {
-            hz.log("horizons: allocation failed");
+            hz.log(PROBLEM "horizons: allocation failed");
             return 0;
         }
     }
@@ -64,6 +66,8 @@ static int resize(int w, int h)
 {
     if (hz.width == w && hz.height == h)
         return 1;
+    if (renderer.failedWidth == w && renderer.failedHeight == h)
+        return 0;
     hz.width = hz.height = 0;
     gl.DeleteTextures(1, &hz.color);
     gl.DeleteTextures(1, &renderer.depth);
@@ -73,8 +77,14 @@ static int resize(int w, int h)
     gl.TextureStorage2D(renderer.depth, 1, GL_DEPTH_COMPONENT32F, w, h);
     gl.NamedFramebufferTexture(renderer.fbo, GL_COLOR_ATTACHMENT0, hz.color, 0);
     gl.NamedFramebufferTexture(renderer.fbo, GL_DEPTH_ATTACHMENT, renderer.depth, 0);
-    if (gl.CheckNamedFramebufferStatus(renderer.fbo, GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+    GLenum status = gl.CheckNamedFramebufferStatus(renderer.fbo, GL_DRAW_FRAMEBUFFER);
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+        hz.log(PROBLEM "horizons: no picture of %dx%d (%x), distant terrain is not drawn", w, h, status);
+        renderer.failedWidth = w;
+        renderer.failedHeight = h;
         return 0;
+    }
+    renderer.failedWidth = renderer.failedHeight = 0;
     hz.width = w;
     hz.height = h;
     return 1;
@@ -166,7 +176,11 @@ unsigned hz_render(int frame, const float *scene, int depthUnit, int nearRadius,
         return 0;
     gl.GetTextureLevelParameteriv(texture, 0, GL_TEXTURE_WIDTH, &tw);
     gl.GetTextureLevelParameteriv(texture, 0, GL_TEXTURE_HEIGHT, &th);
-    if (tw != w || th != h || !resize(w, h))
+    if (tw != w || th != h) {
+        hz.log(PROBLEM "horizons: the depth of the game is %dx%d for a picture of %dx%d, distant terrain is not drawn", tw, th, w, h);
+        return 0;
+    }
+    if (!resize(w, h))
         return 0;
     if (hz.rendered == frame)
         return hz.color;

@@ -49,7 +49,7 @@ int fg_ngx_load(void)
     fg_ngxLib = open_ngx();
     if (!fg_ngxLib) { FG_LOG("framegen: no NVIDIA NGX library, no generated frames"); return 0; }
     for (unsigned i = 0; i < sizeof wanted / sizeof *wanted; i++)
-        if (!(*wanted[i].function = dlsym(fg_ngxLib, wanted[i].name))) { FG_LOG("framegen: missing %s", wanted[i].name); return 0; }
+        if (!(*wanted[i].function = dlsym(fg_ngxLib, wanted[i].name))) { FG_LOG(PROBLEM "framegen: missing %s", wanted[i].name); return 0; }
     return 1;
 }
 

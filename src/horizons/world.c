@@ -1,4 +1,6 @@
 #include "horizons/world.h"
+#include "core/clock.h"
+#include "core/log.h"
 #include "horizons/lakes.h"
 #include <dirent.h>
 #include <errno.h>
@@ -70,13 +72,6 @@ static struct {
     Column *outdated;
     int outdatedCount, outdatedCapacity, filled;
 } hw = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER};
-
-static double seconds(void)
-{
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
-}
 
 static int grow(void *array, int count, int *capacity, size_t size)
 {
@@ -163,6 +158,8 @@ static void drop(HwNode *n)
 
 // ---- Files
 
+static const char DAMAGED[] = ".damaged";
+
 typedef struct {
     int x, y, z, childMask, count[HV_KINDS];
     uint32_t columns[HV_SIDE];
@@ -173,9 +170,26 @@ static void block_path(char *out, size_t size, int level, int x, int z)
     snprintf(out, size, "%s/v%d.%d.%d.bin", hw.path, level, x, z);
 }
 
+// What follows in the name of a file after that of a block, or of a region of the first versions: an
+// end of six letters while it is written, or DAMAGED. NULL for other files.
+static const char *after_name(const char *name)
+{
+    int level, x, z, end = 0;
+    if (sscanf(name, "v%d.%d.%d.bin%n", &level, &x, &z, &end) == 3 && end)
+        return name + end;
+    end = 0;
+    return sscanf(name, "r.%d.%d.bin%n", &x, &z, &end) == 2 && end ? name + end : NULL;
+}
+
 static int in_block(const HwNode *n, const Block *b)
 {
     return n->level == b->level && n->x >> 3 == b->x && n->z >> 3 == b->z;
+}
+
+static void not_saved(Block *b, const char *path)
+{
+    hw.log(PROBLEM "horizons: cannot save %s: %s", strrchr(path, '/') + 1, strerror(errno));
+    b->changed = seconds(); // try again later
 }
 
 static void save_block(Block *b)
@@ -187,11 +201,11 @@ static void save_block(Block *b)
     int fd = mkstemp(temp);
     FILE *f = fd < 0 ? NULL : fdopen(fd, "wb");
     if (!f) {
+        not_saved(b, path);
         if (fd >= 0) {
             close(fd);
             unlink(temp);
         }
-        b->changed = seconds(); // try again later
         return;
     }
     int count = 0;
@@ -220,8 +234,8 @@ static void save_block(Block *b)
         hw.saved.longest = fmax(hw.saved.longest, took);
         pthread_mutex_unlock(&hw.lock);
     } else {
+        not_saved(b, path);
         unlink(temp);
-        b->changed = seconds();
     }
 }
 
@@ -256,7 +270,17 @@ static int read_node(FILE *f, int blockX, int blockZ, Record *r, HvNode *data)
     return 0;
 }
 
-static void read_block(const Block *b)
+// The next save would write over a file that cannot be read, or not as a whole. The old one stays
+// beside it: it may be of a later version, or its disk may be about to fail.
+static void put_aside(const char *path, uint32_t read, uint32_t count)
+{
+    char aside[4320];
+    snprintf(aside, sizeof aside, "%s%s", path, DAMAGED);
+    hw.log(PROBLEM "horizons: %s is damaged or of a later version, %u of %u nodes read", strrchr(path, '/') + 1, (unsigned)read, (unsigned)count);
+    rename(path, aside);
+}
+
+static void read_block(Block *b)
 {
     char path[4300];
     block_path(path, sizeof path, b->level, b->x, b->z);
@@ -264,7 +288,8 @@ static void read_block(const Block *b)
     FILE *f = open_block(path, &count);
     Record r;
     HvNode data;
-    for (uint32_t i = 0; f && i < count && read_node(f, b->x, b->z, &r, &data); i++) {
+    uint32_t i = 0;
+    for (; f && i < count && read_node(f, b->x, b->z, &r, &data); i++) {
         pthread_mutex_lock(&hw.lock);
         HwNode *n = find(b->level, r.x, r.y, r.z) ? NULL : insert(b->level, r.x, r.y, r.z);
         if (n) {
@@ -278,6 +303,14 @@ static void read_block(const Block *b)
     }
     if (f)
         fclose(f);
+    struct stat info;
+    if ((f && i == count) || stat(path, &info))
+        return;
+    put_aside(path, i, count);
+    if (i) { // what could be read is written again
+        b->unsaved = 1;
+        b->changed = seconds();
+    }
 }
 
 // The block that holds a column of nodes, read from its file the first time.
@@ -632,17 +665,22 @@ static void stay_behind(void)
 
 // Coarse levels of earlier versions have their ground and water rounded up to whole voxels. Their
 // files are still good to look at, and are made anew from the finest level one after the other.
+// Files that were never finished, because the game crashed, go.
 static void find_outdated(void)
 {
     hw.outdatedCount = hw.filled = 0;
     DIR *d = opendir(hw.path);
     for (struct dirent *e; d && (e = readdir(d));) {
         Column c;
-        int end = 0;
-        if (sscanf(e->d_name, "v1.%d.%d.bin%n", &c.x, &c.z, &end) != 2 || !end || e->d_name[end])
-            continue;
-        char path[4300];
+        char path[4600];
         uint32_t head[2] = {0};
+        const char *rest = after_name(e->d_name);
+        if (rest && *rest == '.' && strcmp(rest, DAMAGED)) {
+            snprintf(path, sizeof path, "%s/%s", hw.path, e->d_name);
+            unlink(path);
+        }
+        if (!rest || *rest || sscanf(e->d_name, "v1.%d.%d", &c.x, &c.z) != 2)
+            continue;
         block_path(path, sizeof path, 1, c.x, c.z);
         FILE *f = fopen(path, "rb");
         if (f && fread(head, sizeof head, 1, f) == 1 && head[0] == MAGIC && head[1] < VERSION &&
@@ -806,10 +844,9 @@ static void clear_folder(void)
 {
     DIR *d = opendir(hw.path);
     for (struct dirent *e; d && (e = readdir(d));) {
-        int level, x, z, end = 0;
         char path[4600];
-        if ((sscanf(e->d_name, "v%d.%d.%d.bin%n", &level, &x, &z, &end) != 3 || !end || e->d_name[end]) &&
-            ((end = 0), sscanf(e->d_name, "r.%d.%d.bin%n", &x, &z, &end) != 2 || !end || e->d_name[end]))
+        const char *rest = after_name(e->d_name);
+        if (!rest || (*rest && *rest != '.'))
             continue;
         snprintf(path, sizeof path, "%s/%s", hw.path, e->d_name);
         unlink(path);
@@ -823,7 +860,8 @@ void hw_start(const char *directory, int fresh, char (*candidate)[4200], int can
     hw_stop(0);
     snprintf(hw.path, sizeof hw.path, "%s", directory);
     hw.log = log;
-    mkdir(hw.path, 0755);
+    if (mkdir(hw.path, 0755) && errno != EEXIST)
+        log(PROBLEM "horizons: no folder for the terrain, it cannot be kept: %s", strerror(errno));
     if (fresh)
         clear_folder();
     hw.quit = hw.focused = hw.discard = hw.compared = hw.refusedCount = 0;
@@ -837,7 +875,7 @@ void hw_start(const char *directory, int fresh, char (*candidate)[4200], int can
     hw.closed = 0;
     hw.running = pthread_create(&hw.thread, NULL, work, NULL) == 0;
     if (!hw.running)
-        log("horizons: cannot start the worker thread");
+        log(PROBLEM "horizons: cannot start the worker thread");
 }
 
 const char *hw_path(void) { return hw.path; }
@@ -937,7 +975,7 @@ void hw_atlas(HvAtlas atlas)
 int hw_busy(void)
 {
     pthread_mutex_lock(&hw.lock);
-    int busy = hw.running && (hw.busy || hw.jobCount);
+    int busy = hw.running && !__atomic_load_n(&hw.closed, __ATOMIC_ACQUIRE) && (hw.busy || hw.jobCount);
     pthread_mutex_unlock(&hw.lock);
     return busy;
 }

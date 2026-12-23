@@ -283,7 +283,7 @@ static int fg_vk_ok(VkResult r, const char *op)
 {
     if (r == VK_SUCCESS) return 1;
     snprintf(fg_statusText, sizeof(fg_statusText), "%s failed (%d)", op, (int)r);
-    FG_LOG("framegen: %s", fg_statusText);
+    FG_LOG(PROBLEM "framegen: %s", fg_statusText);
     return 0;
 }
 
@@ -853,7 +853,7 @@ static void fg_ngx_start(const char *directory)
                                          fg_instance, fg_phys, fg_device, hf_vkGetInstanceProcAddr, hf_vkGetDeviceProcAddr,
                                          NVSDK_NGX_Version_API, &common);
     if (NVSDK_NGX_FAILED(result)) {
-        FG_LOG("framegen: NGX does not start (0x%x)", (unsigned)result);
+        FG_LOG(PROBLEM "framegen: NGX does not start (0x%x)", (unsigned)result);
         return;
     }
     fg_ngxReady = 1;
@@ -1114,7 +1114,7 @@ static void fg_reflex_mode(void)
                                            fg_reflex != HF_REFLEX_OFF, fg_reflex == HF_REFLEX_BOOST, fg_intervalUs};
     VkResult result = hf_vkSetLatencySleepModeNV(fg_device, fg_swapchain, &mode);
     if (result == VK_SUCCESS) return;
-    FG_LOG("framegen: Reflex refused (%d)", (int)result);
+    FG_LOG(PROBLEM "framegen: Reflex refused (%d)", (int)result);
     fg_reflexReady = 0;
 }
 
@@ -1378,7 +1378,7 @@ static int fg_make_generator(VkCommandBuffer commands)
     }
     fg_feature = NULL;
     snprintf(fg_statusText, sizeof fg_statusText, "The generator does not start (0x%x)", (unsigned)result);
-    FG_LOG("framegen: %s", fg_statusText);
+    FG_LOG(PROBLEM "framegen: %s", fg_statusText);
     return 0;
 }
 
@@ -1449,8 +1449,7 @@ static int fg_generate(VkCommandBuffer commands, FgSet *set, int count, int rese
         calls->setUnsigned(fg_params, NVSDK_NGX_DLSSG_Parameter_MultiFrameIndex, (unsigned)i + 1);
         NVSDK_NGX_Result result = fg_ngxEvaluateFeature(commands, fg_feature, fg_params, NULL);
         if (!NVSDK_NGX_FAILED(result)) continue;
-        static int told;
-        if (told++ < 5) FG_LOG("framegen: picture %d of %d is not generated (0x%x)", i + 1, count, (unsigned)result);
+        FG_LOG(PROBLEM "framegen: picture %d of %d is not generated (0x%x)", i + 1, count, (unsigned)result);
         return 0;
     }
     return 1;

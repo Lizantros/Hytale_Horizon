@@ -24,7 +24,7 @@ static void push(List *l, int x, int y, int z, int kind, float sky, int normal, 
         l->list = grown;
         l->capacity = capacity;
     }
-    uint32_t c[3];
+    uint32_t c[3] = {0};
     for (int i = 0; i < 3; i++)
         c[i] = (uint32_t)(fminf(fmaxf(rgb[i], 0), 1) * 255 + 0.5f);
     uint32_t light = (uint32_t)(fminf(fmaxf(sky, 0), 1) * 15 + 0.5f);
@@ -170,7 +170,7 @@ static int read_quad(Quad *q, const HvMesh *m, int first)
     q->uv[0] = q->uv[1] = q->mask[0] = q->mask[1] = 1e9f;
     q->uv[2] = q->uv[3] = q->mask[2] = q->mask[3] = -1e9f;
     q->sky = 0;
-    const HvVertex *v[6];
+    const HvVertex *v[6] = {0};
     for (int i = 0; i < 6; i++) {
         uint32_t index = m->indices[first + i];
         if (index >= (uint32_t)m->vertexCount)

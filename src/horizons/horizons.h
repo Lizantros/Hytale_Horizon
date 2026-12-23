@@ -25,3 +25,4 @@ typedef struct {
     double fileMost;         // seconds for the slowest one; the game does not wait for it
 } HzHealth;
 HzHealth hz_health(void);
+void hz_leave(void); // the game ends: waits until the terrain is saved

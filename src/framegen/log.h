@@ -1,4 +1,5 @@
 #pragma once
+#include "core/log.h" // only the word PROBLEM
 #include "framegen/framegen.h"
 
 extern HfLog fg_logger;
