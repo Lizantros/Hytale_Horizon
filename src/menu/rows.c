@@ -1,0 +1,49 @@
+// See rows.h.
+#include "menu/rows.h"
+
+const Text pageName[PAGES] = {{"Horizon", "Horizon"}, {"Smoothness", "Fluidité"}, {"Interface", "Interface"}};
+const Text pageTitle[PAGES] = {{"Distant terrain", "Terrain lointain"}, {"Smooth motion", "Fluidité"}, {"Interface", "Interface"}};
+const Row rows[ROWS_COUNT] = {
+    {0, CHOICE, SET_TERRAIN, {"Distant terrain", "Terrain lointain"},
+     {"Shows the terrain you have already seen beyond the game's view distance. Kept: saved on disk, apart for each world, "
+      "server and dimension. This visit: forgotten when you leave the world.",
+      "Affiche au-delà de la distance de vue le terrain que vous avez déjà vu. Conservé : gardé sur le disque, à part pour chaque "
+      "monde, serveur et dimension. Cette visite : oublié quand vous quittez le monde."},
+     {{"Off", "Désactivé"}, {"This visit", "Cette visite"}, {"Kept", "Conservé"}}},
+    {0, CHOICE, SET_DISTANCE, {"Distance", "Distance"},
+     {"How far the terrain you have seen is drawn. Farther takes more graphics memory.",
+      "Jusqu'où le terrain déjà vu est affiché. Plus loin demande plus de mémoire graphique."},
+     {{"1,024 blocks", "1 024 blocs"}, {"2,048 blocks", "2 048 blocs"}, {"4,096 blocks", "4 096 blocs"}}},
+    {0, CHOICE, SET_DETAIL, {"Distant detail", "Détail au loin"},
+     {"How soon the terrain gets coarser with distance. Higher keeps small blocks and leaves farther away, and takes more of the "
+      "graphics card. Lower looks simpler and calmer.",
+      "À quelle distance le terrain se simplifie. Plus haut garde les petits blocs et les feuilles plus loin, et demande plus à la "
+      "carte graphique. Plus bas donne une image plus simple et plus calme."},
+     {{"Low", "Bas"}, {"Medium", "Moyen"}, {"High", "Élevé"}, {"Ultra", "Ultra"}}},
+    {0, FACT, FACT_WORLD, {"World", "Monde"}, SAME(""), {SAME("")}},
+    {0, FACT, FACT_HIDE, {"With / without", "Avec / sans"}, SAME(""), {SAME("")}},
+    {0, FACT, FACT_VIEW, {"Compare view", "Vue comparée"}, SAME(""), {SAME("")}},
+    {1, CHOICE, SET_FRAMEGEN, {"Frame generation", "Génération d'images"},
+     {"NVIDIA DLSS draws pictures between those of the game. Motion looks smoother, but the game does not react faster. "
+      "Needs a GeForce RTX 40 or newer, 3x and more an RTX 50.",
+      "NVIDIA DLSS ajoute des images entre celles du jeu. Le mouvement paraît plus fluide, mais le jeu ne réagit pas plus vite. "
+      "Demande une GeForce RTX 40 ou plus récente, et une RTX 50 à partir de 3x."},
+     {{"Off", "Désactivée"}, SAME("2x"), SAME("3x"), SAME("4x"), SAME("5x"), SAME("6x")}},
+    {1, CHOICE, SET_REFLEX, {"NVIDIA Reflex", "NVIDIA Reflex"},
+     {"Keeps finished frames from waiting, so that the picture follows your mouse sooner. Boost also keeps the graphics card at "
+      "a high clock and uses more power. Always on with frame generation.",
+      "Évite que des images prêtes attendent, pour que l'image suive plus tôt la souris. Boost garde aussi la carte graphique à une "
+      "fréquence élevée et consomme plus. Toujours actif avec la génération d'images."},
+     {{"Off", "Désactivé"}, {"On", "Activé"}, {"On + Boost", "Activé + Boost"}}},
+    {1, FACT, FACT_FRAMES, {"Frames per second", "Images par seconde"}, SAME(""), {SAME("")}},
+    {1, FACT, FACT_STATUS, {"Presentation", "Affichage"}, SAME(""), {SAME("")}},
+    {2, SWITCH, SET_COUNTER, {"Frame counter", "Compteur d'images"},
+     {"Frames of the game, frames on the screen, and the slowest hundredth. The bar shows how even they are: the fuller, the smoother.",
+      "Images du jeu, images à l'écran, et le centième le plus lent. La barre montre leur régularité : plus elle est pleine, plus c'est fluide."}, {SAME("")}},
+    {2, CHOICE, SET_KEY, {"Menu key", "Touche du menu"},
+     {"The key that opens and closes this menu.", "La touche qui ouvre et ferme ce menu."},
+     {{"Home", "Début"}, {"Insert", "Inser"}, SAME("F8"), SAME("F10")}},
+    {2, CHOICE, SET_LANGUAGE, {"Language", "Langue"},
+     {"The language of this menu.", "La langue de ce menu."},
+     {SAME("English"), SAME("Français")}},
+};

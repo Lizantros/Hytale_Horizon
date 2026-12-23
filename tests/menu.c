@@ -1,7 +1,12 @@
 // The menu without a game: events, what the game sees of them, and pictures of every page.
 // Usage: menu <folder of the mod> [folder for PNG files]
+#define _GNU_SOURCE
 #include <assert.h>
-#include "../src/menu/menu.c"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../src/menu/input.c" // for its Event
+#include "../src/menu/paint.h"
 
 typedef union { Event event; char room[128]; } Any;
 static double now = 1;
@@ -69,7 +74,7 @@ static void save(const char *folder, const char *name, int w, int h)
     cairo_set_source(to, sky);
     cairo_paint(to);
     if (picture.pixels) {
-        cairo_set_source_surface(to, surface, picture.x + picture.shift, picture.y);
+        cairo_set_source_surface(to, paint_end(), picture.x + picture.shift, picture.y);
         cairo_paint_with_alpha(to, picture.alpha);
     }
     char path[4200];

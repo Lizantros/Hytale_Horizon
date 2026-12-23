@@ -15,7 +15,7 @@ build() { # what, sources and options
 }
 if [[ ${1:-} == tests ]]; then # programs for tests/windows.ps1
     build game.exe "$root/tests/game.c" "$root/src/windows/port.c"
-    build menu.exe -DCANVAS "$root/tests/menu.c" "$root"/src/core/*.c "$root"/src/windows/port.c "$root"/src/canvas/canvas.c
+    build menu.exe -DCANVAS "$root/tests/menu.c" "$root"/src/menu/{menu,rows,panel,counter,paint}.c "$root"/src/core/*.c "$root"/src/windows/port.c "$root"/src/canvas/canvas.c
     exit
 fi
 sources=()

@@ -1,0 +1,29 @@
+// The state of the menu, shared by the thread of the events and the one that draws: both hold the lock.
+// All positions are in units of a screen 1,080 high; `scale` makes pixels of them.
+#pragma once
+#include <pthread.h>
+#include <stdint.h>
+#include "menu/rows.h"
+
+enum { MENU_W = 800, MENU_H = 640, TOP = 24, RAIL = 62, RADIUS = 31, STEP = 118, PANEL = 136, PANEL_W = 636, PANEL_H = 548,
+       ROWS = TOP + 92, ROW = 50, CONTROL_W = 240, FOOT = TOP + 396, CLOSE = PANEL + PANEL_W - 38, KEYBAR = TOP + PANEL_H + 12 };
+
+enum { HIT_NONE, HIT_CLOSE, HIT_PAGE, HIT_ROW, HIT_LESS, HIT_MORE };
+typedef struct {
+    int part, index;
+} Hit;
+extern struct Menu {
+    int open, lent, compares, hides, page, selected[PAGES], dirty, most; // lent: Ctrl gives the controls back to the game
+    float windowW, windowH, x, y;                       // of the window; the pointer in it
+    int width, height;                                  // the window in pixels
+    double scale, left, top;                            // of the menu, in pixels
+    Hit hover;
+    uint8_t keys[512], buttons[32]; // pressed for the menu: the game sees neither press nor release
+} menu;
+extern pthread_mutex_t menuLock;
+
+int first_row(int page);
+int row_index(int which); // position of a value among those of the setting
+int row_last(int which);
+int row_works(int row);   // on this system
+double rail_y(int page);  // middle of the button of a page
