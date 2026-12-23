@@ -60,7 +60,7 @@ static struct {
     void (*log)(const char *, ...);
     HwNode *bucket[HW_BUCKETS], *list[HW_LEVELS];
     HwJob *jobs;
-    int jobCount, jobCapacity;
+    int jobAt, jobCount, jobCapacity; // those from jobAt on are waiting
     HwRange *released;
     int releasedCount, releasedCapacity;
     HvAtlas atlas, nextAtlas;
@@ -581,13 +581,10 @@ static void take(HwJob *job)
         pthread_mutex_unlock(&hw.lock);
         return;
     }
-    if (job->last && !fresh.total && n && n->data.total) // nothing to see: keep what is known
+    if (job->last && !job->gone && !fresh.total && n && n->data.total) // nothing to see: keep what is known
         return;
     if (hw.candidates && job->kind == HV_MESH_BLOCKS && !n)
         compare(job, &fresh);
-    // Of several transparent meshes only one is the water.
-    if (job->kind == HV_MESH_FLUIDS && !fresh.total)
-        return;
     if (!n) {
         if (!fresh.total)
             return;
@@ -595,7 +592,8 @@ static void take(HwJob *job)
         n = insert(0, job->x, job->y, job->z);
         pthread_mutex_unlock(&hw.lock);
     }
-    ok = n && hv_merge(&merged, &n->data, &fresh, job->kind);
+    // A chunk has several transparent meshes at times, and they come one after the other.
+    ok = n && (job->part ? hv_add(&merged, &n->data, &fresh) : hv_merge(&merged, &n->data, &fresh, job->kind));
     hv_free(&fresh);
     if (!ok)
         return;
@@ -1062,9 +1060,11 @@ static void *work(void *unused)
             hw.atlas = hw.nextAtlas;
             hw.nextAtlas = (HvAtlas){0};
         }
-        while (hw.atlas.texels && hw.jobCount && count < 8 && !quit)
-            batch[count++] = hw.jobs[--hw.jobCount];
-        int waiting = hw.jobCount;
+        while (hw.atlas.texels && hw.jobAt < hw.jobCount && count < 8 && !quit)
+            batch[count++] = hw.jobs[hw.jobAt++]; // the oldest first: a chunk may be there twice
+        if (hw.jobAt == hw.jobCount)
+            hw.jobAt = hw.jobCount = 0;
+        int waiting = hw.jobCount - hw.jobAt;
         pthread_mutex_unlock(&hw.lock);
         for (int i = 0; i < count; i++)
             take(&batch[i]);
@@ -1185,7 +1185,7 @@ int hw_match(void) { return __atomic_load_n(&hw.match, __ATOMIC_ACQUIRE); }
 static void clean_up(void)
 {
     pthread_mutex_lock(&hw.lock);
-    for (int i = 0; i < hw.jobCount; i++)
+    for (int i = hw.jobAt; i < hw.jobCount; i++)
         __atomic_fetch_sub(hw.jobs[i].pending, 1, __ATOMIC_ACQ_REL);
     for (int l = 0; l < HW_LEVELS; l++) {
         while (hw.list[l])
@@ -1193,7 +1193,7 @@ static void clean_up(void)
         hw.rebuildCount[l] = 0;
     }
     hw.wood.count = hw.bare.count = hw.patchyCount = 0;
-    hw.jobCount = hw.blockCount = hw.candidates = 0;
+    hw.jobAt = hw.jobCount = hw.blockCount = hw.candidates = 0;
     pthread_mutex_unlock(&hw.lock);
     forget_guesses();
     if (hw.discard)
@@ -1244,6 +1244,10 @@ int hw_submit(const HwJob *job)
 {
     if (!hw_try_lock())
         return 0;
+    if (hw.jobAt > 1024) {
+        memmove(hw.jobs, hw.jobs + hw.jobAt, (size_t)(hw.jobCount -= hw.jobAt) * sizeof *hw.jobs);
+        hw.jobAt = 0;
+    }
     if (hw.running && grow(&hw.jobs, hw.jobCount, &hw.jobCapacity, sizeof *hw.jobs)) {
         hw.jobs[hw.jobCount++] = *job;
         pthread_cond_signal(&hw.wake);

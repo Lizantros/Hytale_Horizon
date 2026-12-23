@@ -320,12 +320,14 @@ int main(void)
         assert(up.surfels[i].place >> 22 == 19 && (up.surfels[i].color & 0xffffff) == 0xff0000);
     hv_free(&up);
 
-    // Crystals in a mesh of their own leave the water of the chunk alone, and the other way around.
+    // Crystals in a mesh of their own come on top of the water of the chunk. What is there twice is kept once.
     HvSurfel gem = {3u | HV_WATER << 15 | 30u << 22, 0xff00ffffu};
     HvNode gems = {.surfels = &gem, .total = 1}, both, again;
     gems.count[HV_WATER] = 1;
-    assert(hv_merge(&both, &node, &gems, HV_MESH_FLUIDS) && both.count[HV_WATER] == 5);
-    assert(hv_merge(&again, &both, &node, HV_MESH_FLUIDS) && again.count[HV_WATER] == 5);
+    assert(hv_add(&both, &node, &gems) && both.count[HV_WATER] == 5);
+    assert(hv_add(&again, &both, &gems) && again.count[HV_WATER] == 5);
+    hv_free(&again);
+    assert(hv_merge(&again, &both, &node, HV_MESH_FLUIDS) && again.count[HV_WATER] == 4);
     hv_free(&both);
     hv_free(&again);
 
@@ -354,7 +356,7 @@ int main(void)
     assert(!guesses && !sides);
 
     // Lava that falls down a cliff has sides, at every level where it is not too narrow, and keeps its color
-    // in front of the rock. What comes later for the models or the crystals of the chunk leaves it alone.
+    // in front of the rock. What comes later for the models of the chunk leaves it alone.
     vertices = count = 0;
     for (int i = 0; i < 48; i++) cube(10, 4 + i / 4, 8 + i % 4);
     int rock = vertices, rocks = count;
@@ -368,7 +370,7 @@ int main(void)
     for (int i = 0; i < node.total; i++) fall += hv_falls(&node.surfels[i], 1) && hv_shines(&node.surfels[i]);
     assert(fall == 24 * 4 && node.count[HV_WATER] == 24);
     assert(hv_merge(&both, &node, &nothing, HV_MESH_MODELS) && both.total == node.total);
-    assert(hv_merge(&again, &both, &gems, HV_MESH_FLUIDS) && again.total == node.total + 1);
+    assert(hv_add(&again, &both, &gems) && again.total == node.total + 1);
     cliff[HV_MESH_BLOCKS] = (HvMesh){0};
     assert(hv_chunk(&lava, cliff, &atlas, 1));
     hv_free(&again);

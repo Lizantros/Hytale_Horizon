@@ -522,17 +522,38 @@ int hv_merge(HvNode *out, const HvNode *old, const HvNode *fresh, int mesh)
     list.list = malloc((size_t)list.capacity * sizeof *list.list);
     if (!list.list)
         return 0;
-    int crystal = fresh->count[HV_WATER] && is_crystal(&fresh->surfels[fresh->total - 1]);
     for (int i = 0; i < old->total; i++) {
         const HvSurfel *s = &old->surfels[i];
         int kind = hv_kind(s);
         int fall = hv_falls(s, 1), from = kind == HV_WATER || fall ? HV_MESH_FLUIDS : kind == HV_LEAF || s->place >> 22 & 1 ? HV_MESH_MODELS : HV_MESH_BLOCKS;
-        if (from != mesh || (kind == HV_WATER && is_crystal(s) != crystal) || (fall && crystal))
+        if (from != mesh)
             list.list[list.count++] = *s;
     }
     if (fresh->total)
         memcpy(list.list + list.count, fresh->surfels, (size_t)fresh->total * sizeof *list.list);
     list.count += fresh->total;
+    return finish(out, &list);
+}
+
+int hv_add(HvNode *out, const HvNode *old, const HvNode *more)
+{
+    List list = {.capacity = old->total + more->total + 1};
+    list.list = malloc((size_t)list.capacity * sizeof *list.list);
+    uint8_t *there = calloc(CELLS, 1);
+    if (!list.list || !there) {
+        free(list.list);
+        free(there);
+        return 0;
+    }
+    for (int i = 0; i < old->total; i++)
+        there[old->surfels[i].place & (CELLS - 1)] |= (uint8_t)(1 << hv_kind(&old->surfels[i]));
+    if (old->total)
+        memcpy(list.list, old->surfels, (size_t)old->total * sizeof *list.list);
+    list.count = old->total;
+    for (int i = 0; i < more->total; i++)
+        if (!(there[more->surfels[i].place & (CELLS - 1)] >> hv_kind(&more->surfels[i]) & 1))
+            list.list[list.count++] = more->surfels[i];
+    free(there);
     return finish(out, &list);
 }
 

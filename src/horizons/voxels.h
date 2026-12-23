@@ -58,9 +58,10 @@ typedef struct {
 } HvMesh;
 // Returns 0 while the textures of many of its blocks are missing. With `whole` 0 it takes what there is.
 int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas, int whole);
-// The node with the part that comes from one kind of mesh replaced. Water and crystals are separate
-// meshes of the same kind: they leave each other alone.
+// The node with the part that comes from one kind of mesh replaced.
 int hv_merge(HvNode *out, const HvNode *old, const HvNode *fresh, int mesh);
+// The node with what another mesh of the same kind adds to it.
+int hv_add(HvNode *out, const HvNode *old, const HvNode *more);
 // The node with `count` guessed faces instead of those it has.
 int hv_guess(HvNode *out, const HvNode *node, const HvSurfel *guess, int count);
 // Finds the bushes among the leaves of a node of the finest level, and the objects that lie in water.

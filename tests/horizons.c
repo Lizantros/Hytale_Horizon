@@ -13,7 +13,7 @@
 #include "../src/horizons/recorder.c"
 #include "../src/horizons/shade.c"
 
-enum { W = 161, H = 97, TILES = 40, MESHES = 4 };
+enum { W = 161, H = 97, TILES = 40, MESHES = 5 };
 static PFNGLGETERRORPROC error;
 static PFNGLBINDTEXTUREPROC bindTexture;
 static PFNGLTEXSUBIMAGE2DPROC texSubImage;
@@ -167,6 +167,34 @@ static void chunk(int mesh, int x, int y, int z, int skip)
 }
 
 static int sight = 4096;
+
+// The heights with liquid in chunk (0, 1, 5), after a few pictures with these meshes of it, -1 none.
+static uint32_t liquids_at(int first, int second, int pictures)
+{
+    for (int i = 0; i < pictures; i++) {
+        chunk(0, 0, 1, 5, 0);
+        chunkKind = HV_MESH_FLUIDS;
+        if (first >= 0)
+            chunk(first, 0, 1, 5, 0);
+        if (second >= 0)
+            chunk(second, 0, 1, 5, 0);
+        chunkKind = HV_MESH_BLOCKS;
+        gl.UseProgram(0);
+        hz_render(frame++, scene, 2, 96, 4096);
+        usleep(1000);
+    }
+    for (int i = 0; i < 5; i++)
+        gl.UseProgram(0), hz_render(frame++, scene, 2, 96, 4096), usleep(5000);
+    assert(hw_flush(60));
+    uint32_t heights = 0;
+    hw_lock();
+    const HwNode *n = hw_find(0, 0, 1, 5);
+    for (int i = 0; n && i < n->data.total; i++)
+        if (hv_kind(&n->data.surfels[i]) == HV_WATER)
+            heights |= 1u << hv_y(&n->data.surfels[i]);
+    hw_unlock();
+    return heights;
+}
 
 static GLuint render(void)
 {
@@ -528,6 +556,15 @@ int main(int argc, char **argv)
     for (int x = 0; x < 100; x++)
         chunk(0, x, 1, 5, 0);
     int ashore = recorder.recorded;
+    // It is recorded once a whole picture has told which meshes of it there are.
+    chunkKind = HV_MESH_FLUIDS;
+    chunk(3, 0, 1, 5, 0);
+    assert(recorder.recorded == ashore);
+    render();
+    chunkKind = HV_MESH_BLOCKS;
+    for (int x = 100; x < 200; x++)
+        chunk(0, x, 1, 5, 0);
+    ashore = recorder.recorded;
     chunkKind = HV_MESH_FLUIDS;
     chunk(3, 0, 1, 5, 0);
     chunkKind = HV_MESH_BLOCKS;
@@ -544,6 +581,21 @@ int main(int argc, char **argv)
     assert(recorder.recorded == ashore + 1);
     render();
     assert(hw_flush(60));
+    // Water and lava of the same chunk are meshes of their own, and none pushes the other out.
+    groundEffect = 21;
+    ground(4, 20, 31);
+    groundEffect = 0;
+    uint32_t water = liquids_at(3, -1, 4), both = liquids_at(3, 4, 4), swapped = liquids_at(4, 3, 4), lava = liquids_at(4, -1, 4);
+    printf("liquids: water %x, with lava %x, the other way around %x, lava alone %x\n", water, both, swapped, lava);
+    assert(water && lava && !(water & lava) && both == (water | lava) && swapped == both);
+    // The last one goes: nothing is drawn any more, which shows close by alone.
+    assert(liquids_at(-1, -1, 80) == lava);
+    float camera[2] = {scene[133], scene[134]};
+    scene[133] = 48 + 70, scene[134] = 176 + 70;
+    uint32_t none = liquids_at(-1, -1, 80);
+    printf("liquids: %x once removed\n", none);
+    assert(!none);
+    scene[133] = camera[0], scene[134] = camera[1];
     here = (HpPlace){.known = 1, .ready = 1, .visit = 5, .name = "solo-one"};
     hz_place(&here);
     settle();
@@ -675,14 +727,14 @@ int main(int argc, char **argv)
     assert(after == bound && port[2] == W && port[3] == H);
     assert(gl.IsEnabled(GL_CULL_FACE) && gl.IsEnabledi(GL_SCISSOR_TEST, 0) && gl.IsEnabledi(GL_BLEND, 0));
     readTexture(windowTexture, GL_UNSIGNED_BYTE, view_);
-    int game = 0, cache = 0, map = 0;
+    int game = 0, cache = 0, mapped = 0;
     for (int i = 0; i < CH; i++)
         for (int j = 0; j < CW; j++) {
             unsigned char *p = view_[i][j];
             int red = p[0] > 60 && p[1] < 30 && p[2] < 30;
             game += i > CH / 2 && j < CW / 2 && p[2] == 255 && !p[0];
             cache += i > CH / 2 && j > CW / 2 && red;
-            map += i < CH / 2 && red;
+            mapped += i < CH / 2 && red;
         }
     if (getenv("HZ_VIEW")) {
         FILE *f = fopen(getenv("HZ_VIEW"), "wb");
@@ -692,8 +744,9 @@ int main(int argc, char **argv)
                 fwrite(view_[i][j], 1, 3, f);
         fclose(f);
     }
-    printf("compare view: %d game, %d cache, %d map pixels\n", game, cache, map);
-    assert(game > 30000 && cache > 5000 && map > 1000);
+    printf("compare view: %d game, %d cache, %d map pixels\n", game, cache, mapped);
+    assert(game > 30000 && cache > 5000 && mapped > 1000);
+    assert(fabsf((float)(map.shownX + MAP * 2) - scene[132]) <= 64 && fabsf((float)(map.shownZ + MAP * 2) - scene[134]) <= 64);
 
     // The session slot starts empty every time.
     clear(depth, W, H, GL_RED, GL_FLOAT, &one);
