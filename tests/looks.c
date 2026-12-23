@@ -175,6 +175,7 @@ int main(int argc, char **argv)
     glBindTexture(GL_TEXTURE_BUFFER, view);
     glTexBuffer(GL_TEXTURE_BUFFER, GL_R32F, store);
     glUniform1i(glGetUniformLocation(program, "uHookHorizonShade"), 5);
+    glUniform1i(glGetUniformLocation(program, "uHookHorizonFog"), 6); // without one, the fog stays the game's
 
     light(-1, 1, plain);
     light(100, 1, waves);

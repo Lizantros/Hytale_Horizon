@@ -112,8 +112,8 @@ static void log_health(int detail)
     int dropped = terrain_dropped();
     if (h.pictures)
         log_line("terrain: %.1f ms of the game's time for each frame, %.1f at most; %d of %d frames with earlier nodes, %d in a row; "
-                 "missing %d times; fog from %.0f to %.0f; detail %d",
-                 h.spent * 1000 / h.pictures, h.spentMost * 1000, h.kept, h.pictures, h.keptMost, dropped, h.reachLeast, h.reachMost, detail);
+                 "missing %d times; %d chunks known; detail %d",
+                 h.spent * 1000 / h.pictures, h.spentMost * 1000, h.kept, h.pictures, h.keptMost, dropped, h.known, detail);
     if (h.timed)
         log_line("terrain: %.2f ms of the graphics card for each frame, %.2f at most", h.card / h.timed, h.cardMost);
     if (h.pictures)

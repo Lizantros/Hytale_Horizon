@@ -96,12 +96,19 @@ static void before_draw(GLsizei count, GLenum type, const void *indices, int ele
         if (tint[0] + tint[1] + tint[2] > 0) hz_water(tint);
     }
     if (p->kind == SHADER_LIGHTING) lighting(p);
-    if (p->reach >= 0 && p->reachFrame != frame) {
-        static const float none[HZ_SECTORS];
-        int on = setting[SET_TERRAIN] && !hidden;
-        p->reachFrame = frame;
-        if (on || p->reachSet) r_glProgramUniform1fv(programs_current_id(), p->reach, HZ_SECTORS, on ? hz_reach() : none);
-        p->reachSet = on;
+    if (p->fogAt >= 0 && p->fogFrame != frame) {
+        HzFog fog = hz_fog();
+        p->fogFrame = frame;
+        r_glProgramUniform2f(programs_current_id(), p->fogAt, setting[SET_TERRAIN] && !hidden ? fog.end : 0, (float)fog.side);
+        static int bound; // nothing else uses this unit
+        if (fog.texture && bound != frame) {
+            GLint unit;
+            r_glGetIntegerv(GL_ACTIVE_TEXTURE, &unit);
+            r_glActiveTexture(GL_TEXTURE0 + FOG_UNIT);
+            r_glBindTexture(GL_TEXTURE_BUFFER, fog.texture);
+            r_glActiveTexture((GLenum)unit);
+            bound = frame;
+        }
     }
     if (p->valid >= 0) {
         int valid = litFrame == frame && horizonImage;

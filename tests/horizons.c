@@ -9,6 +9,7 @@
 #include "../src/horizons/atlas.c"
 #include "../src/horizons/compare.c"
 #include "../src/horizons/native.h"
+#include "../src/horizons/reach.h"
 #include "../src/horizons/recorder.c"
 #include "../src/horizons/shade.c"
 
@@ -206,6 +207,72 @@ static int count_pixels(void)
     return hits;
 }
 
+// How much fog lies over places 8 blocks apart in a direction, with the lines that the game's shaders get
+// and the way the game works it out. That of the game itself ends after 144 blocks.
+static const float *fog_along(float angle, float x, float z)
+{
+    static GLuint program, target, picture, array_;
+    static float result[W][4];
+    if (!program) {
+        char *added = load("horizons/game.glsl", NULL);
+        const char *source[] = {"#version 410 core\n#define USE_FOG 1\n#define HORIZON_FOG\n"
+                                "const vec4 FogParams = vec4(-256.0, 144.0, 0.0, 0.0), FogMoodParamsA = vec4(0.0);\n"
+                                "uniform vec4 place;\n#define CameraPosition vec3(place.x, 0.0, place.y)\n",
+                                added,
+                                "\nout vec4 result;\nvoid main() {\n"
+                                "vec3 ray = vec3(place.z, 0.0, place.w) * floor(gl_FragCoord.x) * 8.0;\nvec4 fog = horizonFog(ray);\n"
+                                "float f = clamp((fog.y - length(ray)) / (fog.y - fog.x), 0.0, 1.0);\n"
+                                "result = vec4(clamp(1.02 * exp(-16.0 * f * f), 0.0, 1.0)); }\n"};
+        PFNGLSHADERSOURCEPROC shaderSource = (void *)proc("glShaderSource"); // not of gl41.c, which is for the shaders of the mod
+        PFNGLATTACHSHADERPROC attach = (void *)proc("glAttachShader");
+        GLuint shader = gl.CreateShader(GL_FRAGMENT_SHADER), corners = gl.CreateShader(GL_VERTEX_SHADER);
+        const char *whole = "#version 410 core\nvoid main() { gl_Position = vec4(gl_VertexID == 1 ? 3 : -1, gl_VertexID == 2 ? 3 : -1, 0, 1); }\n";
+        shaderSource(shader, 3, source, NULL);
+        shaderSource(corners, 1, &whole, NULL);
+        gl.CompileShader(shader);
+        gl.CompileShader(corners);
+        program = gl.CreateProgram();
+        attach(program, shader);
+        attach(program, corners);
+        ((PFNGLLINKPROGRAMPROC)proc("glLinkProgram"))(program);
+        GLint ok = 0;
+        gl.GetProgramiv(program, GL_LINK_STATUS, &ok);
+        assert(ok);
+        free(added);
+        gl.CreateTextures(GL_TEXTURE_2D, 1, &picture);
+        gl.TextureStorage2D(picture, 1, GL_RGBA32F, W, 1);
+        gl.CreateFramebuffers(1, &target);
+        gl.NamedFramebufferTexture(target, GL_COLOR_ATTACHMENT0, picture, 0);
+        gl.CreateVertexArrays(1, &array_);
+    }
+    HzFog fog = hz_fog();
+    State state;
+    gpu_save(&state);
+    GLint unit;
+    gl.GetIntegerv(GL_ACTIVE_TEXTURE, &unit);
+    void (*use)(GLenum) = (void *)proc("glActiveTexture");
+    use(GL_TEXTURE0 + 41);
+    bindTexture(GL_TEXTURE_BUFFER, fog.texture);
+    use((GLenum)unit);
+    ((PFNGLUSEPROGRAMPROC)proc("glUseProgram"))(program);
+    ((PFNGLUNIFORM1IPROC)proc("glUniform1i"))(gl.GetUniformLocation(program, "uHookHorizonFog"), 41);
+    ((PFNGLUNIFORM2FPROC)proc("glUniform2f"))(gl.GetUniformLocation(program, "uHookHorizonFogAt"), fog.end, (float)fog.side);
+    ((PFNGLUNIFORM4FPROC)proc("glUniform4f"))(gl.GetUniformLocation(program, "place"), x, z, cosf(angle), sinf(angle));
+    gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, target);
+    gl.BindVertexArray(array_);
+    gl.Disable(GL_CULL_FACE);
+    gl.Disablei(GL_SCISSOR_TEST, 0);
+    gl.Disablei(GL_BLEND, 0);
+    gl.ColorMaski(0, 1, 1, 1, 1);
+    ((PFNGLDRAWARRAYSPROC)proc("glDrawArrays"))(GL_TRIANGLES, 0, 3);
+    gpu_restore(&state);
+    readTexture(picture, GL_FLOAT, result);
+    static float amount[W];
+    for (int i = 0; i < W; i++)
+        amount[i] = result[i][0];
+    return amount;
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -384,11 +451,32 @@ int main(int argc, char **argv)
     assert(render() && count_pixels() == 1 && !error());
     clear(depth, W, H, GL_RED, GL_FLOAT, &one);
 
-    // The fog may move out to the end of the known terrain, about 600 blocks away.
-    for (int i = 0; i < 200; i++)
+    // Known land lies open up to its end, about 640 blocks away, and what is beyond stays in the fog.
+    for (double from = seconds(); seconds() - from < 2.5;)
         render();
-    for (int i = 0; i < HZ_SECTORS; i++)
-        assert(hz_reach()[i] > 480 && hz_reach()[i] < 1000);
+    assert(reach_known() == TILES * TILES);
+    for (int way = 0; way < 64; way++) {
+        const float *fog = fog_along((float)way / 64 * 6.28318531f, 16, 16);
+        for (int x = 0; x < W; x++) {
+            float ax = fabsf(cosf((float)way / 64 * 6.28318531f)) * (float)x * 8, az = fabsf(sinf((float)way / 64 * 6.28318531f)) * (float)x * 8;
+            assert(fmaxf(ax, az) > 550 || fog[x] < 0.2f);
+            assert(fmaxf(ax, az) < 680 || fog[x] > 0.98f);
+        }
+    }
+    // Close to the end of the land, the fog begins there and hides nothing beside it.
+    int clear_ = 0;
+    for (int way = 0; way < 64; way++) {
+        float angle = (float)way / 64 * 6.28318531f;
+        const float *fog = fog_along(angle, 500, 16);
+        for (int x = 0; x < W; x++) {
+            float at = 500 + cosf(angle) * (float)x * 8, down = 16 + sinf(angle) * (float)x * 8;
+            int inside = at > -550 && at < 550 && fabsf(down) < 550;
+            assert(!inside || fog[x] < 0.2f);
+            clear_ += inside && x * 8 > 200;
+        }
+    }
+    printf("fog: %d places of known land beyond the game's are clear\n", clear_);
+    assert(clear_ > 2000 && !error());
 
     // Files: another slot is empty, this one comes back, also after a long journey.
     here.ready = 0;
@@ -442,6 +530,16 @@ int main(int argc, char **argv)
     int ashore = recorder.recorded;
     chunkKind = HV_MESH_FLUIDS;
     chunk(3, 0, 1, 5, 0);
+    chunkKind = HV_MESH_BLOCKS;
+    assert(recorder.recorded == ashore + 1);
+    // So do models, with the leaves of trees, which come between the two.
+    for (int i = 0; i < 20; i++)
+        render(), usleep(1000);
+    for (int x = 0; x < 100; x++)
+        chunk(0, x, 2, 5, 0);
+    ashore = recorder.recorded;
+    chunkKind = HV_MESH_MODELS;
+    chunk(0, 0, 2, 5, 0);
     chunkKind = HV_MESH_BLOCKS;
     assert(recorder.recorded == ashore + 1);
     render();

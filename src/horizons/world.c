@@ -1,6 +1,7 @@
 #include "horizons/world.h"
 #include "core/clock.h"
 #include "core/log.h"
+#include "horizons/crowns.h"
 #include "horizons/lakes.h"
 #include <dirent.h>
 #include <errno.h>
@@ -17,7 +18,7 @@
 #include <sys/syscall.h>
 #endif
 
-enum { REGION = 8, MAGIC = 0x56485541, VERSION = 5, SAVE_SECONDS = 20 };
+enum { REGION = 8, MAGIC = 0x56485541, VERSION = 6, SAVE_SECONDS = 20 };
 
 enum { GUESS_BLOCKS = 32 };
 
@@ -71,6 +72,7 @@ static struct {
     int refusedCount;
     Column *outdated;
     int outdatedCount, outdatedCapacity, filled;
+    int learned; // of trees, see crowns.h
 } hw = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER};
 
 static int grow(void *array, int count, int *capacity, size_t size)
@@ -280,6 +282,26 @@ static void put_aside(const char *path, uint32_t read, uint32_t count)
     rename(path, aside);
 }
 
+static void queue_rebuild(HwNode *n);
+static void learn(const HwNode *n);
+
+// A chunk out of a file. Those of earlier versions do not tell where their leaves are from.
+static void welcome(HwNode *n)
+{
+    pthread_mutex_lock(&hw.lock);
+    hv_bushes(&n->data);
+    pthread_mutex_unlock(&hw.lock);
+    for (int i = 0; !n->childMask && i < n->data.total; i++) {
+        const HvSurfel *s = &n->data.surfels[i];
+        if (hv_kind(s) == HV_LEAF || (hv_kind(s) < HV_LEAF && s->place >> 22 & 1))
+            n->childMask = HW_OWN;
+    }
+    if (n->childMask & HW_OWN)
+        learn(n);
+    else if (!n->childMask)
+        queue_rebuild(n);
+}
+
 static void read_block(Block *b)
 {
     char path[4300];
@@ -300,6 +322,8 @@ static void read_block(Block *b)
         pthread_mutex_unlock(&hw.lock);
         if (!n)
             hv_free(&data);
+        else if (!n->level)
+            welcome(n);
     }
     if (f)
         fclose(f);
@@ -480,7 +504,7 @@ static void replace(HwNode *n, HvNode data, const uint32_t columns[HV_SIDE], uin
     hv_free(&old);
 }
 
-static void store(HwNode *n, HvNode data)
+static void store(HwNode *n, HvNode data, uint8_t leaves)
 {
     uint32_t columns[HV_SIDE] = {0};
     for (int i = 0; i < data.total; i++) {
@@ -489,7 +513,7 @@ static void store(HwNode *n, HvNode data)
         if (kind == HV_YP || kind >= HV_LEAF)
             columns[hv_z(s)] |= 1u << hv_x(s);
     }
-    replace(n, data, columns, 0);
+    replace(n, data, columns, leaves);
     mark(n);
 }
 
@@ -527,12 +551,79 @@ static void take(HwJob *job)
     hv_free(&fresh);
     if (!ok)
         return;
-    if (merged.total == n->data.total &&
+    hv_bushes(&merged);
+    uint8_t leaves = job->kind == HV_MESH_MODELS ? HW_OWN : n->childMask;
+    if (leaves == n->childMask && merged.total == n->data.total &&
         (!merged.total || !memcmp(merged.surfels, n->data.surfels, (size_t)merged.total * sizeof *merged.surfels))) {
         hv_free(&merged);
         return;
     }
-    store(n, merged);
+    store(n, merged, leaves);
+    if (leaves & HW_OWN)
+        learn(n);
+    if (job->kind != HV_MESH_FLUIDS)
+        queue_rebuild(n);
+}
+
+// More is known of the trees: those without leaves may get some now.
+static void learn(const HwNode *n)
+{
+    if (hc_learn(&n->data))
+        hw.learned = 1;
+}
+
+static int has_blocks(const HvNode *data)
+{
+    for (int i = 0; i < data->total; i++)
+        if (is_block_face(&data->surfels[i]))
+            return 1;
+    return 0;
+}
+
+// Gives leaves to a chunk whose own were never seen. It need not exist: crowns grow into the air.
+static void grow_leaves(int x, int y, int z)
+{
+    block_of(0, x, z);
+    HwNode *n = find(0, x, y, z);
+    if (n && n->childMask & HW_OWN)
+        return;
+    int blocks = n && has_blocks(&n->data);
+    const HvNode *near[27];
+    for (int i = 0; i < 27; i++) {
+        const HwNode *o = find(0, x + i % 3 - 1, y + i / 3 % 3 - 1, z + i / 9 - 1);
+        // Where nothing at all was seen beside a chunk that was seen whole, there is nothing.
+        near[i] = o && o->data.total && (blocks || !(o->childMask & HW_OWN)) ? &o->data : NULL;
+    }
+    HvNode grown;
+    if (!hc_grow(&grown, near)) {
+        static const HvNode none;
+        if (!n || !(n->childMask & HW_GROWN) || !hv_merge(&grown, &n->data, &none, HV_MESH_MODELS))
+            return;
+        store(n, grown, 0);
+        return;
+    }
+    if (!n) {
+        pthread_mutex_lock(&hw.lock);
+        n = insert(0, x, y, z);
+        pthread_mutex_unlock(&hw.lock);
+    }
+    if (n && (grown.total != n->data.total || memcmp(grown.surfels, n->data.surfels, (size_t)grown.total * sizeof *grown.surfels)))
+        store(n, grown, HW_GROWN);
+    else
+        hv_free(&grown);
+}
+
+// A chunk is new or has changed: its wood may carry leaves in all around it.
+static void grow_around(const HwNode *n)
+{
+    int x = n->x, y = n->y, z = n->z, reached = hc_reaches(&n->data), near[27];
+    for (int i = 0; i < 27; i++) {
+        const HwNode *o = find(0, x + i % 3 - 1, y + i / 3 % 3 - 1, z + i / 9 - 1);
+        near[i] = (o && o->childMask & HW_GROWN) || reached >> i & 1;
+    }
+    for (int i = 0; i < 27; i++)
+        if (near[i])
+            grow_leaves(x + i % 3 - 1, y + i / 3 % 3 - 1, z + i / 9 - 1);
 }
 
 static void rebuild(HwNode *n)
@@ -556,7 +647,7 @@ static void rebuild(HwNode *n)
         }
     }
     HvNode data;
-    if (!hv_parent(&data, part))
+    if (!hv_parent(&data, part, n->level == 1))
         return;
     replace(n, data, columns, mask);
     mark(n);
@@ -630,13 +721,22 @@ static void unload_far(void)
 
 static int rebuild_some(int limit)
 {
-    for (int level = 1; level < HW_LEVELS; level++)
+    if (hw.learned) {
+        hw.learned = 0;
+        for (HwNode *n = hw.list[0]; n; n = n->next)
+            if (!(n->childMask & HW_OWN))
+                queue_rebuild(n);
+    }
+    for (int level = 0; level < HW_LEVELS; level++)
         while (hw.rebuildCount[level]) {
             if (!limit--)
                 return 1;
             HwNode *n = hw.rebuild[level][--hw.rebuildCount[level]];
             n->queued = 0;
-            rebuild(n);
+            if (level)
+                rebuild(n);
+            else
+                grow_around(n);
         }
     return 0;
 }
@@ -644,7 +744,7 @@ static int rebuild_some(int limit)
 static int rebuilds(void)
 {
     int n = 0;
-    for (int level = 1; level < HW_LEVELS; level++)
+    for (int level = 0; level < HW_LEVELS; level++)
         n += hw.rebuildCount[level];
     return n;
 }
@@ -663,8 +763,8 @@ static void stay_behind(void)
 #endif
 }
 
-// Coarse levels of earlier versions have their ground and water rounded up to whole voxels. Their
-// files are still good to look at, and are made anew from the finest level one after the other.
+// Coarse levels of earlier versions have objects as large blocks and grass as large leaves, and before
+// that their ground and water rounded up to whole voxels. Their files are still good to look at, and are made anew from the finest level one after the other.
 // Files that were never finished, because the game crashed, go.
 static void find_outdated(void)
 {
@@ -707,7 +807,7 @@ static void put_water(int x, int y, int z, const HvSurfel *water, int count)
     HvNode merged, fresh = {.surfels = (HvSurfel *)water, .total = count};
     fresh.count[HV_WATER] = count;
     if (n && hv_merge(&merged, &n->data, &fresh, HV_MESH_FLUIDS)) {
-        store(n, merged);
+        store(n, merged, n->childMask);
         hw.filled += count;
     }
 }
@@ -751,6 +851,8 @@ static void *work(void *unused)
     (void)unused;
     stay_behind();
     find_outdated();
+    hc_forget();
+    hw.learned = 0;
     double lastRebuild = seconds();
     int more = 0;
     for (;;) {

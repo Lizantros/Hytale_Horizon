@@ -11,7 +11,7 @@ layout(location=0) uniform mat4 vp;
 layout(location=4) uniform vec3 eye; // relative to the window
 layout(location=5) uniform ivec2 wrap; // chunk of the world at the corner of the window
 flat out vec3 color;
-flat out uint info;   // kind, lit by lamps, sky light, detail or their light, two bits (see below), and from bit 18 the pixels it may cover
+flat out uint info;   // kind, lit by lamps, sky light, detail (0 for plants on the ground) or their light, two bits (see below), and from bit 18 the pixels it may cover
 flat out uint seed;
 layout(location=6) uniform float fade; // from this part of the way to its end the game's terrain turns into this one
 layout(location=7) uniform vec3 tint; // of water, from the weather
@@ -72,6 +72,16 @@ void main() {
         normal = normalize(vec3(-ahead.x,0.5,-ahead.y));
         float across = (uv.x-0.5)*scale*max(float(s.y>>24)/255.0,0.2);
         p += vec3(-ahead.y*across,(uv.y-0.5)*scale,ahead.x*across);
+    } else if (kind == 6u && (s.x>>22 == 1022u || (size == 1 && s.y>>24 <= 77u))) {
+        // Plants on the ground take its light, and no more room than they cover. Like those of the game,
+        // grass sinks into the ground with the distance.
+        float cover = float(s.y>>24)/255.0;
+        info &= ~(255u<<8);
+        vec3 ahead = normalize(p+scale*0.5);
+        vec3 side = normalize(vec3(-ahead.z,0.0,ahead.x)+vec3(1e-5,0,0)), up = cross(side,ahead);
+        if (s.y>>24 <= 77u) p.y -= min(length(p)*0.0044,1.0);
+        vec2 at = (uv-0.5)*scale*sqrt(cover);
+        p += scale*vec3(0.5,0.5*sqrt(cover),0.5) + side*at.x + up*at.y;
     } else if (kind == 6u) {
         vec2 o = vec2((s.x>>22)&31u,(s.x>>27)&31u)/15.5-1.0;
         normal = vec3(o.x,1.0-abs(o.x)-abs(o.y),o.y);

@@ -11,6 +11,9 @@ enum { HV_XN, HV_XP, HV_YN, HV_YP, HV_ZN, HV_ZP, HV_LEAF, HV_WATER, HV_KINDS };
 // Leaves with this in place of a normal are a post: trunks, branches and beams too thin for a
 // voxel. Their coverage is the width.
 enum { HV_POST = 1023 };
+// The same for bushes on the ground: lit like it, and no larger than their coverage says. So are grass
+// and flowers, which are the leaves of the finest level that cover at most HV_PLANT.
+enum { HV_LOW = 1022, HV_PLANT = 77 };
 
 // Effects of water in the game's vertices. Other transparent blocks, such as crystals, come as
 // surfels of water too, with effects above.
@@ -57,8 +60,12 @@ int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas, in
 // The node with the part that comes from one kind of mesh replaced. Water and crystals are separate
 // meshes of the same kind: they leave each other alone.
 int hv_merge(HvNode *out, const HvNode *old, const HvNode *fresh, int mesh);
-// The node twice as coarse, out of its eight parts (x + 2y + 4z), some of them NULL.
-int hv_parent(HvNode *out, const HvNode *const part[8]);
+// Finds the bushes among the leaves of a node of the finest level.
+void hv_bushes(HvNode *node);
+// A chunk with leaves in the cells (x + 32y + 1024z) that have a color with 1 above it, instead of its own.
+int hv_crown(HvNode *out, const HvNode *node, const uint32_t leaves[HV_SIDE * HV_SIDE * HV_SIDE]);
+// The node twice as coarse, out of its eight parts (x + 2y + 4z), some of them NULL. `finest`: they are chunks.
+int hv_parent(HvNode *out, const HvNode *const part[8], int finest);
 // Height of water in a voxel, in 1/255, from that of the voxel of the finer level at y.
 int hv_water_top(int y, int top);
 void hv_free(HvNode *node);

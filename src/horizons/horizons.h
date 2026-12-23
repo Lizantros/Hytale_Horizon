@@ -2,7 +2,7 @@
 #include <stddef.h>
 #include "horizons/place.h"
 // All calls run on the render thread.
-#define HZ_SECTORS 32 // directions of hz_reach, as in game.glsl
+#define HZ_SECTORS 32 // directions of native_edge, as in voxel.vert
 typedef void (*HzProc)(void);
 void hz_setup(HzProc (*get)(const char *), char *(*read)(const char *, size_t *), void (*log)(const char *, ...),
               const char *directory);
@@ -28,14 +28,21 @@ typedef struct {
 HzShade hz_shade(void); // for the last picture
 unsigned hz_render(int frame, const float *scene, int depthUnit, int nearRadius, int farRadius);
 int hz_compare(unsigned target, int frame, const float *scene, int w, int h, int nearRadius, int farRadius);
-const float *hz_reach(void);
+// Where the game's fog may go, as horizonKnown in game.glsl reads it: a buffer texture with a value for each
+// chunk, 1 well inside the known land and 0 where none is known, in rows of `side` that repeat.
+typedef struct {
+    unsigned texture;
+    int side;
+    float end; // the farthest that is drawn; 0 without distant terrain
+} HzFog;
+HzFog hz_fog(void);
 // What went on since the last call, for the log.
 typedef struct {
     int pictures, kept, keptMost; // kept: with the nodes chosen for an earlier one, and how often in a row
     double spent, spentMost;      // seconds of the game's thread, in all and in the worst frame
     double card, cardMost; // milliseconds of the graphics card, in all and for the worst picture
     int timed;             // pictures of which that is known
-    float reachLeast, reachMost;
+    int known; // chunks of land around the player
     int used, room, crowded; // MB of terrain on the graphics card, and pictures for which there was no room
     int files, written;      // saved, in MB
     double fileMost;         // seconds for the slowest one; the game does not wait for it

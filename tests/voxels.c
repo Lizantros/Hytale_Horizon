@@ -1,6 +1,8 @@
 // What must not get lost or go wrong between a mesh and the coarsest level.
+#include "../src/horizons/crowns.h"
 #include "../src/horizons/lakes.h"
 #include "../src/horizons/voxels.h"
+#include "trees.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -64,6 +66,7 @@ static void dig(int k, int water)
 
 int main(void)
 {
+    setvbuf(stdout, NULL, _IONBF, 0);
     static uint8_t green[32 * 32 * 4], empty[32 * 32 * 4];
     for (int i = 0; i < 32 * 32; i++) green[i * 4 + 1] = green[i * 4 + 3] = 255;
     HvAtlas atlas, none;
@@ -82,7 +85,7 @@ int main(void)
     for (int level = 1; level <= 4; level++) {
         const HvNode *part[8] = {&node};
         HvNode up;
-        assert(hv_parent(&up, part));
+        assert(hv_parent(&up, part, level == 1));
         printf("level %d: %d surfels, %d of them leaves\n", level, up.total, up.count[HV_LEAF]);
         assert(up.total > 0);
         for (int i = 0; i < up.total; i++) assert((up.surfels[i].color & 0xffffff) == 0x00ff00);
@@ -102,7 +105,7 @@ int main(void)
     for (int level = 1; level <= 3; level++) {
         const HvNode *part[8] = {&node};
         HvNode up;
-        assert(hv_parent(&up, part) && up.count[HV_LEAF] >= (20 >> level) && up.total == up.count[HV_LEAF]);
+        assert(hv_parent(&up, part, level == 1) && up.count[HV_LEAF] >= (20 >> level) && up.total == up.count[HV_LEAF]);
         for (int i = 0; i < up.total; i++) assert(up.surfels[i].place >> 22 == HV_POST);
         hv_free(&node);
         node = up;
@@ -119,7 +122,7 @@ int main(void)
     assert(hv_chunk(&node, mesh, &atlas, 1));
     const HvNode *part[8] = {&node};
     HvNode up;
-    assert(hv_parent(&up, part) && !up.count[HV_LEAF] && up.total > 0);
+    assert(hv_parent(&up, part, 1) && !up.count[HV_LEAF] && up.total > 0);
     hv_free(&up);
 
     // The light of a lamp stays where it is, on every level, and in its color. It makes no model out of
@@ -148,7 +151,7 @@ int main(void)
             assert(!hv_lit(s) || (s->color >> 24 & 7) > (s->color >> 27 & 7)); // more red than green
             *(hv_lit(s) ? &lit : &dark) += 1;
         }
-        assert(lit && lit == dark && hv_parent(&up, below));
+        assert(lit && lit == dark && hv_parent(&up, below, level == 0));
         hv_free(&node);
         node = up;
     }
@@ -164,7 +167,7 @@ int main(void)
         memcpy(node.surfels, lake, sizeof lake);
         for (int level = 1; level <= 5; level++) {
             const HvNode *below[8] = {&node};
-            assert(hv_parent(&up, below) && up.count[HV_WATER] == up.total && up.total);
+            assert(hv_parent(&up, below, level == 1) && up.count[HV_WATER] == up.total && up.total);
             for (int i = 0; i < up.total; i++) {
                 float top = ((float)hv_y(&up.surfels[i]) + (float)(up.surfels[i].color >> 24) / 255) * (float)(1 << level);
                 assert(top > (float)height - 0.01f && top < (float)height + 0.13f);
@@ -186,7 +189,7 @@ int main(void)
         for (int level = 1; level <= 5; level++) {
             const HvNode *below[8] = {&node};
             int sides = 0, side = 32 >> level;
-            assert(hv_parent(&up, below) && up.count[HV_YP] == side * side);
+            assert(hv_parent(&up, below, level == 1) && up.count[HV_YP] == side * side);
             for (int i = 0; i < up.total; i++) {
                 const HvSurfel *u = &up.surfels[i];
                 float top = ((float)hv_y(u) + 1 - (float)hv_lowered(u) / 255) * (float)(1 << level);
@@ -209,7 +212,7 @@ int main(void)
     node = (HvNode){.surfels = wet, .total = 4};
     node.count[HV_WATER] = 4;
     const HvNode *shore[8] = {&node};
-    assert(hv_parent(&up, shore) && up.count[HV_WATER] == 2 && up.total == 2);
+    assert(hv_parent(&up, shore, 1) && up.count[HV_WATER] == 2 && up.total == 2);
     for (int i = 0; i < 2; i++)
         assert(up.surfels[i].place >> 22 == 19 && (up.surfels[i].color & 0xffffff) == 0xff0000);
     hv_free(&up);
@@ -234,5 +237,77 @@ int main(void)
     dig(0, 0), dig(1, 0);
     hl_fill(0, 0, 2, basin_node, pour);
     assert(!poured);
+    // A banner high in the air has no underside. It stays as small as it is, at every level.
+    HvSurfel cloth[8];
+    for (int i = 0; i < 8; i++)
+        cloth[i] = (HvSurfel){(uint32_t)(9 | (16 + i % 4) << 5 | 9 << 10 | (i / 4) << 15) | 15u << 18 | 1u << 22, 0x55202020u};
+    node = (HvNode){.surfels = malloc(sizeof cloth), .count = {4, 4}, .total = 8};
+    memcpy(node.surfels, cloth, sizeof cloth);
+    for (int level = 1; level <= 4; level++) {
+        const HvNode *alone[8] = {&node};
+        assert(hv_parent(&up, alone, level == 1));
+        for (int i = 0; i < up.total; i++) // a post, no block
+            assert(up.surfels[i].place >> 22 == HV_POST && hv_x(&up.surfels[i]) == 9 >> level && hv_y(&up.surfels[i]) >> (3 - (level < 3 ? level : 3)) == 2 >> (level > 3));
+        assert(level > 1 || up.total == 2);
+        hv_free(&node);
+        node = up;
+    }
+    hv_free(&node);
+
+    // One large piece of cloth lies in all the blocks it covers, not in the one it hangs from.
+    vertices = count = 0;
+    cube(5, 10, 5);
+    count = 6;
+    for (int k = 0; k < 4; k++) {
+        vertex[k].position[1] = (int16_t)(vertex[k].position[1] == 10 * 512 ? 7 * 512 : 10 * 512);
+        vertex[k].block = 5 | 9 << 5 | 5 << 10;
+        vertex[k].tint |= 16u << 24;
+    }
+    HvMesh hanging[HV_MESHES] = {[HV_MESH_MODELS] = {vertex, indices, 4, count}};
+    assert(hv_chunk(&node, hanging, &atlas, 1) && node.total == 3);
+    for (int i = 0; i < 3; i++)
+        assert(hv_x(&node.surfels[i]) == 5 && hv_z(&node.surfels[i]) == 5 && hv_y(&node.surfels[i]) == 7 + i);
+    hv_free(&node);
+
+    // Grass is gone at the next level, as in the game. A bush stays, without the shape of a crown.
+    HvSurfel meadow[1024 * 2 + 4];
+    for (int i = 0; i < 1024; i++) {
+        meadow[i] = (HvSurfel){(uint32_t)((i & 31) | 3 << 5 | (i >> 5) << 10 | HV_YP << 15) | 15u << 18, 0x5520a040u};
+        meadow[1024 + i] = (HvSurfel){(uint32_t)((i & 31) | 4 << 5 | (i >> 5) << 10 | HV_LEAF << 15) | 15u << 18 | 528u << 22, 76u << 24 | 0x208030u};
+    }
+    HvNode land = {.surfels = meadow, .total = 2048};
+    land.count[HV_YP] = land.count[HV_LEAF] = 1024;
+    const HvNode *grass[8] = {&land};
+    assert(hv_parent(&up, grass, 1) && up.count[HV_YP] == 256 && !up.count[HV_LEAF]);
+    hv_free(&up);
+    for (int i = 0; i < 4; i++)
+        meadow[1024 + (i & 1) + (i >> 1) * 32].color |= 255u << 24;
+    hv_bushes(&land);
+    assert(meadow[1024].place >> 22 == HV_LOW);
+    assert(hv_parent(&up, grass, 1) && up.count[HV_LEAF] == 1 && up.surfels[up.total - 1].place >> 22 == HV_LOW);
+    hv_free(&up);
+
+    // Trees that were seen without their leaves get them as those of their kind have them.
+    HvNode oak = trees(1, 0, 0x305070), bare = trees(0, 0, 0x305070), dead = trees(0, 0, 0x606060), other = trees(0, 0, 0x9090c0);
+    const HvNode *near[27] = {NULL};
+    near[13] = &bare;
+    hc_forget();
+    assert(!hc_grow(&up, near)); // nothing is known yet
+    int learned = 0;
+    for (int i = 0; i < 8; i++)
+        learned += hc_learn(&oak) + hc_learn(&dead);
+    assert(learned == 2 && hc_grow(&up, near));
+    printf("crowns: %d leaves for %d, %d below them\n", leaves_of(&up, 7, 14), leaves_of(&oak, 7, 14), leaves_of(&up, 1, 6));
+    assert(up.total - up.count[HV_LEAF] == bare.total && leaves_of(&up, 1, 6) == 0);
+    assert(leaves_of(&up, 7, 14) > leaves_of(&oak, 7, 14) / 2 && leaves_of(&up, 7, 14) < leaves_of(&oak, 7, 14) * 3 / 2);
+    hv_free(&up);
+    near[13] = &dead;
+    assert(!hc_grow(&up, near));
+    near[13] = &other;
+    assert(!hc_grow(&up, near));
+    // They stand 4 blocks from the chunks to the east, south and below, and further from all others.
+    const int beside = 1 << 13 | 1 << 14 | 1 << 22 | 1 << 23;
+    assert(hc_reaches(&bare) == (beside | beside >> 3));
+    hv_free(&oak), hv_free(&bare), hv_free(&dead), hv_free(&other);
     puts("PASS: voxels");
 }
