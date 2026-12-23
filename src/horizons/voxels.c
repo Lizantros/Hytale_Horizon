@@ -351,12 +351,14 @@ static void accumulate(Sum *s, const float rgb[3], float sky, const float glow[G
     s->weight += weight;
 }
 
-// What the models of a block show in one direction: how much, where, and how deep below that face of the
-// block. The means of u, v, depth and their products are enough to lay one flat piece over it.
+// What the models of a block show in one direction: as a small picture of how near their surface is to that
+// face of the block, 255 at it and 1 at the other one, 0 for nothing. What is too thin for it has its middle.
+enum { GRID = 8 };
 typedef struct {
     Sum sum;
-    float u, v, depth, uu, vv, uv, ud, vd;
-    int both; // there is cloth, with two sides
+    float area, u, v, depth; // the last three times the area
+    int both;                // there is cloth, with two sides
+    uint8_t near[GRID * GRID];
 } Side;
 
 typedef struct {
@@ -389,21 +391,41 @@ static Shape *shape_of(Shapes *s, int at)
     return &s->shape[s->of[at] - 1];
 }
 
-// Adds a triangle that lies in one block, given from its corner. The middles of its edges have the same
-// means and products as all of it.
-static void add_piece(Side *side, int face, const float corner[3][3], const float rgb[3], float sky, const float glow[GLOW], float weight)
+// Adds a triangle that lies in one block, given from its corner.
+static void add_piece(Side *side, int face, const float corner[3][3], const float rgb[3], float sky, const float glow[GLOW], float share, float area)
 {
-    int axis = face / 2, across = axis == 0 ? 2 : 0, up = axis == 1 ? 2 : 1;
+    int axis = face / 2, across = axis == 0 ? 2 : 0, up = axis == 1 ? 2 : 1, first[2], last[2];
+    float u[3], v[3], depth[3];
     for (int i = 0; i < 3; i++) {
-        float p[3], part = weight / 3;
-        for (int c = 0; c < 3; c++)
-            p[c] = fminf(fmaxf((corner[i][c] + corner[(i + 1) % 3][c]) / 2, 0), 1);
-        float u = p[across], v = p[up], depth = face & 1 ? 1 - p[axis] : p[axis];
-        side->u += u * part, side->v += v * part, side->depth += depth * part;
-        side->uu += u * u * part, side->vv += v * v * part, side->uv += u * v * part;
-        side->ud += u * depth * part, side->vd += v * depth * part;
+        u[i] = corner[i][across], v[i] = corner[i][up];
+        depth[i] = fminf(fmaxf(face & 1 ? 1 - corner[i][axis] : corner[i][axis], 0), 1);
+        side->u += u[i] * area / 3, side->v += v[i] * area / 3, side->depth += depth[i] * area / 3;
     }
-    accumulate(&side->sum, rgb, sky, glow, weight);
+    side->area += area;
+    accumulate(&side->sum, rgb, sky, glow, share * area);
+    for (int c = 0; c < 2; c++) {
+        const float *p = c ? v : u;
+        first[c] = (int)fmaxf(ceilf(fminf(fminf(p[0], p[1]), p[2]) * GRID - 0.501f), 0);
+        last[c] = (int)fminf(floorf(fmaxf(fmaxf(p[0], p[1]), p[2]) * GRID - 0.499f), GRID - 1);
+    }
+    float whole = (u[1] - u[0]) * (v[2] - v[0]) - (u[2] - u[0]) * (v[1] - v[0]);
+    if (fabsf(whole) < 1e-6f)
+        return;
+    // The shares of the second and third corner, and how near, change evenly along a row.
+    float one = (v[2] - v[0]) / whole / GRID, two = (v[0] - v[1]) / whole / GRID;
+    float nearer[2] = {(depth[0] - depth[1]) * 254, (depth[0] - depth[2]) * 254}, nearest = 255.5f - depth[0] * 254;
+    for (int y = first[1]; y <= last[1]; y++) {
+        float a = ((float)first[0] + 0.5f) / GRID - u[0], b = ((float)y + 0.5f) / GRID - v[0];
+        float i = (a * (v[2] - v[0]) - b * (u[2] - u[0])) / whole, j = (b * (u[1] - u[0]) - a * (v[1] - v[0])) / whole;
+        for (int x = first[0]; x <= last[0]; x++, i += one, j += two) {
+            if (i < -0.001f || j < -0.001f || i + j > 1.001f)
+                continue;
+            int near = (int)(nearest + nearer[0] * i + nearer[1] * j);
+            uint8_t *at = &side->near[y * GRID + x];
+            near = near < 1 ? 1 : near > 255 ? 255 : near;
+            *at = (uint8_t)(near > *at ? near : *at);
+        }
+    }
 }
 
 // Models lie anywhere in their block, and banners, tents and the like are larger than it: each part goes to
@@ -457,11 +479,11 @@ static void add_model(Shapes *shapes, const Quad *q, int block, int face, int bo
                     piece[k][c] -= (float)p[c];
             Shape *shape = shape_of(shapes, at);
             for (int c = 0; shape && c < 3; c++) {
-                float seen = fabsf(n[c]) / area, weight = share * fabsf(n[c]) / (float)(parts * parts);
+                float seen = fabsf(n[c]) / area;
                 if (seen < 0.3f)
                     continue;
                 int to = c * 2 + (n[c] * way > 0);
-                add_piece(&shape->side[to], to, piece, rgb, q->sky, q->glow, weight);
+                add_piece(&shape->side[to], to, piece, rgb, q->sky, q->glow, share, fabsf(n[c]) / (float)(parts * parts));
                 shape->side[to].both |= both;
             }
         }
@@ -471,11 +493,11 @@ static void add_model(Shapes *shapes, const Quad *q, int block, int face, int bo
 // From, to: quarters of a block. All that there are.
 static const uint8_t span[10][2] = {{0, 1}, {0, 2}, {0, 3}, {0, 4}, {1, 2}, {1, 3}, {1, 4}, {2, 3}, {2, 4}, {3, 4}};
 
-// The quarters that something with this mean and mean square reaches over, if it is as dense everywhere.
-static int span_of(float mean, float square, float narrower)
+// The quarters that something reaches over, on both sides of its middle. What ends right between two is the
+// larger for it, and so are its other sides (see quarters): together they make a box.
+static int span_of(float mean, float reach)
 {
-    float reach = sqrtf(fmaxf(square - mean * mean, 0) * 3) * narrower;
-    int from = (int)fmaxf(floorf((mean - reach) * 4 + 0.5f), 0), to = (int)fminf(floorf((mean + reach) * 4 + 0.5f), 4);
+    int from = (int)fmaxf(floorf((mean - reach) * 4 + 0.48f), 0), to = (int)fminf(ceilf((mean + reach) * 4 - 0.48f), 4);
     if (from >= to) { // thinner than a quarter
         from = (int)fminf(fmaxf(mean * 4, 0), 3);
         to = from + 1;
@@ -486,32 +508,46 @@ static int span_of(float mean, float square, float narrower)
     return 3;
 }
 
-static int quarters(float depth) { return (int)(fminf(fmaxf(depth, 0), 1) * 4 + 0.5f); }
+static int quarters(float depth) { return (int)(fminf(fmaxf(depth, 0), 1) * 4 + 0.48f); }
 
 // One flat piece for what a block shows in one direction, see HV_PATCH.
 static void push_side(List *l, int at, int face, const Shape *shape)
 {
     const Side *s = &shape->side[face], *back = &shape->side[face ^ 1];
-    Side turned;
-    if (back->both && s->sum.weight < back->sum.weight * 0.2f && face != HV_YN) { // cloth alone, seen from behind
-        turned = *back;
-        turned.depth = back->sum.weight - back->depth, turned.ud = back->u - back->ud, turned.vd = back->v - back->vd;
-        s = &turned;
-    }
+    int turned = back->both && s->area < back->area * 0.2f && face != HV_YN; // cloth alone, seen from behind
+    if (turned)
+        s = back;
     // Less than that is lost among its neighbours, but for what shines.
-    const float least = s->sum.glow[SHINES] > s->sum.weight * HALF ? 0.02f : 0.06f;
-    float w = s->sum.weight;
-    if (w < least)
+    if (s->sum.weight < (s->sum.glow[SHINES] > s->sum.weight * HALF ? 0.02f : 0.06f))
         return;
-    float u = s->u / w, v = s->v / w, depth = s->depth / w, uu = s->uu / w - u * u, vv = s->vv / w - v * v;
-    float wide = sqrtf(fmaxf(uu * 12, 0)), high = sqrtf(fmaxf(vv * 12, 0)), full = w / fmaxf(wide * high, 0.01f);
-    // Fences and lattices are mostly air: as large as what there is of them.
-    float narrower = full < 0.6f ? sqrtf(fmaxf(full, 0.15f) / 0.6f) : 1;
-    int across = span_of(u, s->uu / w, narrower), up = span_of(v, s->vv / w, narrower);
-    // The plane that fits best.
-    uu += 1e-3f, vv += 1e-3f;
-    float uv = s->uv / w - u * v, ud = s->ud / w - u * depth, vd = s->vd / w - v * depth, all = uu * vv - uv * uv;
-    float du = (ud * vv - vd * uv) / all, dv = (vd * uu - ud * uv) / all;
+    float n = 0, u = 0, v = 0, depth = 0, uu = 0, vv = 0, uv = 0, ud = 0, vd = 0;
+    for (int i = 0; i < GRID * GRID; i++) {
+        if (!s->near[i])
+            continue;
+        float a = ((float)(i % GRID) + 0.5f) / GRID, b = ((float)(i / GRID) + 0.5f) / GRID, d = (float)(255 - s->near[i]) / 254;
+        n++, u += a, v += b, depth += d;
+        uu += a * a, vv += b * b, uv += a * b, ud += a * d, vd += b * d;
+    }
+    float wide = 0, high = 0, du = 0, dv = 0;
+    if (n > 0) {
+        u /= n, v /= n, depth /= n;
+        uu = uu / n - u * u, vv = vv / n - v * v, uv = uv / n - u * v, ud = ud / n - u * depth, vd = vd / n - v * depth;
+        const float cell = 1.f / (GRID * GRID);
+        wide = sqrtf(uu * 12 + cell), high = sqrtf(vv * 12 + cell); // as if it were as dense everywhere
+        // Fences and lattices are mostly air: as large as what there is of them.
+        float full = n * cell / (wide * high) * s->sum.weight / s->area;
+        if (full < 0.6f)
+            wide *= sqrtf(fmaxf(full, 0.15f) / 0.6f), high *= sqrtf(fmaxf(full, 0.15f) / 0.6f);
+        // The plane that fits best.
+        uu += 1e-3f, vv += 1e-3f;
+        float all = uu * vv - uv * uv;
+        if (all > 1e-7f)
+            du = (ud * vv - vd * uv) / all, dv = (vd * uu - ud * uv) / all;
+    } else
+        u = s->u / s->area, v = s->v / s->area, depth = s->depth / s->area;
+    if (turned)
+        depth = 1 - depth, du = -du, dv = -dv;
+    int across = span_of(u, wide / 2), up = span_of(v, high / 2);
     float u0 = span[across][0] * 0.25f - u, u1 = span[across][1] * 0.25f - u, v0 = span[up][0] * 0.25f - v, v1 = span[up][1] * 0.25f - v;
     int plane = quarters(depth + du * u0 + dv * v0) + 5 * quarters(depth + du * u1 + dv * v0) + 25 * quarters(depth + du * u0 + dv * v1);
     push_sum(l, at & 31, at >> 5 & 31, at >> 10, face, (HV_PATCH + across + 10 * up) << 1 | 1, &s->sum, plane);
