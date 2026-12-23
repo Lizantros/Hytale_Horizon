@@ -254,6 +254,40 @@ int main(void)
     hm_fill(0, 0, 3, land_node, lay_guess);
     assert(!guesses && !sides);
 
+    // Lava that falls down a cliff has sides, at every level where it is not too narrow, and keeps its color
+    // in front of the rock. What comes later for the models or the crystals of the chunk leaves it alone.
+    vertices = count = 0;
+    for (int i = 0; i < 48; i++) cube(10, 4 + i / 4, 8 + i % 4);
+    int rock = vertices, rocks = count;
+    for (int i = 0; i < 24; i++) cube(9, 4 + i / 2, 8 + i % 2);
+    for (int i = 0; i < vertices; i++) vertex[i].tint = i < rock ? 0x002000 : 0x00ff00 | 21u << 24;
+    HvMesh cliff[HV_MESHES] = {[HV_MESH_BLOCKS] = {vertex, indices, vertices, rocks},
+                               [HV_MESH_FLUIDS] = {vertex, indices + rocks, vertices, count - rocks}};
+    HvNode nothing = {0}, lava;
+    assert(hv_chunk(&node, cliff, &atlas, 1));
+    int fall = 0;
+    for (int i = 0; i < node.total; i++) fall += hv_falls(&node.surfels[i], 1);
+    assert(fall == 24 * 4 && node.count[HV_WATER] == 24);
+    assert(hv_merge(&both, &node, &nothing, HV_MESH_MODELS) && both.total == node.total);
+    assert(hv_merge(&again, &both, &gems, HV_MESH_FLUIDS) && again.total == node.total + 1);
+    cliff[HV_MESH_BLOCKS] = (HvMesh){0};
+    assert(hv_chunk(&lava, cliff, &atlas, 1));
+    hv_free(&again);
+    assert(hv_merge(&again, &both, &lava, HV_MESH_FLUIDS) && again.total == node.total);
+    hv_free(&both), hv_free(&again), hv_free(&lava);
+    for (int level = 1; level <= 2; level++) {
+        const HvNode *steep[8] = {&node};
+        int bright = 0;
+        assert(hv_parent(&up, steep, level == 1));
+        for (int i = 0; i < up.total; i++)
+            bright += hv_kind(&up.surfels[i]) == HV_XN && hv_falls(&up.surfels[i], 0) && (up.surfels[i].color >> 8 & 255) > 110 && (hv_y(&up.surfels[i]) == 7 || level == 2 || !hv_lowered(&up.surfels[i]));
+        printf("fall, level %d: %d bright faces\n", level, bright);
+        assert(level == 2 || bright == 6);
+        hv_free(&node);
+        node = up;
+    }
+    hv_free(&node);
+
     // A banner high in the air has no underside. It stays as small as it is, at every level.
     HvSurfel cloth[8];
     for (int i = 0; i < 8; i++)
@@ -285,6 +319,42 @@ int main(void)
     for (int i = 0; i < 3; i++)
         assert(hv_x(&node.surfels[i]) == 5 && hv_z(&node.surfels[i]) == 5 && hv_y(&node.surfels[i]) == 7 + i);
     hv_free(&node);
+
+    // The roof of a tent, one large piece of cloth: a staircase without holes from above or from the side,
+    // and still closed when voxels get larger. So is that of single blocks.
+    for (int single = 0; single < 2; single++) {
+        vertices = count = 0;
+        for (int i = 0; i < (single ? 64 : 1); i++) {
+            int size = single ? 1 : 8, x = 8 + i % 8, y = 8 + i / 8;
+            for (int k = 0; k < 4; k++)
+                vertex[vertices + k] = (HvVertex){.position = {(int16_t)((x + (k == 1 || k == 2) * size) * 512), (int16_t)((y + (k >= 2) * size) * 512), (int16_t)((y + (k >= 2) * size) * 512)},
+                                                  .uv = {(uint16_t)((k == 1 || k == 2) * 32), (uint16_t)((k >= 2) * 32), 0, 0},
+                                                  .block = (int16_t)(x | y << 5 | y << 10), .normal = 128 | 217 << 8 | 38 << 16, .tint = 0xffffff | 16u << 24, .light = 0xff000000u};
+            static const int order[6] = {0, 1, 2, 0, 2, 3};
+            for (int k = 0; k < 6; k++) indices[count++] = (uint32_t)(vertices + order[k]);
+            vertices += 4;
+        }
+        HvMesh cloths[HV_MESHES] = {[HV_MESH_MODELS] = {vertex, indices, vertices, count}};
+        assert(hv_chunk(&node, cloths, &atlas, 1));
+        for (int level = 0; level < 3; level++) {
+            uint32_t above[32] = {0}, front[32] = {0};
+            int width = 8 >> level, seen = 0;
+            for (int i = 0; i < node.total; i++) {
+                const HvSurfel *s = &node.surfels[i];
+                if (hv_kind(s) == HV_YP) above[hv_z(s)] |= 1u << hv_x(s);
+                if (hv_kind(s) == HV_ZN) front[hv_y(s)] |= 1u << hv_x(s);
+            }
+            for (int i = width; i < width * 2; i++)
+                seen += __builtin_popcount(above[i]) + __builtin_popcount(front[i]);
+            printf("roof of %d, level %d: %d surfels, %d of %d places closed\n", single ? 64 : 1, level, node.total, seen, width * width * 2);
+            assert(seen == width * width * 2);
+            const HvNode *tent[8] = {&node};
+            assert(hv_parent(&up, tent, !level));
+            hv_free(&node);
+            node = up;
+        }
+        hv_free(&node);
+    }
 
     // Grass is gone at the next level, as in the game. A bush stays, without the shape of a crown.
     HvSurfel meadow[1024 * 2 + 4];
