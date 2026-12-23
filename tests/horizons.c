@@ -13,6 +13,7 @@
 // With what these keep to themselves.
 #include "../src/horizons/atlas.c"
 #include "../src/horizons/compare.c"
+#include "../src/horizons/native.h"
 #include "../src/horizons/recorder.c"
 
 enum { W = 161, H = 97, TILES = 40, MESHES = 4 };
@@ -155,6 +156,15 @@ static void ground(int mesh, int y, int rows)
     indexCount[mesh] = count * 6;
     free(v);
     free(index);
+}
+
+// The game draws its terrain this far, in three neighbouring directions.
+static void ends_at(float distance)
+{
+    for (int i = 0; i < 3; i++) {
+        float way = ((float)i + 0.5f) / HZ_SECTORS * 6.28318531f;
+        native_add((int[3]){0, 0, 0}, HV_MESH_BLOCKS, (float[3]){distance * cosf(way) - 16, 0, distance * sinf(way) - 16});
+    }
 }
 
 // A chunk of steps along x and z, different for each `kind`.
@@ -445,6 +455,22 @@ int main(int argc, char **argv)
     assert(atlas.height == 64 && atlas.pages == 2 && atlas.ready && !error());
     // A frame can begin with a mesh that does not name the texture: what is known of it stays.
     assert(!atlas_read(0) && atlas.texture == blockTextures && atlas.ready && !error());
+    // Where the game's terrain ends is followed as fast with few frames as with many.
+    float ends[2];
+    for (int few = 0; few < 2; few++) {
+        native_reset();
+        ends_at(300);
+        native_update_edge(200);
+        for (double from = seconds(); seconds() - from < 1;) {
+            usleep(few ? 100000 : 5000);
+            ends_at(120);
+            native_update_edge(200);
+        }
+        ends[few] = native_edge()[1];
+    }
+    printf("the end of the terrain from 300 to 120 blocks: at %.0f after a second, at %.0f with few frames\n", ends[0], ends[1]);
+    assert(ends[0] > 205 && ends[0] < 235 && fabsf(ends[0] - ends[1]) < 10);
+    native_reset();
     render();
     before = recorder.recorded;
 
