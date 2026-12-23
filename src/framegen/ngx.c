@@ -14,22 +14,21 @@ PFN_FG_NGX_EvaluateFeature fg_ngxEvaluateFeature;
 PFN_FG_NGX_ReleaseFeature fg_ngxReleaseFeature;
 
 #ifdef _WIN32
-// The driver says in the registry in which folder it keeps the library.
+// The driver writes into the registry where its library is; the place of that depends on its age.
+static HMODULE open_ngx_of(const wchar_t *key, const wchar_t *value)
+{
+    static const wchar_t name[] = L"\\_nvngx.dll";
+    wchar_t path[1024];
+    DWORD bytes = sizeof path - sizeof name;
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, key, value, RRF_RT_REG_SZ, NULL, path, &bytes) != ERROR_SUCCESS) return NULL;
+    memcpy(path + wcslen(path), name, sizeof name);
+    return LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+}
+
 static void *open_ngx(void)
 {
-    const struct { const wchar_t *key, *value; } places[] = {
-        {L"SYSTEM\\CurrentControlSet\\Services\\nvlddmkm\\NGXCore", L"NGXPath"},
-        {L"SOFTWARE\\NVIDIA Corporation\\Global\\NGXCore", L"FullPath"}};
-    for (unsigned i = 0; i < sizeof places / sizeof *places; i++) {
-        wchar_t folder[1024], path[1100];
-        DWORD size = sizeof folder;
-        if (RegGetValueW(HKEY_LOCAL_MACHINE, places[i].key, places[i].value, RRF_RT_REG_SZ, NULL, folder, &size)) continue;
-        _snwprintf(path, 1100, L"%ls\\_nvngx.dll", folder);
-        path[1099] = 0;
-        HMODULE library = LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
-        if (library) return (void *)library;
-    }
-    return NULL;
+    HMODULE library = open_ngx_of(L"SYSTEM\\CurrentControlSet\\Services\\nvlddmkm\\NGXCore", L"NGXPath");
+    return (void *)(library ? library : open_ngx_of(L"SOFTWARE\\NVIDIA Corporation\\Global\\NGXCore", L"FullPath"));
 }
 #else
 static void *open_ngx(void) { return dlopen("libnvidia-ngx.so.1", RTLD_NOW | RTLD_LOCAL); }

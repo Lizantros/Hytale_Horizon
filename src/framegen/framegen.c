@@ -51,6 +51,12 @@ typedef unsigned long long GLuint64;
 #define GL_VIEWPORT 0x0ba2
 #define GL_TRIANGLES 0x0004
 #define GL_READ_BUFFER 0x0c02
+#define GL_FRAMEBUFFER_SRGB 0x8db9
+#define GL_READ_FRAMEBUFFER 0x8ca8
+#define GL_DRAW_FRAMEBUFFER 0x8ca9
+#define GL_READ_FRAMEBUFFER_BINDING 0x8caa
+#define GL_DRAW_FRAMEBUFFER_BINDING 0x8ca6
+#define GL_COLOR_ATTACHMENT0 0x8ce0
 #define GL_BACK 0x0405
 #define GL_COLOR_BUFFER_BIT 0x4000
 #define GL_DEDICATED_MEMORY_OBJECT_EXT 0x9581
@@ -191,12 +197,12 @@ enum {
 };
 
 typedef struct {
+    int width, height;
+    VkFormat format;
+    GLuint texture, memoryObject; // for OpenGL, 0 when only Vulkan uses it
+    VkImageView view;
     VkImage image;
     VkDeviceMemory memory;
-    VkImageView view;
-    VkFormat format;
-    int width, height;
-    GLuint texture, memoryObject;
 } FgImage;
 
 typedef struct {
@@ -257,8 +263,6 @@ static unsigned fg_intervalUs;
 static FgSet fg_sets[FG_SETS];
 static NVSDK_NGX_Parameter *fg_params;
 static NVSDK_NGX_Handle *fg_feature;
-static int fg_featW, fg_featH, fg_featRW, fg_featRH;
-static VkFormat fg_featFmt;
 
 // Display thread state
 static pthread_t fg_dispThread;
@@ -283,26 +287,32 @@ static int fg_vk_ok(VkResult r, const char *op)
     return 0;
 }
 
-static void fg_ngx_log(const char *msg, NVSDK_NGX_Logging_Level level, NVSDK_NGX_Feature feat)
+// What NGX says, without the end of the line.
+static void fg_ngx_log(const char *text, NVSDK_NGX_Logging_Level level, NVSDK_NGX_Feature source)
 {
-    (void)level; (void)feat;
-    if (!msg || !msg[0]) return;
-    size_t n = strlen(msg);
-    while (n > 0 && (msg[n - 1] == '\n' || msg[n - 1] == '\r')) n--;
-    if (n > 0) FG_LOG("ngx-fg: %.*s", (int)n, msg);
+    (void)level;
+    (void)source;
+    int length = text ? (int)strcspn(text, "\r\n") : 0;
+    if (length) FG_LOG("ngx-fg: %.*s", length, text);
 }
 
 // ----------------------------------------------------------------------------------------
 // Pictures shared by OpenGL and Vulkan
 
+#define FG_WHOLE {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}
+
 static void fg_destroy_image(FgImage *im)
 {
-    if (im->texture) hf_glDeleteTextures(1, &im->texture);
-    if (im->memoryObject) hf_glDeleteMemoryObjectsEXT(1, &im->memoryObject);
-    if (im->view) hf_vkDestroyImageView(fg_device, im->view, NULL);
-    if (im->image) hf_vkDestroyImage(fg_device, im->image, NULL);
-    if (im->memory) hf_vkFreeMemory(fg_device, im->memory, NULL);
-    *im = (FgImage){0};
+    const FgImage old = *im;
+    memset(im, 0, sizeof *im);
+    // OpenGL lets go first of what belongs to Vulkan. Vulkan ignores what was never made.
+    if (old.texture) {
+        hf_glDeleteTextures(1, &old.texture);
+        hf_glDeleteMemoryObjectsEXT(1, &old.memoryObject);
+    }
+    hf_vkDestroyImageView(fg_device, old.view, NULL);
+    hf_vkDestroyImage(fg_device, old.image, NULL);
+    hf_vkFreeMemory(fg_device, old.memory, NULL);
 }
 
 static uint32_t fg_local_memory(uint32_t allowed)
@@ -380,33 +390,47 @@ static int fg_share_image(FgImage *im, VkDeviceSize bytes, GLenum glFormat)
     return 1;
 }
 
-// An image of one level in video memory; with `glFormat`, one that OpenGL can draw into.
-static int fg_create_image(FgImage *im, int width, int height, VkFormat format, GLenum glFormat)
+// Room in video memory for one image alone, as drivers want it for memory that is shared.
+static int fg_give_memory(FgImage *im, int shared, VkDeviceSize *bytes)
 {
-    *im = (FgImage){.format = format, .width = width, .height = height};
-    const VkExternalMemoryHandleTypeFlags handleType = FG_MEMORY_HANDLE;
-    const VkExternalMemoryImageCreateInfo outside = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, NULL, handleType};
-    const VkImageCreateInfo image = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .pNext = glFormat ? &outside : NULL,
-        .imageType = VK_IMAGE_TYPE_2D, .format = format, .extent = {(uint32_t)width, (uint32_t)height, 1},
-        .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
-        .usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                 VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT};
-    if (!fg_vk_ok(hf_vkCreateImage(fg_device, &image, NULL, &im->image), "create an image")) return 0;
     VkMemoryRequirements needs;
     hf_vkGetImageMemoryRequirements(fg_device, im->image, &needs);
-    const VkMemoryDedicatedAllocateInfo own = {.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, .image = im->image};
-    const VkExportMemoryAllocateInfo export = {VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO, &own, handleType};
-    const VkMemoryAllocateInfo memory = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, glFormat ? (const void *)&export : &own,
-                                         needs.size, fg_local_memory(needs.memoryTypeBits)};
-    if (memory.memoryTypeIndex == UINT32_MAX) return fg_vk_ok(VK_ERROR_OUT_OF_DEVICE_MEMORY, "find video memory");
-    if (!fg_vk_ok(hf_vkAllocateMemory(fg_device, &memory, NULL, &im->memory), "allocate an image") ||
-        !fg_vk_ok(hf_vkBindImageMemory(fg_device, im->image, im->memory, 0), "bind an image")) return 0;
-    const VkImageViewCreateInfo view = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = im->image, .viewType = VK_IMAGE_VIEW_TYPE_2D,
-        .format = format, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-    if (!fg_vk_ok(hf_vkCreateImageView(fg_device, &view, NULL, &im->view), "view an image")) return 0;
-    return !glFormat || fg_share_image(im, needs.size, glFormat);
+    *bytes = needs.size;
+    const VkExportMemoryAllocateInfo leaves = {.sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO, .handleTypes = FG_MEMORY_HANDLE};
+    const VkMemoryDedicatedAllocateInfo alone = {.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
+                                                 .pNext = shared ? &leaves : NULL, .image = im->image};
+    const VkMemoryAllocateInfo room = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &alone, .allocationSize = needs.size,
+                                       .memoryTypeIndex = fg_local_memory(needs.memoryTypeBits)};
+    if (room.memoryTypeIndex == UINT32_MAX) return fg_vk_ok(VK_ERROR_OUT_OF_DEVICE_MEMORY, "find video memory");
+    return fg_vk_ok(hf_vkAllocateMemory(fg_device, &room, NULL, &im->memory), "take video memory") &&
+           fg_vk_ok(hf_vkBindImageMemory(fg_device, im->image, im->memory, 0), "use video memory");
+}
+
+// `shared` is OpenGL's name for the format, or 0 for an image that only Vulkan uses.
+static int fg_create_image(FgImage *im, int width, int height, VkFormat format, GLenum shared)
+{
+    memset(im, 0, sizeof *im);
+    im->width = width;
+    im->height = height;
+    im->format = format;
+    // NGX reads and writes them in shaders, OpenGL draws into them, and both sides copy.
+    const VkImageUsageFlags uses = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                                   VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    const VkExternalMemoryImageCreateInfo leaves = {.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, .handleTypes = FG_MEMORY_HANDLE};
+    VkImageCreateInfo picture = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .pNext = shared ? &leaves : NULL, .usage = uses};
+    picture.format = format;
+    picture.imageType = VK_IMAGE_TYPE_2D;
+    picture.tiling = VK_IMAGE_TILING_OPTIMAL;
+    picture.samples = VK_SAMPLE_COUNT_1_BIT;
+    picture.mipLevels = picture.arrayLayers = picture.extent.depth = 1;
+    picture.extent.width = (uint32_t)width;
+    picture.extent.height = (uint32_t)height;
+    VkDeviceSize bytes;
+    if (!fg_vk_ok(hf_vkCreateImage(fg_device, &picture, NULL, &im->image), "make an image") || !fg_give_memory(im, shared != 0, &bytes)) return 0;
+    const VkImageViewCreateInfo whole = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .subresourceRange = FG_WHOLE,
+                                         .format = format, .viewType = VK_IMAGE_VIEW_TYPE_2D, .image = im->image};
+    if (!fg_vk_ok(hf_vkCreateImageView(fg_device, &whole, NULL, &im->view), "look at an image")) return 0;
+    return !shared || fg_share_image(im, bytes, shared);
 }
 
 static int fg_shared_semaphore(VkSemaphore *semaphore, GLuint *name)
@@ -450,55 +474,78 @@ static void fg_reclaim(void)
     fg_vkPending = 0;
 }
 
-static void fg_barrier(VkCommandBuffer cb, VkImage img, VkImageLayout oldL, VkImageLayout newL, uint32_t srcQ, uint32_t dstQ)
+static const VkImageSubresourceLayers fg_layer = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+
+// Everything before it is finished and visible to everything after it. The few there are for each frame
+// do not deserve finer ones.
+static void fg_barrier(VkCommandBuffer commands, VkImageMemoryBarrier barrier)
 {
-    VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-    b.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
-    b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
-    b.oldLayout = oldL; b.newLayout = newL;
-    b.srcQueueFamilyIndex = srcQ; b.dstQueueFamilyIndex = dstQ;
-    b.image = img;
-    b.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    b.subresourceRange.levelCount = 1; b.subresourceRange.layerCount = 1;
-    hf_vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+    const VkPipelineStageFlags all = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    barrier.srcAccessMask = barrier.dstAccessMask = VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT;
+    barrier.subresourceRange = (VkImageSubresourceRange)FG_WHOLE;
+    hf_vkCmdPipelineBarrier(commands, all, all, 0, 0, NULL, 0, NULL, 1, &barrier);
 }
 
-static void fg_flip_blit(VkCommandBuffer cb, VkImage src, VkImage dst, int w, int h)
+static void fg_to_layout(VkCommandBuffer commands, VkImage image, VkImageLayout from, VkImageLayout to)
 {
-    VkImageBlit r = {0};
-    r.srcSubresource.aspectMask = r.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    r.srcSubresource.layerCount = r.dstSubresource.layerCount = 1;
-    r.srcOffsets[0].x = 0; r.srcOffsets[0].y = h; r.srcOffsets[0].z = 0;
-    r.srcOffsets[1].x = w; r.srcOffsets[1].y = 0; r.srcOffsets[1].z = 1;
-    r.dstOffsets[0].x = 0; r.dstOffsets[0].y = 0; r.dstOffsets[0].z = 0;
-    r.dstOffsets[1].x = w; r.dstOffsets[1].y = h; r.dstOffsets[1].z = 1;
-    hf_vkCmdBlitImage(cb, src, VK_IMAGE_LAYOUT_GENERAL, dst, VK_IMAGE_LAYOUT_GENERAL, 1, &r, VK_FILTER_NEAREST);
+    fg_barrier(commands, (VkImageMemoryBarrier){.image = image, .oldLayout = from, .newLayout = to,
+                                                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED});
 }
 
-static void fg_copy_img(VkCommandBuffer cb, VkImage src, VkImage dst, int w, int h)
+// Images stay in the general layout, which OpenGL and NGX take too.
+static void fg_written(VkCommandBuffer commands, VkImage image)
 {
-    VkImageCopy c = {0};
-    c.srcSubresource.aspectMask = c.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    c.srcSubresource.layerCount = c.dstSubresource.layerCount = 1;
-    c.extent.width = (uint32_t)w; c.extent.height = (uint32_t)h; c.extent.depth = 1;
-    hf_vkCmdCopyImage(cb, src, VK_IMAGE_LAYOUT_GENERAL, dst, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    fg_to_layout(commands, image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
 }
 
-static NVSDK_NGX_Resource_VK fg_ngx_res(const FgImage *im, bool readWrite)
+// A shared image belongs to OpenGL or to our queue, never to both.
+static void fg_give(VkCommandBuffer commands, VkImage image, int toOpenGL)
 {
-    NVSDK_NGX_Resource_VK res;
-    memset(&res, 0, sizeof(res));
-    res.Type = NVSDK_NGX_RESOURCE_VK_TYPE_VK_IMAGEVIEW;
-    res.ReadWrite = readWrite;
-    res.Resource.ImageViewInfo.ImageView = im->view;
-    res.Resource.ImageViewInfo.Image = im->image;
-    res.Resource.ImageViewInfo.SubresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    res.Resource.ImageViewInfo.SubresourceRange.levelCount = 1;
-    res.Resource.ImageViewInfo.SubresourceRange.layerCount = 1;
-    res.Resource.ImageViewInfo.Format = im->format;
-    res.Resource.ImageViewInfo.Width = (unsigned)im->width;
-    res.Resource.ImageViewInfo.Height = (unsigned)im->height;
-    return res;
+    const uint32_t owners[2] = {VK_QUEUE_FAMILY_EXTERNAL, fg_queueFamily};
+    fg_barrier(commands, (VkImageMemoryBarrier){.image = image, .oldLayout = VK_IMAGE_LAYOUT_GENERAL, .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                                                .srcQueueFamilyIndex = owners[toOpenGL], .dstQueueFamilyIndex = owners[!toOpenGL]});
+}
+
+static void fg_copy(VkCommandBuffer commands, VkImage from, VkImage to)
+{
+    const VkImageCopy whole = {.srcSubresource = fg_layer, .dstSubresource = fg_layer,
+                               .extent = {(uint32_t)fg_outputW, (uint32_t)fg_outputH, 1}};
+    hf_vkCmdCopyImage(commands, from, VK_IMAGE_LAYOUT_GENERAL, to, VK_IMAGE_LAYOUT_GENERAL, 1, &whole);
+}
+
+// OpenGL's first row is the bottom one, Vulkan's the top one.
+static void fg_copy_flipped(VkCommandBuffer commands, VkImage from, VkImage to)
+{
+    const int w = fg_outputW, h = fg_outputH;
+    const VkImageBlit whole = {fg_layer, {{0, h, 0}, {w, 0, 1}}, fg_layer, {{0, 0, 0}, {w, h, 1}}};
+    hf_vkCmdBlitImage(commands, from, VK_IMAGE_LAYOUT_GENERAL, to, VK_IMAGE_LAYOUT_GENERAL, 1, &whole, VK_FILTER_NEAREST);
+}
+
+// Starts a list of commands over; the card must be done with it.
+static void fg_record(VkCommandBuffer commands, VkFence finished)
+{
+    static const VkCommandBufferBeginInfo once = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                                  .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    hf_vkResetFences(fg_device, 1, &finished);
+    hf_vkResetCommandBuffer(commands, 0);
+    hf_vkBeginCommandBuffer(commands, &once);
+}
+
+// The queue for the generator is the one that shows pictures when the card has a single one.
+static VkResult fg_submit(const VkSubmitInfo *work, VkFence finished)
+{
+    if (fg_sharedQueue) pthread_mutex_lock(&fg_queueMu);
+    VkResult result = hf_vkQueueSubmit(fg_queue, 1, work, finished);
+    if (fg_sharedQueue) pthread_mutex_unlock(&fg_queueMu);
+    return result;
+}
+
+static NVSDK_NGX_Resource_VK fg_ngx_image(const FgImage *im, bool written)
+{
+    const NVSDK_NGX_ImageViewInfo_VK about = {im->view, im->image, FG_WHOLE, im->format, (unsigned)im->width, (unsigned)im->height};
+    return (NVSDK_NGX_Resource_VK){.Resource = {.ImageViewInfo = about}, .Type = NVSDK_NGX_RESOURCE_VK_TYPE_VK_IMAGEVIEW, .ReadWrite = written};
 }
 
 // Depth and motion for the generator, straight into the shared images, whose first row is the top.
@@ -592,17 +639,11 @@ static int fg_present_one(VkImage srcImage, VkSemaphore waitEvalSem, uint64_t re
     if (acq == VK_ERROR_OUT_OF_DATE_KHR) { fg_dispSwapLost = 1; return 0; }
     if (acq != VK_SUCCESS && acq != VK_SUBOPTIMAL_KHR) { fg_dispSwapLost = 1; return 0; }
 
-    hf_vkResetFences(fg_device, 1, &fg_dispFence);
-    hf_vkResetCommandBuffer(fg_dispCmd, 0);
-    VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    hf_vkBeginCommandBuffer(fg_dispCmd, &bi);
-
-    fg_barrier(fg_dispCmd, fg_swapImages[imgIdx], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
-               VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED);
-    fg_copy_img(fg_dispCmd, srcImage, fg_swapImages[imgIdx], fg_outputW, fg_outputH);
-    fg_barrier(fg_dispCmd, fg_swapImages[imgIdx], VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-               VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED);
+    const VkImage target = fg_swapImages[imgIdx];
+    fg_record(fg_dispCmd, fg_dispFence);
+    fg_to_layout(fg_dispCmd, target, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+    fg_copy(fg_dispCmd, srcImage, target);
+    fg_to_layout(fg_dispCmd, target, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     hf_vkEndCommandBuffer(fg_dispCmd);
 
     VkSemaphore waits[2];
@@ -611,10 +652,7 @@ static int fg_present_one(VkImage srcImage, VkSemaphore waitEvalSem, uint64_t re
     waits[waitCount++] = fg_acquireSem;
     if (waitEvalSem != VK_NULL_HANDLE) waits[waitCount++] = waitEvalSem;
 
-    VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
-    si.waitSemaphoreCount = waitCount; si.pWaitSemaphores = waits; si.pWaitDstStageMask = stages;
-    si.commandBufferCount = 1; si.pCommandBuffers = &fg_dispCmd;
-    si.signalSemaphoreCount = 1; si.pSignalSemaphores = &fg_presentSems[imgIdx];
+    const VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, waitCount, waits, stages, 1, &fg_dispCmd, 1, &fg_presentSems[imgIdx]};
 
     pthread_mutex_lock(&fg_queueMu);   // also excludes vkDeviceWaitIdle on the render thread
     VkResult sr = hf_vkQueueSubmit(fg_presentQueue, 1, &si, fg_dispFence);
@@ -751,41 +789,34 @@ static void fg_release_sized(void)
     }
     fg_swapCount = 0;
     fg_renderW = fg_renderH = fg_outputW = fg_outputH = 0;
-    fg_featW = fg_featH = fg_featRW = fg_featRH = 0;
     fg_inputsCaptured = fg_hudCaptured = fg_vkPending = 0;
     fg_dispSwapLost = 0;
     fg_presentedFrames = 0;
 }
 
-static int fg_transition_all_general(void)
+// Puts every new image into the layout it keeps, and gives OpenGL those it draws into.
+static int fg_first_layout(void)
 {
-    VkCommandBuffer cb = fg_sets[0].evalCmd;
-    hf_vkWaitForFences(fg_device, 1, &fg_sets[0].evalFence, VK_TRUE, UINT64_MAX);
-    hf_vkResetFences(fg_device, 1, &fg_sets[0].evalFence);
-    hf_vkResetCommandBuffer(cb, 0);
-    VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    hf_vkBeginCommandBuffer(cb, &bi);
-    for (int i = 0; i < FG_IMG_COUNT; i++) {
-        if (!fg_images[i].image) continue;
-        fg_barrier(cb, fg_images[i].image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED);
-        if (fg_images[i].texture)
-            fg_barrier(cb, fg_images[i].image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, fg_queueFamily, VK_QUEUE_FAMILY_EXTERNAL);
-    }
+    const VkCommandBuffer commands = fg_sets[0].evalCmd;
+    const VkFence finished = fg_sets[0].evalFence;
+    hf_vkWaitForFences(fg_device, 1, &finished, VK_TRUE, UINT64_MAX);
+    fg_record(commands, finished);
+    const FgImage *all[FG_IMG_COUNT + FG_SETS * (FG_MAX_GENERATED + 1)];
+    int count = 0;
+    for (int i = 0; i < FG_IMG_COUNT; i++) all[count++] = &fg_images[i];
     for (int s = 0; s < FG_SETS; s++) {
-        if (fg_sets[s].real.image) fg_barrier(cb, fg_sets[s].real.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED);
-        for (int k = 0; k < FG_MAX_GENERATED; k++)
-            if (fg_sets[s].interp[k].image) fg_barrier(cb, fg_sets[s].interp[k].image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED);
+        all[count++] = &fg_sets[s].real;
+        for (int k = 0; k < FG_MAX_GENERATED; k++) all[count++] = &fg_sets[s].interp[k];
     }
-    hf_vkEndCommandBuffer(cb);
-    VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
-    si.commandBufferCount = 1; si.pCommandBuffers = &cb;
-    if (fg_sharedQueue) pthread_mutex_lock(&fg_queueMu);
-    VkResult r = hf_vkQueueSubmit(fg_queue, 1, &si, fg_sets[0].evalFence);
-    if (fg_sharedQueue) pthread_mutex_unlock(&fg_queueMu);
-    if (!fg_vk_ok(r, "transition FG images")) return 0;
-    hf_vkWaitForFences(fg_device, 1, &fg_sets[0].evalFence, VK_TRUE, UINT64_MAX);
-    return 1;
+    while (count--) {
+        if (!all[count]->image) continue;
+        fg_to_layout(commands, all[count]->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+        if (all[count]->texture) fg_give(commands, all[count]->image, 1);
+    }
+    hf_vkEndCommandBuffer(commands);
+    const VkSubmitInfo work = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &commands};
+    return fg_vk_ok(fg_submit(&work, finished), "prepare the images") &&
+           fg_vk_ok(hf_vkWaitForFences(fg_device, 1, &finished, VK_TRUE, UINT64_MAX), "wait for the images");
 }
 
 // ----------------------------------------------------------------------------------------
@@ -809,34 +840,257 @@ static void fg_wide(wchar_t *to, size_t room, const char *from)
 #endif
 }
 
-// Tells how many pictures can be generated; stays at none when anything is missing.
+// Finds out how many pictures can be generated; that stays at none when anything is missing.
 static void fg_ngx_start(const char *directory)
 {
-    static wchar_t wide[4096];
-    static const wchar_t *paths[] = {wide};
-    fg_wide(wide, 4096, directory);
-    NVSDK_NGX_FeatureCommonInfo info = {0};
-    info.PathListInfo.Path = paths;
-    info.PathListInfo.Length = 1;
-    info.LoggingInfo.LoggingCallback = fg_ngx_log;
-    info.LoggingInfo.MinimumLoggingLevel = NVSDK_NGX_LOGGING_LEVEL_ON;
-    NVSDK_NGX_Result result = fg_ngxInit("5b0e4a5c-41d7-4c0e-9f37-8a6d2c71e9b4", NVSDK_NGX_ENGINE_TYPE_CUSTOM, "1.0", wide,
+    static wchar_t home[4096]; // of NVIDIA's library, and of what NGX writes
+    static const wchar_t *const folders[] = {home};
+    fg_wide(home, 4096, directory);
+    const NVSDK_NGX_FeatureCommonInfo common = {
+        .PathListInfo = {.Path = folders, .Length = 1},
+        .LoggingInfo = {.LoggingCallback = fg_ngx_log, .MinimumLoggingLevel = NVSDK_NGX_LOGGING_LEVEL_ON}};
+    NVSDK_NGX_Result result = fg_ngxInit("5b0e4a5c-41d7-4c0e-9f37-8a6d2c71e9b4", NVSDK_NGX_ENGINE_TYPE_CUSTOM, "1.0", home,
                                          fg_instance, fg_phys, fg_device, hf_vkGetInstanceProcAddr, hf_vkGetDeviceProcAddr,
-                                         NVSDK_NGX_Version_API, &info);
-    if (NVSDK_NGX_FAILED(result)) { FG_LOG("framegen: NGX does not start (0x%x)", (unsigned)result); return; }
+                                         NVSDK_NGX_Version_API, &common);
+    if (NVSDK_NGX_FAILED(result)) {
+        FG_LOG("framegen: NGX does not start (0x%x)", (unsigned)result);
+        return;
+    }
     fg_ngxReady = 1;
-    NVSDK_NGX_Parameter *can = NULL;
-    if (NVSDK_NGX_FAILED(fg_ngxGetCapabilityParameters(&can)) || !can) return;
+    NVSDK_NGX_Parameter *abilities = NULL;
+    if (NVSDK_NGX_FAILED(fg_ngxGetCapabilityParameters(&abilities)) || !abilities) return;
+    const struct FgParameterCalls *read = fg_calls(abilities);
     int available = 0, oldDriver = 0, reason = 0;
     unsigned most = 1;
-    fg_ngx_get_i(can, NVSDK_NGX_Parameter_FrameGeneration_Available, &available);
-    fg_ngx_get_i(can, NVSDK_NGX_Parameter_FrameGeneration_NeedsUpdatedDriver, &oldDriver);
-    fg_ngx_get_i(can, NVSDK_NGX_Parameter_FrameGeneration_FeatureInitResult, &reason);
-    fg_ngx_get_ui(can, NVSDK_NGX_DLSSG_Parameter_MultiFrameCountMax, &most);
-    fg_ngxDestroyParameters(can);
+    read->getInt(abilities, NVSDK_NGX_Parameter_FrameGeneration_Available, &available);
+    read->getInt(abilities, NVSDK_NGX_Parameter_FrameGeneration_NeedsUpdatedDriver, &oldDriver);
+    read->getInt(abilities, NVSDK_NGX_Parameter_FrameGeneration_FeatureInitResult, &reason);
+    read->getUnsigned(abilities, NVSDK_NGX_DLSSG_Parameter_MultiFrameCountMax, &most);
+    fg_ngxDestroyParameters(abilities);
     FG_LOG("framegen: DLSS-G available=%d oldDriver=%d reason=0x%x most=%u", available, oldDriver, (unsigned)reason, most);
-    if (available && !NVSDK_NGX_FAILED(fg_ngxAllocateParameters(&fg_params)) && fg_params)
-        fg_maxGenerated = most < 1 ? 1 : most > FG_MAX_GENERATED ? FG_MAX_GENERATED : (int)most;
+    if (!available || NVSDK_NGX_FAILED(fg_ngxAllocateParameters(&fg_params)) || !fg_params) return;
+    fg_maxGenerated = most > FG_MAX_GENERATED ? FG_MAX_GENERATED : most ? (int)most : 1;
+}
+
+// ---- Start: each step says in fg_statusText what is wrong when it returns 0
+
+static int fg_without(const char *what)
+{
+    snprintf(fg_statusText, sizeof fg_statusText, "%s", what);
+    return 0;
+}
+
+typedef struct {
+    const char *names[64];
+    uint32_t count;
+} FgExtensions;
+
+static void fg_ask_for(FgExtensions *list, const char *name)
+{
+    for (uint32_t i = 0; i < list->count; i++)
+        if (!strcmp(list->names[i], name)) return;
+    if (list->count < 64) list->names[list->count++] = name;
+}
+
+static int fg_find_opengl(HfGetProc find)
+{
+#define FG_FIND(result, name, arguments) \
+    if (!(hf_gl##name = (result (*) arguments)find("gl" #name))) return fg_without("OpenGL has no gl" #name);
+    HF_GL_FUNCS(FG_FIND)
+#undef FG_FIND
+    return 1;
+}
+
+static int fg_open_vulkan(FgExtensions *list)
+{
+#ifdef _WIN32
+    fg_vkLib = (void *)LoadLibraryExW(L"vulkan-1.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+#else
+    fg_vkLib = dlopen("libvulkan.so.1", RTLD_LOCAL | RTLD_NOW);
+#endif
+    if (fg_vkLib) hf_vkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)dlsym(fg_vkLib, "vkGetInstanceProcAddr");
+    if (!fg_vkLib || !hf_vkGetInstanceProcAddr) return fg_without("Vulkan is missing");
+    hf_vkCreateInstance = (PFN_vkCreateInstance)hf_vkGetInstanceProcAddr(NULL, "vkCreateInstance");
+    if (!hf_vkCreateInstance) return fg_without("Vulkan is missing");
+
+    fg_ask_for(list, overlay_extension());
+    fg_ask_for(list, VK_KHR_SURFACE_EXTENSION_NAME);
+    fg_ask_for(list, VK_KHR_EXTERNAL_SEMAPHORE_CAPABILITIES_EXTENSION_NAME);
+    fg_ask_for(list, VK_KHR_EXTERNAL_MEMORY_CAPABILITIES_EXTENSION_NAME);
+    const VkApplicationInfo us = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_3,
+                                  .pApplicationName = "Hytale Horizon"};
+    const VkInstanceCreateInfo wanted = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &us,
+                                         .ppEnabledExtensionNames = list->names, .enabledExtensionCount = list->count};
+    if (!fg_vk_ok(hf_vkCreateInstance(&wanted, NULL, &fg_instance), "start Vulkan")) return 0;
+#define FG_FIND(name) hf_##name = (PFN_##name)hf_vkGetInstanceProcAddr(fg_instance, #name);
+    HF_VK_FUNCS(FG_FIND)
+#undef FG_FIND
+    return fg_vk_ok(overlay_surface(fg_instance, hf_vkGetInstanceProcAddr, &fg_surface), "make the Vulkan surface");
+}
+
+// Memory can only be shared on one card, so Vulkan has to use the one that OpenGL draws with.
+static int fg_find_card(void)
+{
+    enum { NVIDIA = 0x10de, MOST = 16 };
+    VkPhysicalDevice cards[MOST];
+    uint32_t count = MOST;
+    VkResult listed = hf_vkEnumeratePhysicalDevices(fg_instance, &count, cards);
+    if (listed != VK_INCOMPLETE && !fg_vk_ok(listed, "list the graphics cards")) return 0;
+    unsigned char opengl[VK_UUID_SIZE] = {0};
+    hf_glGetUnsignedBytei_vEXT(GL_DEVICE_UUID_EXT, 0, opengl);
+    while (count--) {
+        VkPhysicalDeviceIDProperties identity = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+        VkPhysicalDeviceProperties2 about = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &identity};
+        hf_vkGetPhysicalDeviceProperties2(cards[count], &about);
+        if (memcmp(opengl, identity.deviceUUID, sizeof opengl) || about.properties.vendorID != NVIDIA) continue;
+        fg_phys = cards[count];
+        hf_vkGetPhysicalDeviceMemoryProperties(fg_phys, &fg_memProps);
+        FG_LOG("framegen: GPU %s", about.properties.deviceName);
+        return 1;
+    }
+    return fg_without("Vulkan does not have the NVIDIA card that the game uses");
+}
+
+// One family of queues for all: NGX computes, blits need graphics, and the surface must take its pictures.
+static uint32_t fg_find_queues(void) // returns how many of them to use, at most 2
+{
+    const VkQueueFlags needed = VK_QUEUE_COMPUTE_BIT | VK_QUEUE_GRAPHICS_BIT;
+    VkQueueFamilyProperties families[32];
+    uint32_t count = 32;
+    hf_vkGetPhysicalDeviceQueueFamilyProperties(fg_phys, &count, families);
+    for (uint32_t family = 0; family < count; family++) {
+        VkBool32 shows = VK_FALSE;
+        if (needed & ~families[family].queueFlags) continue;
+        if (hf_vkGetPhysicalDeviceSurfaceSupportKHR(fg_phys, family, fg_surface, &shows) != VK_SUCCESS || !shows) continue;
+        fg_queueFamily = family;
+        return families[family].queueCount > 1 ? 2 : 1;
+    }
+    return 0;
+}
+
+static int fg_open_device(const char **ngxNames, unsigned ngxCount)
+{
+    uint32_t queues = fg_find_queues();
+    if (!queues) return fg_without("No queue of the card can show pictures");
+    fg_sharedQueue = queues == 1;
+
+    static VkExtensionProperties offered[512];
+    uint32_t offers = 512;
+    VkResult listed = hf_vkEnumerateDeviceExtensionProperties(fg_phys, NULL, &offers, offered);
+    if (listed != VK_INCOMPLETE && !fg_vk_ok(listed, "list the extensions of the card")) return 0;
+    static const struct { const char *name; int needed; } ours[] = {
+        {FG_MEMORY_EXTENSION, 1}, {FG_SEMAPHORE_EXTENSION, 1}, {VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME, 1},
+        {VK_KHR_EXTERNAL_SEMAPHORE_EXTENSION_NAME, 1}, {VK_KHR_SWAPCHAIN_EXTENSION_NAME, 1},
+        {VK_KHR_PRESENT_ID_EXTENSION_NAME, 0}, {VK_NV_LOW_LATENCY_2_EXTENSION_NAME, 0}, // Reflex
+        {VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME, 0}, {VK_NVX_IMAGE_VIEW_HANDLE_EXTENSION_NAME, 0}, // NGX
+        {VK_NVX_BINARY_IMPORT_EXTENSION_NAME, 0}};
+    enum { OURS = sizeof ours / sizeof *ours };
+    FgExtensions list = {.count = 0};
+    for (unsigned i = 0; i < OURS + ngxCount; i++) {
+        const char *name = i < OURS ? ours[i].name : ngxNames[i - OURS];
+        uint32_t at = 0;
+        while (at < offers && strcmp(offered[at].extensionName, name)) at++;
+        if (at < offers) fg_ask_for(&list, name);
+        else if (i < OURS && ours[i].needed) {
+            snprintf(fg_statusText, sizeof fg_statusText, "The driver has no %s", name);
+            return 0;
+        }
+        if (at < offers && !strcmp(name, VK_KHR_PRESENT_ID_EXTENSION_NAME)) fg_presentIds = 1;
+    }
+
+    // NGX does not say which features it needs: turn on all there are, except checks that cost time.
+    struct {
+        VkPhysicalDeviceFeatures2 all;
+        VkPhysicalDeviceVulkan11Features in11;
+        VkPhysicalDeviceVulkan12Features in12;
+        VkPhysicalDeviceVulkan13Features in13;
+        VkPhysicalDevicePresentIdFeaturesKHR numbers;
+    } can = {.all.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+             .in11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
+             .in12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+             .in13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
+             .numbers.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR};
+    can.all.pNext = &can.in11;
+    can.in11.pNext = &can.in12;
+    can.in12.pNext = &can.in13;
+    if (fg_presentIds) can.in13.pNext = &can.numbers;
+    hf_vkGetPhysicalDeviceFeatures2(fg_phys, &can.all);
+    can.all.features.robustBufferAccess = can.in13.robustImageAccess = VK_FALSE;
+    if (!can.numbers.presentId) fg_presentIds = 0;
+
+    static const float equal[2] = {1, 1};
+    const VkDeviceQueueCreateInfo queue = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .pQueuePriorities = equal,
+                                           .queueCount = queues, .queueFamilyIndex = fg_queueFamily};
+    const VkDeviceCreateInfo wanted = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &can.all,
+                                       .pQueueCreateInfos = &queue, .queueCreateInfoCount = 1,
+                                       .ppEnabledExtensionNames = list.names, .enabledExtensionCount = list.count};
+    if (!fg_vk_ok(hf_vkCreateDevice(fg_phys, &wanted, NULL, &fg_device), "open the graphics card")) return 0;
+    // The functions of the device itself skip a step in the loader.
+    PFN_vkVoidFunction direct;
+#define FG_FIND(name) if ((direct = hf_vkGetDeviceProcAddr(fg_device, #name))) hf_##name = (PFN_##name)direct;
+    HF_VK_FUNCS(FG_FIND)
+#undef FG_FIND
+    hf_vkGetDeviceQueue(fg_device, fg_queueFamily, 0, &fg_queue);
+    hf_vkGetDeviceQueue(fg_device, fg_queueFamily, queues - 1, &fg_presentQueue);
+    return 1;
+}
+
+static int fg_new_semaphore(VkSemaphore *semaphore, const void *kind)
+{
+    const VkSemaphoreCreateInfo wanted = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, .pNext = kind};
+    return fg_vk_ok(hf_vkCreateSemaphore(fg_device, &wanted, NULL, semaphore), "make a semaphore");
+}
+
+// Lists of commands from a pool of their own, for each thread one, with a fence for each that starts open.
+static int fg_new_commands(VkCommandPool *pool, int count, VkCommandBuffer *commands[], VkFence *finished[])
+{
+    const VkCommandPoolCreateInfo resettable = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex = fg_queueFamily,
+                                                .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT};
+    if (!fg_vk_ok(hf_vkCreateCommandPool(fg_device, &resettable, NULL, pool), "make a pool of commands")) return 0;
+    const VkCommandBufferAllocateInfo one = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = *pool,
+                                             .commandBufferCount = 1, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY};
+    const VkFenceCreateInfo open = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT};
+    while (count--)
+        if (!fg_vk_ok(hf_vkAllocateCommandBuffers(fg_device, &one, commands[count]), "make a list of commands") ||
+            !fg_vk_ok(hf_vkCreateFence(fg_device, &open, NULL, finished[count]), "make a fence")) return 0;
+    return 1;
+}
+
+static int fg_start(HfGetProc getProc, const char *runtimeDirectory)
+{
+    const char *wrong = overlay_open(fg_sdlWindow);
+    if (wrong) return fg_without(wrong);
+    if (!fg_find_opengl(getProc)) return 0;
+
+    // Reflex works without the generator.
+    unsigned instanceCount = 0, deviceCount = 0;
+    const char **instanceNames = NULL, **deviceNames = NULL;
+    int ngx = fg_ngx_load() &&
+              !NVSDK_NGX_FAILED(fg_ngxRequiredExtensions(&instanceCount, &instanceNames, &deviceCount, &deviceNames));
+    if (!ngx) instanceCount = deviceCount = 0;
+    FgExtensions list = {.count = 0};
+    while (instanceCount) fg_ask_for(&list, instanceNames[--instanceCount]);
+    if (!fg_open_vulkan(&list) || !fg_find_card() || !fg_open_device(deviceNames, deviceCount)) return 0;
+    if (ngx) fg_ngx_start(runtimeDirectory);
+
+    VkCommandBuffer *lists[FG_SETS];
+    VkFence *fences[FG_SETS];
+    for (int i = 0; i < FG_SETS; i++) {
+        lists[i] = &fg_sets[i].evalCmd;
+        fences[i] = &fg_sets[i].evalFence;
+        if (!fg_new_semaphore(&fg_sets[i].readySem, NULL)) return 0;
+    }
+    if (!fg_new_commands(&fg_evalPool, FG_SETS, lists, fences) || !fg_new_semaphore(&fg_acquireSem, NULL) ||
+        !fg_new_commands(&fg_dispPool, 1, (VkCommandBuffer *[]){&fg_dispCmd}, (VkFence *[]){&fg_dispFence}) ||
+        !fg_shared_semaphore(&fg_glReady, &fg_glReadyName) || !fg_shared_semaphore(&fg_vkReady, &fg_vkReadyName) ||
+        !fg_create_pass()) return 0;
+
+    if (hf_vkSetLatencySleepModeNV && hf_vkSetLatencyMarkerNV && hf_vkLatencySleepNV && hf_vkWaitSemaphores) {
+        const VkSemaphoreTypeCreateInfo counter = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO,
+                                                   .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE};
+        fg_reflexReady = fg_new_semaphore(&fg_reflexSem, &counter);
+    }
+    return fg_reflexReady || fg_maxGenerated ? 1 : fg_without("Neither Reflex nor frame generation on this machine");
 }
 
 static int hf_init(HfLog log, HfGetProc getProc, const char *runtimeDirectory, void *window)
@@ -846,214 +1100,11 @@ static int hf_init(HfLog log, HfGetProc getProc, const char *runtimeDirectory, v
     fg_logger = log;
     fg_sdlWindow = window;
     if (!window || !runtimeDirectory) return 0;
-
-    const char *wrong = overlay_open(window);
-    if (wrong) {
-        snprintf(fg_statusText, sizeof(fg_statusText), "%s", wrong);
-        FG_LOG("framegen: %s", wrong);
-        return 0;
-    }
-
-#define HF_GL_LOAD(ret, name, args) \
-    hf_gl##name = (ret (*) args)getProc("gl" #name); \
-    if (!hf_gl##name) { snprintf(fg_statusText, sizeof(fg_statusText), "Missing gl%s", #name); return 0; }
-    HF_GL_FUNCS(HF_GL_LOAD)
-#undef HF_GL_LOAD
-
-#ifdef _WIN32
-    fg_vkLib = (void *)LoadLibraryExW(L"vulkan-1.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
-#else
-    fg_vkLib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
-#endif
-    if (!fg_vkLib) {
-        snprintf(fg_statusText, sizeof(fg_statusText), "Vulkan is missing");
-        return 0;
-    }
-    hf_vkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)dlsym(fg_vkLib, "vkGetInstanceProcAddr");
-    if (!hf_vkGetInstanceProcAddr) return 0;
-    hf_vkCreateInstance = (PFN_vkCreateInstance)hf_vkGetInstanceProcAddr(NULL, "vkCreateInstance");
-
-    // Reflex works without the generator.
-    unsigned nNgxInst = 0, nNgxDev = 0;
-    const char **ngxInstExts = NULL, **ngxDevExts = NULL;
-    int ngx = fg_ngx_load() && !NVSDK_NGX_FAILED(fg_ngxRequiredExtensions(&nNgxInst, &ngxInstExts, &nNgxDev, &ngxDevExts));
-    if (!ngx) nNgxInst = nNgxDev = 0;
-
-    const char *instExts[32];
-    uint32_t nInstExts = 0;
-    const char *baseInst[] = {
-        VK_KHR_SURFACE_EXTENSION_NAME,
-        overlay_extension(),
-        VK_KHR_EXTERNAL_MEMORY_CAPABILITIES_EXTENSION_NAME,
-        VK_KHR_EXTERNAL_SEMAPHORE_CAPABILITIES_EXTENSION_NAME
-    };
-    for (unsigned i = 0; i < 4; i++) instExts[nInstExts++] = baseInst[i];
-    for (unsigned i = 0; i < nNgxInst && nInstExts < 32; i++) {
-        int dup = 0;
-        for (uint32_t j = 0; j < nInstExts; j++) if (!strcmp(instExts[j], ngxInstExts[i])) dup = 1;
-        if (!dup) instExts[nInstExts++] = ngxInstExts[i];
-    }
-
-    VkApplicationInfo app = {VK_STRUCTURE_TYPE_APPLICATION_INFO};
-    app.pApplicationName = "Hytale Horizon";
-    app.apiVersion = VK_API_VERSION_1_3;
-    VkInstanceCreateInfo ici = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
-    ici.pApplicationInfo = &app;
-    ici.enabledExtensionCount = nInstExts;
-    ici.ppEnabledExtensionNames = instExts;
-    if (!fg_vk_ok(hf_vkCreateInstance(&ici, NULL, &fg_instance), "create Vulkan instance")) return 0;
-
-#define VK_LOAD_I(n) hf_##n = (PFN_##n)hf_vkGetInstanceProcAddr(fg_instance, #n);
-    HF_VK_FUNCS(VK_LOAD_I)
-#undef VK_LOAD_I
-
-    if (!fg_vk_ok(overlay_surface(fg_instance, hf_vkGetInstanceProcAddr, &fg_surface), "create the Vulkan surface")) return 0;
-
-    uint32_t np = 8; VkPhysicalDevice physList[8];
-    if (!fg_vk_ok(hf_vkEnumeratePhysicalDevices(fg_instance, &np, physList), "enumerate GPUs")) return 0;
-    unsigned char glUuid[VK_UUID_SIZE] = {0};
-    hf_glGetUnsignedBytei_vEXT(GL_DEVICE_UUID_EXT, 0, glUuid);
-    for (uint32_t i = 0; i < np; i++) {
-        VkPhysicalDeviceIDProperties idp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
-        VkPhysicalDeviceProperties2 p2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &idp};
-        hf_vkGetPhysicalDeviceProperties2(physList[i], &p2);
-        if (p2.properties.vendorID == 0x10DE && !memcmp(idp.deviceUUID, glUuid, VK_UUID_SIZE)) {
-            fg_phys = physList[i];
-            FG_LOG("framegen: GPU %s (matched GL UUID)", p2.properties.deviceName);
-            break;
-        }
-    }
-    if (!fg_phys) { snprintf(fg_statusText, sizeof(fg_statusText), "No NVIDIA GPU matching GL context"); return 0; }
-
-    uint32_t nqf = 32; VkQueueFamilyProperties qf[32];
-    hf_vkGetPhysicalDeviceQueueFamilyProperties(fg_phys, &nqf, qf);
-    fg_queueFamily = UINT32_MAX;
-    uint32_t qCount = 1;
-    for (uint32_t i = 0; i < nqf; i++) {
-        VkBool32 sup = VK_FALSE;
-        hf_vkGetPhysicalDeviceSurfaceSupportKHR(fg_phys, i, fg_surface, &sup);
-        if (sup && (qf[i].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) == (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) {
-            fg_queueFamily = i;
-            qCount = qf[i].queueCount >= 2 ? 2 : 1;
-            break;
-        }
-    }
-    if (fg_queueFamily == UINT32_MAX) { snprintf(fg_statusText, sizeof(fg_statusText), "No graphics/present queue"); return 0; }
-    fg_sharedQueue = (qCount < 2);
-
-    uint32_t nAvail = 0;
-    hf_vkEnumerateDeviceExtensionProperties(fg_phys, NULL, &nAvail, NULL);
-    VkExtensionProperties *avail = (VkExtensionProperties *)calloc(nAvail, sizeof(*avail));
-    if (!avail) return 0;
-    hf_vkEnumerateDeviceExtensionProperties(fg_phys, NULL, &nAvail, avail);
-
-    const char *devExts[64];
-    uint32_t nDevExts = 0;
-    const char *reqDev[] = {
-        VK_KHR_SWAPCHAIN_EXTENSION_NAME,
-        VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME,
-        FG_MEMORY_EXTENSION,
-        VK_KHR_EXTERNAL_SEMAPHORE_EXTENSION_NAME,
-        FG_SEMAPHORE_EXTENSION,
-        "VK_NVX_binary_import",
-        "VK_NVX_image_view_handle",
-        "VK_KHR_push_descriptor",
-        VK_NV_LOW_LATENCY_2_EXTENSION_NAME,
-        VK_KHR_PRESENT_ID_EXTENSION_NAME
-    };
-    for (unsigned i = 0; i < sizeof(reqDev) / sizeof(*reqDev) && nDevExts < 64; i++) {
-        int ok = 0;
-        for (uint32_t j = 0; j < nAvail; j++) if (!strcmp(avail[j].extensionName, reqDev[i])) { ok = 1; break; }
-        if (ok && i == 9) fg_presentIds = 1;
-        if (ok) devExts[nDevExts++] = reqDev[i];
-        else if (i < 5) { free(avail); snprintf(fg_statusText, sizeof(fg_statusText), "Missing %s", reqDev[i]); return 0; }
-    }
-    for (unsigned i = 0; i < nNgxDev && nDevExts < 64; i++) {
-        int ok = 0, dup = 0;
-        for (uint32_t j = 0; j < nAvail; j++) if (!strcmp(avail[j].extensionName, ngxDevExts[i])) { ok = 1; break; }
-        for (uint32_t j = 0; j < nDevExts; j++) if (!strcmp(devExts[j], ngxDevExts[i])) { dup = 1; break; }
-        if (ok && !dup) devExts[nDevExts++] = ngxDevExts[i];
-    }
-    free(avail);
-
-    VkPhysicalDevicePresentIdFeaturesKHR ids = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR};
-    VkPhysicalDeviceVulkan13Features f13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, fg_presentIds ? &ids : NULL};
-    VkPhysicalDeviceVulkan12Features f12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &f13};
-    VkPhysicalDeviceVulkan11Features f11 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, &f12};
-    VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &f11};
-    hf_vkGetPhysicalDeviceFeatures2(fg_phys, &f2);
-    if (!ids.presentId) fg_presentIds = 0;
-    f2.features.robustBufferAccess = VK_FALSE;
-    f13.robustImageAccess = VK_FALSE;
-
-    float prios[2] = {1.0f, 1.0f};
-    VkDeviceQueueCreateInfo qci = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
-    qci.queueFamilyIndex = fg_queueFamily; qci.queueCount = qCount; qci.pQueuePriorities = prios;
-    VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &f2};
-    dci.queueCreateInfoCount = 1; dci.pQueueCreateInfos = &qci;
-    dci.enabledExtensionCount = nDevExts; dci.ppEnabledExtensionNames = devExts;
-    if (!fg_vk_ok(hf_vkCreateDevice(fg_phys, &dci, NULL, &fg_device), "create Vulkan device")) return 0;
-
-#define VK_LOAD_D(n) { PFN_vkVoidFunction fn = hf_vkGetDeviceProcAddr(fg_device, #n); if (fn) hf_##n = (PFN_##n)fn; }
-    HF_VK_FUNCS(VK_LOAD_D)
-#undef VK_LOAD_D
-
-    hf_vkGetDeviceQueue(fg_device, fg_queueFamily, 0, &fg_queue);
-    hf_vkGetDeviceQueue(fg_device, fg_queueFamily, qCount >= 2 ? 1 : 0, &fg_presentQueue);
-    hf_vkGetPhysicalDeviceMemoryProperties(fg_phys, &fg_memProps);
-
-    if (ngx) fg_ngx_start(runtimeDirectory);
-
-    // Command pools, fences, and semaphores.
-    VkCommandPoolCreateInfo pci = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
-    pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-    pci.queueFamilyIndex = fg_queueFamily;
-    if (!fg_vk_ok(hf_vkCreateCommandPool(fg_device, &pci, NULL, &fg_evalPool), "create eval pool") ||
-        !fg_vk_ok(hf_vkCreateCommandPool(fg_device, &pci, NULL, &fg_dispPool), "create display pool")) return 0;
-
-    VkCommandBufferAllocateInfo cai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-    cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; cai.commandBufferCount = 1;
-    for (int s = 0; s < FG_SETS; s++) {
-        cai.commandPool = fg_evalPool;
-        if (!fg_vk_ok(hf_vkAllocateCommandBuffers(fg_device, &cai, &fg_sets[s].evalCmd), "alloc eval cmd")) return 0;
-        VkFenceCreateInfo fci = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-        fci.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-        if (!fg_vk_ok(hf_vkCreateFence(fg_device, &fci, NULL, &fg_sets[s].evalFence), "create eval fence")) return 0;
-        VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-        if (!fg_vk_ok(hf_vkCreateSemaphore(fg_device, &sci, NULL, &fg_sets[s].readySem), "create ready sem")) return 0;
-    }
-    cai.commandPool = fg_dispPool;
-    if (!fg_vk_ok(hf_vkAllocateCommandBuffers(fg_device, &cai, &fg_dispCmd), "alloc disp cmd")) return 0;
-    VkFenceCreateInfo dfci = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-    dfci.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-    if (!fg_vk_ok(hf_vkCreateFence(fg_device, &dfci, NULL, &fg_dispFence), "create disp fence")) return 0;
-    VkSemaphoreCreateInfo asci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-    if (!fg_vk_ok(hf_vkCreateSemaphore(fg_device, &asci, NULL, &fg_acquireSem), "create acquire sem")) return 0;
-
-    if (hf_vkSetLatencySleepModeNV && hf_vkLatencySleepNV && hf_vkSetLatencyMarkerNV && hf_vkWaitSemaphores) {
-        VkSemaphoreTypeCreateInfo tci = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
-        tci.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
-        tci.initialValue = 0;
-        VkSemaphoreCreateInfo rsci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &tci};
-        if (hf_vkCreateSemaphore(fg_device, &rsci, NULL, &fg_reflexSem) == VK_SUCCESS) {
-            fg_reflexReady = 1;
-            FG_LOG("framegen: NVIDIA Reflex (VK_NV_low_latency2) ready");
-        }
-    }
-
-    if (!fg_shared_semaphore(&fg_glReady, &fg_glReadyName) ||
-        !fg_shared_semaphore(&fg_vkReady, &fg_vkReadyName) ||
-        !fg_create_pass()) return 0;
-
-    fg_ready = 1;
-    if (!fg_reflexReady && !fg_maxGenerated) {
-        snprintf(fg_statusText, sizeof(fg_statusText), "Neither Reflex nor frame generation on this machine");
-        fg_ready = 0;
-        return 0;
-    }
-    FG_LOG("framegen: ready, up to %dx, Reflex %s, frame numbers %s", fg_maxGenerated + 1, fg_reflexReady ? "yes" : "no",
-           fg_presentIds ? "yes" : "no");
-    return 1;
+    fg_ready = fg_start(getProc, runtimeDirectory);
+    if (fg_ready)
+        FG_LOG("framegen: ready, up to %dx, Reflex %s, frame numbers %s", fg_maxGenerated + 1, fg_reflexReady ? "yes" : "no",
+               fg_presentIds ? "yes" : "no");
+    return fg_ready;
 }
 
 static void fg_reflex_mode(void)
@@ -1162,7 +1213,7 @@ static int hf_configure(int renderWidth, int renderHeight, int outputWidth, int 
         }
     }
 
-    if (!fg_transition_all_general()) { fg_release_sized(); return 0; }
+    if (!fg_first_layout()) { fg_release_sized(); return 0; }
 
     fg_renderW = renderWidth; fg_renderH = renderHeight;
     fg_outputW = outputWidth; fg_outputH = outputHeight;
@@ -1177,6 +1228,49 @@ static int hf_configure(int renderWidth, int renderHeight, int outputWidth, int 
     return 1;
 }
 
+// Whatever would change or hide a picture on its way. The game's choice comes back after ours.
+static const GLenum fg_switches[] = {GL_FRAMEBUFFER_SRGB, GL_SCISSOR_TEST, GL_STENCIL_TEST, GL_DEPTH_TEST, GL_CULL_FACE, GL_BLEND};
+enum { FG_FOR_COPIES = 2, FG_FOR_DRAWING = sizeof fg_switches / sizeof *fg_switches };
+
+static unsigned fg_switch_off(int count) // returns which were on
+{
+    unsigned were = 0;
+    while (count--) {
+        if (!hf_glIsEnabled(fg_switches[count])) continue;
+        hf_glDisable(fg_switches[count]);
+        were |= 1u << count;
+    }
+    return were;
+}
+
+static void fg_switch_on(unsigned were)
+{
+    for (int i = 0; were >> i; i++)
+        if (were >> i & 1) hf_glEnable(fg_switches[i]);
+}
+
+static GLuint fg_bound(GLenum what)
+{
+    GLint name = 0;
+    hf_glGetIntegerv(what, &name);
+    return (GLuint)name;
+}
+
+static void fg_draw_pass(const float *scene, int hasHorizon)
+{
+    const GLuint program = fg_passProgram;
+    hf_glUseProgram(program);
+    hf_glUniform1i(hf_glGetUniformLocation(program, "sceneDepth"), 0);
+    hf_glUniform1i(hf_glGetUniformLocation(program, "horizon"), 1);
+    hf_glUniform1i(hf_glGetUniformLocation(program, "hasHorizon"), hasHorizon);
+    hf_glUniform1f(hf_glGetUniformLocation(program, "farPlane"), fg_camera.far);
+    hf_glUniform2f(hf_glGetUniformLocation(program, "projection"), scene[58], scene[62]);
+    hf_glUniformMatrix4fv(hf_glGetUniformLocation(program, "toPrevious"), 1, 0, fg_camera.toPrevious);
+    hf_glBindVertexArray(fg_passVao);
+    hf_glViewport(0, 0, fg_renderW, fg_renderH);
+    hf_glDrawArrays(GL_TRIANGLES, 0, 3);
+}
+
 static int hf_inputs(unsigned depth, unsigned horizon, const float *scene, const float *previous)
 {
     fg_inputsCaptured = 0;
@@ -1184,77 +1278,61 @@ static int hf_inputs(unsigned depth, unsigned horizon, const float *scene, const
     fg_camera_of(scene, previous, fg_renderW, fg_renderH);
     if (!fg_camera.valid) return 0;
     fg_reclaim();
-    enum { PROGRAM, ARRAY, UNIT, TARGET, STATES };
-    static const GLenum names[STATES] = {0x8b8d, 0x85b5, 0x84e0, 0x8ca6};
-    static const GLenum switches[] = {GL_BLEND, GL_DEPTH_TEST, GL_SCISSOR_TEST, GL_CULL_FACE, GL_STENCIL_TEST, 0x8db9};
-    enum { SWITCHES = sizeof switches / sizeof *switches };
-    GLint state[STATES], viewport[4], texture[2], sampler[2];
-    GLboolean on[SWITCHES], mask[4];
-    for (int i = 0; i < STATES; i++) hf_glGetIntegerv(names[i], &state[i]);
-    hf_glGetIntegerv(GL_VIEWPORT, viewport);
-    hf_glGetBooleanv(0x0c23, mask);
-    for (int i = 0; i < SWITCHES; i++)
-        if ((on[i] = hf_glIsEnabled(switches[i]))) hf_glDisable(switches[i]);
+
+    const GLuint program = fg_bound(0x8b8d), array = fg_bound(0x85b5), unit = fg_bound(0x84e0), target = fg_bound(GL_DRAW_FRAMEBUFFER_BINDING);
+    GLint area[4];
+    GLboolean colors[4];
+    hf_glGetIntegerv(GL_VIEWPORT, area);
+    hf_glGetBooleanv(0x0c23 /* GL_COLOR_WRITEMASK */, colors);
+    const unsigned were = fg_switch_off(FG_FOR_DRAWING);
+    struct { GLuint ours, texture, sampler; } units[2] = {{.ours = depth}, {.ours = horizon}};
     for (GLuint i = 0; i < 2; i++) {
         hf_glActiveTexture(0x84c0 + i);
-        hf_glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture[i]);
-        hf_glGetIntegerv(0x8919, &sampler[i]);
+        units[i].texture = fg_bound(GL_TEXTURE_BINDING_2D);
+        units[i].sampler = fg_bound(0x8919 /* GL_SAMPLER_BINDING */);
+        hf_glBindTexture(GL_TEXTURE_2D, units[i].ours);
         hf_glBindSampler(i, 0);
-        hf_glBindTexture(GL_TEXTURE_2D, i ? horizon : depth);
     }
-    static const GLenum targets[] = {0x8ce0, 0x8ce1};
-    hf_glBindFramebuffer(0x8ca9, fg_passFbo);
-    hf_glFramebufferTexture2D(0x8ca9, targets[0], GL_TEXTURE_2D, fg_images[FG_IMG_DEPTH].texture, 0);
-    hf_glFramebufferTexture2D(0x8ca9, targets[1], GL_TEXTURE_2D, fg_images[FG_IMG_MOTION].texture, 0);
-    hf_glDrawBuffers(2, targets);
+
+    const GLenum outputs[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT0 + 1};
+    hf_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fg_passFbo);
+    hf_glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, outputs[0], GL_TEXTURE_2D, fg_images[FG_IMG_DEPTH].texture, 0);
+    hf_glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, outputs[1], GL_TEXTURE_2D, fg_images[FG_IMG_MOTION].texture, 0);
+    hf_glDrawBuffers(2, outputs);
     hf_glColorMask(1, 1, 1, 1);
-    hf_glUseProgram(fg_passProgram);
-#define FG_UNIFORM(name) hf_glGetUniformLocation(fg_passProgram, name)
-    hf_glUniform1i(FG_UNIFORM("sceneDepth"), 0);
-    hf_glUniform1i(FG_UNIFORM("horizon"), 1);
-    hf_glUniform1i(FG_UNIFORM("hasHorizon"), horizon != 0);
-    hf_glUniform1f(FG_UNIFORM("farPlane"), fg_camera.far);
-    hf_glUniform2f(FG_UNIFORM("projection"), scene[58], scene[62]);
-    hf_glUniformMatrix4fv(FG_UNIFORM("toPrevious"), 1, 0, fg_camera.toPrevious);
-#undef FG_UNIFORM
-    hf_glBindVertexArray(fg_passVao);
-    hf_glViewport(0, 0, fg_renderW, fg_renderH);
-    hf_glDrawArrays(GL_TRIANGLES, 0, 3);
-    hf_glBindVertexArray((GLuint)state[ARRAY]);
-    hf_glUseProgram((GLuint)state[PROGRAM]);
-    hf_glBindFramebuffer(0x8ca9, (GLuint)state[TARGET]);
-    hf_glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
-    hf_glColorMask(mask[0], mask[1], mask[2], mask[3]);
+    fg_draw_pass(scene, horizon != 0);
+
     for (GLuint i = 0; i < 2; i++) {
         hf_glActiveTexture(0x84c0 + i);
-        hf_glBindTexture(GL_TEXTURE_2D, (GLuint)texture[i]);
-        hf_glBindSampler(i, (GLuint)sampler[i]);
+        hf_glBindSampler(i, units[i].sampler);
+        hf_glBindTexture(GL_TEXTURE_2D, units[i].texture);
     }
-    hf_glActiveTexture((GLenum)state[UNIT]);
-    for (int i = 0; i < SWITCHES; i++)
-        if (on[i]) hf_glEnable(switches[i]);
-    fg_inputsCaptured = 1;
+    hf_glActiveTexture(unit);
+    fg_switch_on(were);
+    hf_glColorMask(colors[0], colors[1], colors[2], colors[3]);
+    hf_glViewport(area[0], area[1], area[2], area[3]);
+    hf_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target);
+    hf_glBindVertexArray(array);
+    hf_glUseProgram(program);
     fg_hudCaptured = 0;
-    return 1;
+    return fg_inputsCaptured = 1;
 }
 
+// Copies what the game has drawn into its window so far.
 static void fg_capture_window(const FgImage *im)
 {
-    GLint oldRead = 0, oldDraw = 0, oldReadBuf = 0;
-    hf_glGetIntegerv(0x8caa, &oldRead); hf_glGetIntegerv(0x8ca6, &oldDraw);
-    hf_glBindFramebuffer(0x8ca8, 0);
-    hf_glGetIntegerv(GL_READ_BUFFER, &oldReadBuf);
+    const GLuint reads = fg_bound(GL_READ_FRAMEBUFFER_BINDING), draws = fg_bound(GL_DRAW_FRAMEBUFFER_BINDING);
+    const unsigned were = fg_switch_off(FG_FOR_COPIES);
+    hf_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fg_copyFbo);
+    hf_glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, im->texture, 0);
+    hf_glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    const GLenum buffer = fg_bound(GL_READ_BUFFER); // of the window, not of what was bound before
     hf_glReadBuffer(GL_BACK);
-    hf_glBindFramebuffer(0x8ca9, fg_copyFbo);
-    hf_glFramebufferTexture2D(0x8ca9, 0x8ce0, GL_TEXTURE_2D, im->texture, 0);
-    GLboolean sc = hf_glIsEnabled(GL_SCISSOR_TEST), sr = hf_glIsEnabled(0x8db9);
-    hf_glDisable(GL_SCISSOR_TEST); hf_glDisable(0x8db9);
-    hf_glBlitFramebuffer(0, 0, fg_outputW, fg_outputH, 0, 0, fg_outputW, fg_outputH, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-    if (sc) hf_glEnable(GL_SCISSOR_TEST);
-    if (sr) hf_glEnable(0x8db9);
-    hf_glBindFramebuffer(0x8ca9, (GLuint)oldDraw);
-    hf_glReadBuffer((GLenum)oldReadBuf);
-    hf_glBindFramebuffer(0x8ca8, (GLuint)oldRead);
+    hf_glBlitFramebuffer(0, 0, im->width, im->height, 0, 0, im->width, im->height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    hf_glReadBuffer(buffer);
+    hf_glBindFramebuffer(GL_READ_FRAMEBUFFER, reads);
+    hf_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draws);
+    fg_switch_on(were);
 }
 
 static int hf_hudless(void)
@@ -1271,6 +1349,111 @@ static void hf_render_begins(void)
     fg_rendering = 1;
     fg_reflex_marker(fg_reflexId, VK_LATENCY_MARKER_SIMULATION_END_NV);
     fg_reflex_marker(fg_reflexId, VK_LATENCY_MARKER_RENDERSUBMIT_START_NV);
+}
+
+typedef struct { const char *name; float value; } FgNumber;
+typedef struct { const char *name; int value; } FgChoice;
+typedef struct { const char *name; void *value; } FgAddress;
+#define FG_SET(call, list) \
+    for (unsigned i = 0; i < sizeof list / sizeof *list; i++) fg_calls(fg_params)->call(fg_params, list[i].name, list[i].value)
+
+// Made for one size and format, and released with all else that has that size.
+static int fg_make_generator(VkCommandBuffer commands)
+{
+    const struct { const char *name; unsigned value; } sizes[] = {
+        {NVSDK_NGX_DLSSG_Parameter_BackbufferFormat, fg_swapFormat},
+        {NVSDK_NGX_DLSSG_Parameter_Width, (unsigned)fg_outputW},
+        {NVSDK_NGX_DLSSG_Parameter_Height, (unsigned)fg_outputH},
+        {NVSDK_NGX_DLSSG_Parameter_InternalWidth, (unsigned)fg_renderW},
+        {NVSDK_NGX_DLSSG_Parameter_InternalHeight, (unsigned)fg_renderH},
+        {NVSDK_NGX_DLSSG_Parameter_DynamicResolution, 0},
+        {NVSDK_NGX_DLSSG_Parameter_UserInterfaceRecompositionEnabled, 0},
+        {NVSDK_NGX_Parameter_VisibilityNodeMask, 1}, // the first card of several that work as one
+        {NVSDK_NGX_Parameter_CreationNodeMask, 1}};
+    FG_SET(setUnsigned, sizes);
+    NVSDK_NGX_Result result = fg_ngxCreateFeature1(fg_device, commands, NVSDK_NGX_Feature_FrameGeneration, fg_params, &fg_feature);
+    if (!NVSDK_NGX_FAILED(result) && fg_feature) {
+        FG_LOG("framegen: generator made for %dx%d, drawn at %dx%d", fg_outputW, fg_outputH, fg_renderW, fg_renderH);
+        return 1;
+    }
+    fg_feature = NULL;
+    snprintf(fg_statusText, sizeof fg_statusText, "The generator does not start (0x%x)", (unsigned)result);
+    FG_LOG("framegen: %s", fg_statusText);
+    return 0;
+}
+
+// The pictures of the frame and the camera, as NVIDIA's nvsdk_ngx_params_dlssg.h describes them.
+static int fg_generate(VkCommandBuffer commands, FgSet *set, int count, int reset)
+{
+    NVSDK_NGX_Resource_VK picture = fg_ngx_image(&fg_images[FG_IMG_BACKBUFFER_TOP], false),
+                          bare = fg_ngx_image(&fg_images[FG_IMG_HUDLESS_TOP], false),
+                          depth = fg_ngx_image(&fg_images[FG_IMG_DEPTH], false),
+                          motion = fg_ngx_image(&fg_images[FG_IMG_MOTION], false);
+    const FgAddress addresses[] = {
+        {NVSDK_NGX_DLSSG_Parameter_Depth, &depth},
+        {NVSDK_NGX_DLSSG_Parameter_MVecs, &motion},
+        {NVSDK_NGX_DLSSG_Parameter_HUDLess, &bare},
+        {NVSDK_NGX_DLSSG_Parameter_Backbuffer, &picture},
+        {NVSDK_NGX_DLSSG_Parameter_ClipToPrevClip, fg_camera.clipToPrevious},
+        {NVSDK_NGX_DLSSG_Parameter_PrevClipToClip, fg_camera.previousToClip},
+        {NVSDK_NGX_DLSSG_Parameter_ClipToCameraView, fg_camera.clipToView},
+        {NVSDK_NGX_DLSSG_Parameter_CameraViewToClip, fg_camera.viewToClip},
+        {NVSDK_NGX_DLSSG_Parameter_ClipToLensClip, fg_camera.lens}};
+    FG_SET(setPointer, addresses);
+
+    const float *at = fg_camera.position, *right = fg_camera.axes, *up = right + 4, *back = right + 8;
+    const FgNumber numbers[] = {
+        {NVSDK_NGX_DLSSG_Parameter_CameraNear, fg_camera.near},
+        {NVSDK_NGX_DLSSG_Parameter_CameraFar, fg_camera.far},
+        {NVSDK_NGX_DLSSG_Parameter_CameraFOV, fg_camera.fov},
+        {NVSDK_NGX_DLSSG_Parameter_CameraAspectRatio, fg_camera.aspect},
+        {NVSDK_NGX_DLSSG_Parameter_CameraPosX, at[0]},
+        {NVSDK_NGX_DLSSG_Parameter_CameraPosY, at[1]},
+        {NVSDK_NGX_DLSSG_Parameter_CameraPosZ, at[2]},
+        {NVSDK_NGX_DLSSG_Parameter_CameraFwdX, -back[0]},
+        {NVSDK_NGX_DLSSG_Parameter_CameraFwdY, -back[1]},
+        {NVSDK_NGX_DLSSG_Parameter_CameraFwdZ, -back[2]},
+        {NVSDK_NGX_DLSSG_Parameter_CameraUpX, up[0]},
+        {NVSDK_NGX_DLSSG_Parameter_CameraUpY, up[1]},
+        {NVSDK_NGX_DLSSG_Parameter_CameraUpZ, up[2]},
+        {NVSDK_NGX_DLSSG_Parameter_CameraRightX, right[0]},
+        {NVSDK_NGX_DLSSG_Parameter_CameraRightY, right[1]},
+        {NVSDK_NGX_DLSSG_Parameter_CameraRightZ, right[2]},
+        {NVSDK_NGX_DLSSG_Parameter_CameraPinholeOffsetX, 0},
+        {NVSDK_NGX_DLSSG_Parameter_CameraPinholeOffsetY, 0},
+        {NVSDK_NGX_DLSSG_Parameter_JitterOffsetX, 0},
+        {NVSDK_NGX_DLSSG_Parameter_JitterOffsetY, 0},
+        {NVSDK_NGX_DLSSG_Parameter_MvecScaleX, 1}, // motion is in pixels already
+        {NVSDK_NGX_DLSSG_Parameter_MvecScaleY, 1},
+        {NVSDK_NGX_DLSSG_Parameter_MvecInvalidValue, FLT_MAX}}; // none is
+    FG_SET(setFloat, numbers);
+
+    const FgChoice choices[] = {
+        {NVSDK_NGX_DLSSG_Parameter_Reset, reset != 0},
+        {NVSDK_NGX_DLSSG_Parameter_CameraMotionIncluded, 1},
+        {NVSDK_NGX_DLSSG_Parameter_MvecDilated, 0},
+        {NVSDK_NGX_DLSSG_Parameter_DepthInverted, 0},
+        {NVSDK_NGX_DLSSG_Parameter_OrthoProjection, 0},
+        {NVSDK_NGX_DLSSG_Parameter_ColorBuffersHDR, 0},
+        {NVSDK_NGX_DLSSG_Parameter_NotRenderingGameFrames, 0},
+        {NVSDK_NGX_DLSSG_Parameter_MenuDetectionEnabled, 0},
+        {NVSDK_NGX_DLSSG_Parameter_AutomodeOverrideReset, 0}};
+    FG_SET(setInt, choices);
+
+    const struct FgParameterCalls *calls = fg_calls(fg_params);
+    calls->setLong(fg_params, NVSDK_NGX_DLSSG_Parameter_BackbufferFrameID, fg_sequence + 1);
+    calls->setUnsigned(fg_params, NVSDK_NGX_DLSSG_Parameter_MultiFrameCount, (unsigned)count);
+    for (int i = 0; i < count; i++) {
+        NVSDK_NGX_Resource_VK between = fg_ngx_image(&set->interp[i], true);
+        calls->setPointer(fg_params, NVSDK_NGX_DLSSG_Parameter_OutputInterpolated, &between);
+        calls->setUnsigned(fg_params, NVSDK_NGX_DLSSG_Parameter_MultiFrameIndex, (unsigned)i + 1);
+        NVSDK_NGX_Result result = fg_ngxEvaluateFeature(commands, fg_feature, fg_params, NULL);
+        if (!NVSDK_NGX_FAILED(result)) continue;
+        static int told;
+        if (told++ < 5) FG_LOG("framegen: picture %d of %d is not generated (0x%x)", i + 1, count, (unsigned)result);
+        return 0;
+    }
+    return 1;
 }
 
 static int hf_present(int reset)
@@ -1297,151 +1480,43 @@ static int hf_present(int reset)
     fg_gl_signal(fg_glReadyName, 0);
     hf_glFlush();
 
-    hf_vkWaitForFences(fg_device, 1, &set->evalFence, VK_TRUE, UINT64_MAX);
-    hf_vkResetFences(fg_device, 1, &set->evalFence);
-    hf_vkResetCommandBuffer(set->evalCmd, 0);
     VkCommandBuffer cb = set->evalCmd;
-    VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    hf_vkBeginCommandBuffer(cb, &bi);
-
+    hf_vkWaitForFences(fg_device, 1, &set->evalFence, VK_TRUE, UINT64_MAX);
+    fg_record(cb, set->evalFence);
     FgImage *shared[FG_IMG_COUNT];
     int sharedCount = fg_shared_images(shared);
-    for (int i = 0; i < sharedCount; i++)
-        fg_barrier(cb, shared[i]->image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_EXTERNAL, fg_queueFamily);
+    for (int i = 0; i < sharedCount; i++) fg_give(cb, shared[i]->image, 0);
 
-    // Flip OpenGL bottom-up color & HUD-less to Vulkan top-down, and snapshot real frame for display thread.
-    fg_flip_blit(cb, fg_images[FG_IMG_BACKBUFFER].image, fg_images[FG_IMG_BACKBUFFER_TOP].image, fg_outputW, fg_outputH);
-    if (wantCount) fg_flip_blit(cb, fg_images[FG_IMG_HUDLESS].image, fg_images[FG_IMG_HUDLESS_TOP].image, fg_outputW, fg_outputH);
-    fg_barrier(cb, fg_images[FG_IMG_BACKBUFFER_TOP].image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED);
-    if (wantCount) fg_barrier(cb, fg_images[FG_IMG_HUDLESS_TOP].image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED);
-    fg_copy_img(cb, fg_images[FG_IMG_BACKBUFFER_TOP].image, set->real.image, fg_outputW, fg_outputH);
-
-    // Lazily create the NGX DLSS-G feature for current sizes/format.
-    if (wantCount && (!fg_feature || fg_featW != fg_outputW || fg_featH != fg_outputH ||
-        fg_featRW != fg_renderW || fg_featRH != fg_renderH || fg_featFmt != fg_swapFormat)) {
-        if (fg_feature) {
-            pthread_mutex_lock(&fg_queueMu);
-            hf_vkDeviceWaitIdle(fg_device);
-            pthread_mutex_unlock(&fg_queueMu);
-            fg_ngxReleaseFeature(fg_feature);
-            fg_feature = NULL;
-        }
-        fg_ngx_set_ui(fg_params, NVSDK_NGX_Parameter_CreationNodeMask, 1);
-        fg_ngx_set_ui(fg_params, NVSDK_NGX_Parameter_VisibilityNodeMask, 1);
-        fg_ngx_set_ui(fg_params, NVSDK_NGX_DLSSG_Parameter_Width, (unsigned)fg_outputW);
-        fg_ngx_set_ui(fg_params, NVSDK_NGX_DLSSG_Parameter_Height, (unsigned)fg_outputH);
-        fg_ngx_set_ui(fg_params, NVSDK_NGX_DLSSG_Parameter_InternalWidth, (unsigned)fg_renderW);
-        fg_ngx_set_ui(fg_params, NVSDK_NGX_DLSSG_Parameter_InternalHeight, (unsigned)fg_renderH);
-        fg_ngx_set_ui(fg_params, NVSDK_NGX_DLSSG_Parameter_BackbufferFormat, (unsigned)fg_swapFormat);
-        fg_ngx_set_ui(fg_params, NVSDK_NGX_DLSSG_Parameter_DynamicResolution, 0);
-        fg_ngx_set_ui(fg_params, NVSDK_NGX_DLSSG_Parameter_UserInterfaceRecompositionEnabled, 0);
-        NVSDK_NGX_Result cr = fg_ngxCreateFeature1(fg_device, cb, NVSDK_NGX_Feature_FrameGeneration, fg_params, &fg_feature);
-        if (NVSDK_NGX_FAILED(cr) || !fg_feature) {
-            fg_feature = NULL;
-            snprintf(fg_statusText, sizeof(fg_statusText), "The generator does not start (0x%x)", (unsigned)cr);
-            FG_LOG("framegen: %s", fg_statusText);
-            wantCount = 0;
-        } else {
-            fg_featW = fg_outputW; fg_featH = fg_outputH;
-            fg_featRW = fg_renderW; fg_featRH = fg_renderH;
-            fg_featFmt = fg_swapFormat;
-            reset = 1;
-            FG_LOG("framegen: NGX DLSS-G feature created %dx%d (internal %dx%d)", fg_outputW, fg_outputH, fg_renderW, fg_renderH);
-        }
+    const VkImage picture = fg_images[FG_IMG_BACKBUFFER_TOP].image, bare = fg_images[FG_IMG_HUDLESS_TOP].image;
+    fg_copy_flipped(cb, fg_images[FG_IMG_BACKBUFFER].image, picture);
+    fg_written(cb, picture);
+    if (wantCount) {
+        fg_copy_flipped(cb, fg_images[FG_IMG_HUDLESS].image, bare);
+        fg_written(cb, bare);
     }
+    fg_copy(cb, picture, set->real.image); // for the thread that shows it
 
-    int actualGenerated = 0;
-    if (fg_feature && wantCount > 0) {
-        NVSDK_NGX_Resource_VK backRes = fg_ngx_res(&fg_images[FG_IMG_BACKBUFFER_TOP], false);
-        NVSDK_NGX_Resource_VK hudRes = fg_ngx_res(&fg_images[FG_IMG_HUDLESS_TOP], false);
-        NVSDK_NGX_Resource_VK depthRes = fg_ngx_res(&fg_images[FG_IMG_DEPTH], false);
-        NVSDK_NGX_Resource_VK mvecRes = fg_ngx_res(&fg_images[FG_IMG_MOTION], false);
-
-        fg_ngx_set_ptr(fg_params, NVSDK_NGX_DLSSG_Parameter_Backbuffer, &backRes);
-        fg_ngx_set_ptr(fg_params, NVSDK_NGX_DLSSG_Parameter_HUDLess, &hudRes);
-        fg_ngx_set_ptr(fg_params, NVSDK_NGX_DLSSG_Parameter_Depth, &depthRes);
-        fg_ngx_set_ptr(fg_params, NVSDK_NGX_DLSSG_Parameter_MVecs, &mvecRes);
-
-        fg_ngx_set_ptr(fg_params, NVSDK_NGX_DLSSG_Parameter_CameraViewToClip, fg_camera.viewToClip);
-        fg_ngx_set_ptr(fg_params, NVSDK_NGX_DLSSG_Parameter_ClipToCameraView, fg_camera.clipToView);
-        fg_ngx_set_ptr(fg_params, NVSDK_NGX_DLSSG_Parameter_ClipToLensClip, fg_camera.lens);
-        fg_ngx_set_ptr(fg_params, NVSDK_NGX_DLSSG_Parameter_ClipToPrevClip, fg_camera.clipToPrevious);
-        fg_ngx_set_ptr(fg_params, NVSDK_NGX_DLSSG_Parameter_PrevClipToClip, fg_camera.previousToClip);
-
-        fg_ngx_set_f(fg_params, NVSDK_NGX_DLSSG_Parameter_JitterOffsetX, 0.0f);
-        fg_ngx_set_f(fg_params, NVSDK_NGX_DLSSG_Parameter_JitterOffsetY, 0.0f);
-        // Direct NGX DLSS-G uses pixel-space motion vectors (scale 1.0, unlike Streamline's 1/res).
-        fg_ngx_set_f(fg_params, NVSDK_NGX_DLSSG_Parameter_MvecScaleX, 1.0f);
-        fg_ngx_set_f(fg_params, NVSDK_NGX_DLSSG_Parameter_MvecScaleY, 1.0f);
-        fg_ngx_set_f(fg_params, NVSDK_NGX_DLSSG_Parameter_CameraPinholeOffsetX, 0.0f);
-        fg_ngx_set_f(fg_params, NVSDK_NGX_DLSSG_Parameter_CameraPinholeOffsetY, 0.0f);
-        fg_ngx_set_f(fg_params, NVSDK_NGX_DLSSG_Parameter_CameraPosX, fg_camera.position[0]);
-        fg_ngx_set_f(fg_params, NVSDK_NGX_DLSSG_Parameter_CameraPosY, fg_camera.position[1]);
-        fg_ngx_set_f(fg_params, NVSDK_NGX_DLSSG_Parameter_CameraPosZ, fg_camera.position[2]);
-        fg_ngx_set_f(fg_params, NVSDK_NGX_DLSSG_Parameter_CameraRightX, fg_camera.axes[0]);
-        fg_ngx_set_f(fg_params, NVSDK_NGX_DLSSG_Parameter_CameraRightY, fg_camera.axes[1]);
-        fg_ngx_set_f(fg_params, NVSDK_NGX_DLSSG_Parameter_CameraRightZ, fg_camera.axes[2]);
-        fg_ngx_set_f(fg_params, NVSDK_NGX_DLSSG_Parameter_CameraUpX, fg_camera.axes[4]);
-        fg_ngx_set_f(fg_params, NVSDK_NGX_DLSSG_Parameter_CameraUpY, fg_camera.axes[5]);
-        fg_ngx_set_f(fg_params, NVSDK_NGX_DLSSG_Parameter_CameraUpZ, fg_camera.axes[6]);
-        fg_ngx_set_f(fg_params, NVSDK_NGX_DLSSG_Parameter_CameraFwdX, -fg_camera.axes[8]);
-        fg_ngx_set_f(fg_params, NVSDK_NGX_DLSSG_Parameter_CameraFwdY, -fg_camera.axes[9]);
-        fg_ngx_set_f(fg_params, NVSDK_NGX_DLSSG_Parameter_CameraFwdZ, -fg_camera.axes[10]);
-        fg_ngx_set_f(fg_params, NVSDK_NGX_DLSSG_Parameter_CameraNear, fg_camera.near);
-        fg_ngx_set_f(fg_params, NVSDK_NGX_DLSSG_Parameter_CameraFar, fg_camera.far);
-        fg_ngx_set_f(fg_params, NVSDK_NGX_DLSSG_Parameter_CameraFOV, fg_camera.fov);
-        fg_ngx_set_f(fg_params, NVSDK_NGX_DLSSG_Parameter_CameraAspectRatio, fg_camera.aspect);
-        fg_ngx_set_i(fg_params, NVSDK_NGX_DLSSG_Parameter_ColorBuffersHDR, 0);
-        fg_ngx_set_i(fg_params, NVSDK_NGX_DLSSG_Parameter_DepthInverted, 0);
-        fg_ngx_set_i(fg_params, NVSDK_NGX_DLSSG_Parameter_CameraMotionIncluded, 1);
-        fg_ngx_set_i(fg_params, NVSDK_NGX_DLSSG_Parameter_Reset, reset ? 1 : 0);
-        fg_ngx_set_i(fg_params, NVSDK_NGX_DLSSG_Parameter_AutomodeOverrideReset, 0);
-        fg_ngx_set_i(fg_params, NVSDK_NGX_DLSSG_Parameter_NotRenderingGameFrames, 0);
-        fg_ngx_set_i(fg_params, NVSDK_NGX_DLSSG_Parameter_OrthoProjection, 0);
-        fg_ngx_set_f(fg_params, NVSDK_NGX_DLSSG_Parameter_MvecInvalidValue, FLT_MAX);
-        fg_ngx_set_i(fg_params, NVSDK_NGX_DLSSG_Parameter_MvecDilated, 0);
-        fg_ngx_set_i(fg_params, NVSDK_NGX_DLSSG_Parameter_MenuDetectionEnabled, 0);
-        fg_ngx_set_ui(fg_params, NVSDK_NGX_DLSSG_Parameter_MultiFrameCount, (unsigned)wantCount);
-        fg_ngx_set_ull(fg_params, NVSDK_NGX_DLSSG_Parameter_BackbufferFrameID, fg_sequence + 1);
-
-        int evalOk = 1;
-        for (int k = 1; k <= wantCount; k++) {
-            NVSDK_NGX_Resource_VK outRes = fg_ngx_res(&set->interp[k - 1], true);
-            fg_ngx_set_ptr(fg_params, NVSDK_NGX_DLSSG_Parameter_OutputInterpolated, &outRes);
-            fg_ngx_set_ui(fg_params, NVSDK_NGX_DLSSG_Parameter_MultiFrameIndex, (unsigned)k);
-            NVSDK_NGX_Result er = fg_ngxEvaluateFeature(cb, fg_feature, fg_params, NULL);
-            if (NVSDK_NGX_FAILED(er)) {
-                static int errLogCount = 0;
-                if (errLogCount++ < 5) FG_LOG("framegen: NGX evaluate %d/%d failed (0x%x)", k, wantCount, (unsigned)er);
-                evalOk = 0;
-                break;
-            }
-        }
-        // First frame after reset only primes DLSS-G's internal history; present real frame only.
-        if (evalOk && !reset) actualGenerated = wantCount;
-        for (int k = 0; k < actualGenerated; k++)
-            fg_barrier(cb, set->interp[k].image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED);
+    if (wantCount && !fg_feature) {
+        reset = 1;
+        if (!fg_make_generator(cb)) wantCount = 0;
     }
+    // The first pictures after a reset only give the generator something to start from.
+    int actualGenerated = wantCount && fg_generate(cb, set, wantCount, reset) && !reset ? wantCount : 0;
+    for (int k = 0; k < actualGenerated; k++) fg_written(cb, set->interp[k].image);
 
-    for (int i = 0; i < sharedCount; i++)
-        fg_barrier(cb, shared[i]->image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, fg_queueFamily, VK_QUEUE_FAMILY_EXTERNAL);
+    for (int i = 0; i < sharedCount; i++) fg_give(cb, shared[i]->image, 1);
     hf_vkEndCommandBuffer(cb);
 
-    VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
-    VkSemaphore sigSems[2] = {fg_vkReady, set->readySem};
-    VkLatencySubmissionPresentIdNV latSub = {VK_STRUCTURE_TYPE_LATENCY_SUBMISSION_PRESENT_ID_NV};
-    latSub.presentID = reflexId;
-    VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, fg_reflexReady ? &latSub : NULL};
-    si.waitSemaphoreCount = 1; si.pWaitSemaphores = &fg_glReady; si.pWaitDstStageMask = &waitStage;
-    si.commandBufferCount = 1; si.pCommandBuffers = &cb;
-    si.signalSemaphoreCount = 2; si.pSignalSemaphores = sigSems;
-
-    if (fg_sharedQueue) pthread_mutex_lock(&fg_queueMu);
-    VkResult sr = hf_vkQueueSubmit(fg_queue, 1, &si, set->evalFence);
-    if (fg_sharedQueue) pthread_mutex_unlock(&fg_queueMu);
+    const VkPipelineStageFlags everything = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    const VkSemaphore done[] = {fg_vkReady, set->readySem}; // for OpenGL, and for the thread that shows it
+    const VkLatencySubmissionPresentIdNV number = {.sType = VK_STRUCTURE_TYPE_LATENCY_SUBMISSION_PRESENT_ID_NV, .presentID = reflexId};
+    const VkSubmitInfo work = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .pNext = fg_reflexReady ? &number : NULL,
+                               .pCommandBuffers = &cb, .commandBufferCount = 1,
+                               .pSignalSemaphores = done, .signalSemaphoreCount = 2,
+                               .pWaitSemaphores = &fg_glReady, .waitSemaphoreCount = 1, .pWaitDstStageMask = &everything};
+    VkResult sent = fg_submit(&work, set->evalFence);
     fg_reflex_marker(reflexId, VK_LATENCY_MARKER_RENDERSUBMIT_END_NV);
-    if (!fg_vk_ok(sr, "submit FG evaluate")) return 0;
+    if (!fg_vk_ok(sent, "submit FG evaluate")) return 0;
 
     int64_t nowNs = fg_now_ns();
     if (fg_lastSubmitNs > 0) {
