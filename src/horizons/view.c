@@ -182,7 +182,7 @@ void view_choose(const float *scene, int height, int nativeRadius, int farRadius
     view.base = (int)(fmaxf(128, fminf(320, (float)height * 0.22f)) * (float)looks->detail / 100);
     static double last;
     double now = seconds();
-    view.turn = looks->smooth ? (float)(now - last) / MELT : 1;
+    view.turn = looks->smooth ? (float)fmin(now - last, 0.1) / MELT : 1; // a slow picture does not skip it
     last = now;
     view.choice++;
     view.all = all;
