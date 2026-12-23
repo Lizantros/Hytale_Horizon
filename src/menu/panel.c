@@ -110,6 +110,9 @@ static void draw_foot(const MenuFacts *facts)
         color = AMBER_INK;
     }
     write_line(text, x, FOOT + 126, w, 13.5, 600, color, LEFT_OF);
+    if (menu.page != PAGE_TERRAIN || facts->cost < 0) return;
+    snprintf(text, sizeof text, french() ? "Carte graphique : %.2f ms par image" : "Graphics card: %.2f ms per frame", facts->cost);
+    write_line(text, x + w / 2, FOOT + 126, w / 2, 13.5, 600, INK, RIGHT_OF);
 }
 
 void draw_menu(const MenuFacts *facts)

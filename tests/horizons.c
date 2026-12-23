@@ -335,6 +335,14 @@ int main(int argc, char **argv)
     printf("from above: %d chunks by the game cover %d pixels, %d gaps around them\n", inside, native, gaps);
     assert(native > 100 && gaps == 0);
 
+    // What it costs the graphics card is known, without waiting for it.
+    for (int i = 0; i < 500 && hz_cost() < 0; i++)
+        render(), usleep(1000);
+    printf("%.2f ms of the graphics card for each picture\n", hz_cost());
+    GLint bits = 0;
+    gl.GetQueryiv(GL_TIMESTAMP, GL_QUERY_COUNTER_BITS, &bits);
+    assert(!bits == (hz_cost() < 0) && !error());
+
     // The game's state survives.
     gl.Enable(GL_CULL_FACE);
     gl.Enablei(GL_SCISSOR_TEST, 0);

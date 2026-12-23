@@ -11,7 +11,7 @@
 
 typedef union { Event event; char room[128]; } Any;
 static double now = 1;
-static MenuFacts facts = {.fps = 72, .low = 58, .ms = 13.9f, .shown = 2, .generated = 5, .reflex = 1, .status = "Reflex + DLSS",
+static MenuFacts facts = {.fps = 72, .low = 58, .ms = 13.9f, .shown = 2, .generated = 5, .reflex = 1, .status = "Reflex + DLSS", .cost = 0.84f,
                           .world = "solo-Mon_monde-default-1a2b3c4d"};
 
 static int key(int code, int down)

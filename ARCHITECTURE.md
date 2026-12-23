@@ -40,6 +40,7 @@ struct, and its header says what others may do with it.
 | `voxels.c`, `lakes.c` | meshes to surfels, eight nodes to a coarser one, water that was lost; no OpenGL | worker |
 | `view.c`, `native.c`, `reach.c` | what to draw: finer nearby, nothing where the game draws | render |
 | `pool.c`, `renderer.c`, `gpu.c` | surfels on the GPU, and the picture of them | render |
+| `timer.c` | what that picture costs the graphics card, for the menu and the log | render |
 | `compare.c`, `visit.c`, `place.c` | the compare view; opening the folder of the world; where the player is | render |
 
 A *node* is a cube of 32³ voxels. At level 0 it is a chunk of the game, and each level doubles the size
