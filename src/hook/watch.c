@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include "core/clock.h"
 #include "core/files.h"
 #include "core/settings.h"
 #include "hook/driver.h"
@@ -45,6 +46,8 @@ static GLuint picture, storage;
 static GLuint whole, wholeStorage; // the window with a single sample for each pixel, when it has several
 static int samples, wholeWidth, wholeHeight, asked[2]; // asked: by the game, for the window
 static int lines, looked, missed, black, flashes, slow, failed;
+static double spent, spentMost, spentNow, ownAll, swapAll; // seconds of the checks; milliseconds of the mod and of the swap
+static int swaps;
 static int dark[2], darkSince[2], lit[2]; // the game's picture, the final one
 static unsigned char cells[3][CELLS];
 static int cellsFrame[3];
@@ -215,20 +218,31 @@ static void look(int width, int height, int half)
     if (srgb) r_glEnable(GL_FRAMEBUFFER_SRGB);
 }
 
-void watch_game(int width, int height)
+static void look_at_game(int width, int height)
 {
-    taken = -1;
-    if (!setting[SET_CHECK] || !setup()) return;
+    if (!setup()) return;
     collect();
-    if (width <= 0 || height <= 0) return;
+    if (setting[SET_CHECK] < 2 || width <= 0 || height <= 0) return;
     if (waiting == SLOTS) { missed++; return; }
     taken = at;
     look(width, height, 0);
 }
 
+void watch_game(int width, int height)
+{
+    taken = -1;
+    if (!setting[SET_CHECK]) return;
+    double from = seconds();
+    look_at_game(width, height);
+    spentNow = seconds() - from;
+}
+
 void watch_final(int width, int height)
 {
-    if (setting[SET_CHECK] && taken >= 0) look(width, height, 1);
+    if (!setting[SET_CHECK] || taken < 0) return;
+    double from = seconds();
+    look(width, height, 1);
+    spentNow += seconds() - from;
 }
 
 // ---- What the mod leaves behind
@@ -263,7 +277,7 @@ static void read_state(GLint *out)
 
 void watch_state_before(void)
 {
-    compared = setting[SET_CHECK] && state > 0 && (frame < 100 || frame % 60 == 0);
+    compared = setting[SET_CHECK] && state > 0 && (frame < 100 || frame % 600 == 0);
     if (compared) read_state(before);
 }
 
@@ -379,6 +393,15 @@ static void look_at_window(void *window)
     strcpy(known, text);
 }
 
+static void look_for_error(void)
+{
+    unsigned error = state > 0 ? w_GetError() : 0;
+    char text[64];
+    if (!error) return;
+    snprintf(text, sizeof text, "OpenGL error %x", error);
+    note(text, frame);
+}
+
 void watch_swapped(void *window, int ok, double began, double handed, double done, int scene, int terrain, int menu)
 {
     static double last;
@@ -400,20 +423,21 @@ void watch_swapped(void *window, int ok, double began, double handed, double don
         snprintf(text, sizeof text, "the swap failed: %.200s", why ? why() : "?");
         note(text, frame);
     }
-    if (state > 0) {
-        unsigned error = w_GetError();
-        if (error) {
-            char text[64];
-            snprintf(text, sizeof text, "OpenGL error %x", error);
-            note(text, frame);
-        }
-    }
+    double from = seconds();
+    if (setting[SET_CHECK] > 1) look_for_error();
+    spentNow += seconds() - from;
+    spent += spentNow;
+    spentMost = fmax(spentMost, spentNow);
+    ownAll += f->own;
+    swapAll += f->swap;
+    swaps++;
     if (frame % 240 == 1) look_at_window(window);
 }
 
 void watch_report(void)
 {
     if (!setting[SET_CHECK]) return;
+    look_for_error(); // it stays until somebody asks
     GLint card[3] = {0}; // free now, times something had to leave the card, how much in all
     static int nvidia = -1;
     if (nvidia < 0) {
@@ -425,5 +449,10 @@ void watch_report(void)
     log_line("check: %d pictures looked at, %d not; turned black %d times, black in part %d; %d long frames, %d swaps failed; "
              "terrain %.0f ms in all; graphics memory free %d MB, moved out %d times, %d MB",
              looked, missed, black, flashes, slow, failed, hz_spent() * 1000, card[0] >> 10, card[1], card[2] >> 10);
+    if (swaps)
+        log_line("check: for each frame the checks took %.2f ms, %.2f at most; the mod at the swap %.2f ms with them, the swap %.2f ms",
+                 spent * 1000 / swaps, spentMost * 1000, ownAll / swaps, swapAll / swaps);
+    spent = spentMost = ownAll = swapAll = 0;
+    swaps = 0;
     looked = missed = black = flashes = slow = failed = 0;
 }

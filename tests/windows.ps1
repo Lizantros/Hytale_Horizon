@@ -75,6 +75,7 @@ try {
             [IO.File]::WriteAllBytes($old, [byte[]](@(0x56485541, 1, $record, 0) | ForEach-Object { [BitConverter]::GetBytes([int]$_) }))
         }
         $env:BLACK = '1'
+        [IO.File]::WriteAllText("$client\.horizon\settings.txt", "check = 2`n")
         $env:HORIZON_GL41 = if ($way -eq 'gl41') { '1' } else { $null }
         $game = Start-Process .\HytaleClient.exe -PassThru -NoNewWindow -RedirectStandardOutput "$Out\$way.txt" -RedirectStandardError "$Out\$way-errors.txt" `
             -ArgumentList 'SDL3.dll', '20', '--user-dir', "`"$(Join-Path $stage 'UserData')`""
@@ -97,6 +98,7 @@ try {
     $env:NO_MENU = '1'
     # A window with several samples for each pixel is looked at all the same.
     $env:SAMPLES = $env:BLACK = '1'
+    [IO.File]::WriteAllText("$client\.horizon\settings.txt", "check = 2`n")
     $game = Start-Process .\HytaleClient.exe -PassThru -NoNewWindow -RedirectStandardOutput "$Out\samples.txt" -ArgumentList 'SDL3.dll', '20', '--user-dir', "`"$(Join-Path $stage 'UserData')`""
     $null = $game.Handle
     if (-not $game.WaitForExit(180000)) { $game.Kill(); throw 'FAIL: samples hangs' }
@@ -106,8 +108,8 @@ try {
     $text = Get-Content "$Out\samples.log" -Raw
     Check ($text -match 'the window has 4 samples, looking at pictures: yes' -and $text -match 'asked for a window with 4 samples') 'samples are in the log'
     Check ($text -match "the game's picture is back after 10 black frames" -and $text -notmatch 'check: .*OpenGL error') 'black pictures with samples'
-    foreach ($switch in 'hook', 'shaders', 'overlay', 'check', 'seams') {
-        $value = if ($switch -eq 'seams') { 2 } else { 0 }
+    foreach ($one in 'hook 0', 'shaders 0', 'overlay 0', 'check 0', 'check 1', 'check 2', 'seams 2') {
+        $switch, $value = $one -split ' '
         [IO.File]::WriteAllText("$client\.horizon\settings.txt", "$switch = $value`n")
         $game = Start-Process .\HytaleClient.exe -PassThru -NoNewWindow -RedirectStandardOutput "$Out\$switch.txt" -ArgumentList 'SDL3.dll', '6', '--user-dir', "`"$(Join-Path $stage 'UserData')`""
         $null = $game.Handle
@@ -117,6 +119,7 @@ try {
         # The stand-in wants the menu and distant terrain, and says FAIL without them. It must get to its end.
         Check ((Get-Content "$Out\$switch.txt" -Raw) -match '\d+ frames, .* GL error 0\b') "$switch = $value"
         Check ((Get-Content "$Out\$switch.log" -Raw) -match "setting: $switch = $value") "$switch = $value is in the log"
+        if ($one -eq 'check 1') { Check ((Get-Content "$Out\$switch.log" -Raw) -notmatch 'check: [1-9]\d* pictures looked at|OpenGL error') 'pictures are left alone unless asked for' }
         if ($switch -eq 'seams') { Check ((Get-Content "$Out\$switch.log" -Raw) -match 'block textures are read without') 'block shader changed' }
     }
     $env:NO_MENU = $null

@@ -1,5 +1,7 @@
 // Finds out what a player means by a flicker: whether a picture was already black when it was handed
-// over, or was lost on its way to the screen. Everything goes to the log. `check = 0` turns it off.
+// over, or was lost on its way to the screen. Everything goes to the log.
+// `check = 0` turns it off. 1 only times the swaps, as asking OpenGL in every frame can make the game
+// wait for its driver. 2 looks at every picture, which costs frames.
 #pragma once
 
 void watch_game(int width, int height);  // the frame as the game leaves it

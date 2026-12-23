@@ -83,7 +83,7 @@ static void before_draw(GLsizei count, GLenum type, const void *indices, int ele
             r_glGetIntegeri_v(GL_TEXTURE_BINDING_2D_ARRAY, (GLuint)p->textureUnit, &atlas);
             if (atlas) {
                 atlasFrame = frame;
-                if (frame % 30 == 0) watch_texture(p->textureUnit);
+                if (frame == 30 || frame % 600 == 0) watch_texture(p->textureUnit);
             }
         }
         if (atlas || atlasFrame == frame)
