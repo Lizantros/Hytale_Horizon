@@ -661,10 +661,10 @@ int main(int argc, char **argv)
     // The session slot starts empty every time.
     clear(depth, W, H, GL_RED, GL_FLOAT, &one);
     hz_select(1);
-    for (int i = 0; i < 60; i++) {
+    for (int i = 0; i < 400; i++) { // nothing is recorded before the last world is saved
         chunk(0, 0, 1, -9, 0);
         render();
-        usleep(1000);
+        usleep(2000);
     }
     settle();
     assert(count_pixels() > 0);
