@@ -62,4 +62,10 @@ HzDisk hz_disk(void);
 unsigned hz_visit(void); // tells one stay in a world from the next; 0 while no world is open
 int hz_clear(void);      // deletes the terrain of the open world, which then starts anew; 0 when none is open
 double hz_spent(void); // seconds of the game's thread for terrain since the start
+// A light that is not part of the terrain and stands still, at a place in the world. Each color reaches as
+// many blocks as it is strong, times 10. The list holds for the open world, until the next one.
+typedef struct {
+    float at[3], light[3];
+} HzLamp;
+void hz_lamps(const HzLamp *lamps, int count);
 void hz_leave(void); // the game ends: waits until the terrain is saved

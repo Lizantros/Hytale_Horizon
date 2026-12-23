@@ -124,6 +124,12 @@ void visit_start(void) { restart(NULL, 0); }
 
 unsigned hz_visit(void) { return hz.available == 1 && hz.started && !hz.closing ? place.visit + 1 : 0; }
 
+void hz_lamps(const HzLamp *lamps, int count)
+{
+    if (hz_visit())
+        hw_lamps(lamps, count);
+}
+
 int hz_clear(void)
 {
     if (!hz_visit())

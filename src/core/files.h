@@ -5,3 +5,4 @@
 
 const char *mod_directory(void);                 // Client/.horizon
 char *read_file(const char *name, size_t *size); // of .horizon/files; the caller frees it
+char *read_pack(const char *name);               // of .horizon/shaderpack, the player's own; NULL without one

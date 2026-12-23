@@ -34,6 +34,7 @@ run() { # name, driver, settings
     if ! grep -q 'ended, problems: ' "$mod/horizon.log"; then echo 'the log has no end'; result=1; fi
     if grep -qF -e "$stage" -e "$HOME" "$mod/horizon.log"; then echo 'the log names folders'; result=1; fi
     if ! grep -q '^PASS' "$mod/out"; then tail -5 "$mod/err"; result=1; fi
+    if [[ $1 != off ]] && ! grep -q 'lights of objects: 1 in the picture' "$mod/horizon.log"; then echo 'the light of an object was not found'; result=1; fi
     if [[ $1 != off ]] && ! grep -q 'the player clears the terrain' "$mod/horizon.log"; then echo 'the terrain was not cleared'; result=1; fi
     # The mod must leave the window to the game until it is open: on Wayland it would never appear.
     local shown taken

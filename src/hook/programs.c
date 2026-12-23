@@ -2,9 +2,10 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
-#include "core/files.h"
+#include "core/log.h"
 #include "core/settings.h"
 #include "hook/driver.h"
+#include "hook/packs.h"
 #include "hook/programs.h"
 #include "hook/shaders.h"
 #include "horizons/voxels.h"
@@ -12,6 +13,7 @@
 typedef struct {
     int kind, mesh, patched;
     char *original; // of a patched one
+    char *usual;    // of one with a shader pack: the same without it
 } Shader;
 enum { IDS = 1 << 14 };
 static Program *programs[IDS];
@@ -19,6 +21,81 @@ static Shader *shaders[IDS];
 static pthread_mutex_t programLock = PTHREAD_MUTEX_INITIALIZER; // shaders may be built on another thread
 static Program *current; // of the render thread
 static GLuint currentId;
+static int cascades; // see shader_cascades
+
+static int compiles(GLuint id, char *text, const char *otherwise)
+{
+    GLint ok = 0;
+    do {
+        const char *source = text;
+        r_glShaderSource(id, 1, &source, NULL);
+        r_glCompileShader(id);
+        r_glGetShaderiv(id, GL_COMPILE_STATUS, &ok);
+    } while (!ok && shader_simplify(text));
+    if (ok) return 1;
+    char why[512] = "";
+    r_glGetShaderInfoLog(id, sizeof why - 1, NULL, why);
+    log_line(PROBLEM "%s: %s", otherwise, why);
+    return 0;
+}
+
+// Gives a shader what it needs of distant terrain. 0 when it is to stay as it is.
+static int prepare(GLuint id, Shader *shader, const char *source, GLint type)
+{
+    if (type != GL_VERTEX_SHADER && type != GL_FRAGMENT_SHADER) return 0;
+    char *text = NULL, *usual = NULL;
+    int asks = setting[SET_SHADERS] ? shader_asks(source) : 0;
+    if (asks) {
+        if (shader->kind == SHADER_OTHER) shader->kind = SHADER_GUEST;
+        if (asks > HORIZON_INTERFACE) log_line(PROBLEM "a shader asks for version %d of the interface, there is only %d", asks, HORIZON_INTERFACE);
+        else text = shader_guest(source, type == GL_VERTEX_SHADER, packs_guest());
+        if (text && !compiles(id, text, "a shader of another mod does not compile with distant terrain")) {
+            free(text);
+            text = NULL;
+        }
+    } else {
+        if (setting[SET_SHADERS] && shader->kind) usual = shader_patch(source, shader->kind, packs_usual());
+        if (usual && shader->kind == SHADER_LIGHTING && packs_land()) text = shader_patch(source, shader->kind, packs_land());
+        if (!usual && type == GL_FRAGMENT_SHADER && (setting[SET_SEAMS] == 2 || (setting[SET_SEAMS] == 1 && driver_forces_filtering()))) {
+            usual = shader_seams(source);
+            static int told;
+            if (usual && !told++) log_line("block textures are read without the driver's anisotropic filtering");
+        }
+        if (text && !compiles(id, text, "the shader pack does not compile and is left out")) {
+            free(text);
+            text = NULL;
+        }
+        if (!text && usual && compiles(id, usual, "a shader of the game is left as it is")) {
+            text = usual;
+            usual = NULL;
+        }
+    }
+    int patched = text != NULL;
+    if (patched) shader->usual = usual;
+    else free(usual);
+    free(text);
+    return patched;
+}
+
+// After a program did not link: takes the shader pack out of its shaders, or when there is none, all
+// that was added. 0 when they already are as the game wrote them.
+static int step_back(const GLuint *attached, int count)
+{
+    int packed = 0, changed = 0;
+    for (int i = 0; i < count; i++) packed |= attached[i] < IDS && shaders[attached[i]] && shaders[attached[i]]->usual;
+    for (int i = 0; i < count; i++) {
+        Shader *shader = attached[i] < IDS ? shaders[attached[i]] : NULL;
+        if (!shader || !shader->patched || (packed && !shader->usual)) continue;
+        const char *text = packed ? shader->usual : shader->original;
+        r_glShaderSource(attached[i], 1, &text, NULL);
+        r_glCompileShader(attached[i]);
+        free(shader->usual);
+        shader->usual = NULL;
+        shader->patched = packed;
+        changed = 1;
+    }
+    return changed ? 1 + packed : 0;
+}
 
 static void APIENTRY my_glShaderSource(GLuint id, GLsizei count, const GLchar *const *strings, const GLint *lengths)
 {
@@ -46,34 +123,16 @@ static void APIENTRY my_glShaderSource(GLuint id, GLsizei count, const GLchar *c
     }
     source[at] = 0;
     free(shader->original);
+    free(shader->usual);
     *shader = (Shader){.kind = shader_kind(source, type == GL_VERTEX_SHADER), .mesh = -1};
     if (shader->kind == SHADER_TERRAIN) shader->mesh = shader_mesh(source);
-    static char *extra;
-    if (!extra && !(extra = read_file("horizons/game.glsl", NULL))) log_line(PROBLEM "missing files/horizons/game.glsl");
-    char *patched = setting[SET_SHADERS] && shader->kind && type != GL_GEOMETRY_SHADER ? shader_patch(source, shader->kind, extra) : NULL;
-    if (!patched && type == GL_FRAGMENT_SHADER && (setting[SET_SEAMS] == 2 || (setting[SET_SEAMS] == 1 && driver_forces_filtering()))) {
-        patched = shader_seams(source);
-        static int told;
-        if (patched && !told++) log_line("block textures are read without the driver's anisotropic filtering");
-    }
-    if (patched) {
-        const char *text = patched;
-        GLint ok = 0;
-        r_glShaderSource(id, 1, &text, NULL);
-        r_glCompileShader(id);
-        r_glGetShaderiv(id, GL_COMPILE_STATUS, &ok);
-        if (ok) {
-            shader->patched = 1;
-            shader->original = source;
-            source = NULL;
-        } else {
-            char why[512] = "";
-            r_glGetShaderInfoLog(id, sizeof why - 1, NULL, why);
-            log_line(PROBLEM "shader %d is left as it is: %s", shader->kind, why);
-        }
-        free(patched);
-    }
-    if (source) r_glShaderSource(id, count, strings, lengths);
+    int parts = shader_cascades(source);
+    if (parts && parts != cascades) log_line("shadows of the game: %d cascades", cascades = parts);
+    if (prepare(id, shader, source, type)) {
+        shader->patched = 1;
+        shader->original = source;
+        source = NULL;
+    } else r_glShaderSource(id, count, strings, lengths);
     pthread_mutex_unlock(&programLock);
     free(source);
 }
@@ -102,29 +161,23 @@ static void APIENTRY my_glLinkProgram(GLuint id)
     pthread_mutex_lock(&programLock);
     if (count > 0 && count <= 4 && !attached[0]) memcpy(attached, attachedTo[id], sizeof attachedTo[id]);
     memset(attachedTo[id], 0, sizeof attachedTo[id]);
-    Program found = {.mesh = -1, .block = -1};
+    Program found = {.mesh = -1, .block = -1, .lightBlock = -1};
     int patched = 0;
     for (int i = 0; i < count; i++) {
         Shader *shader = attached[i] < IDS ? shaders[attached[i]] : NULL;
         if (shader) patched |= shader->patched;
         if (!shader || !shader->kind) continue;
-        if (!found.kind || shader->kind != SHADER_TERRAIN) found.kind = shader->kind;
+        if (!found.kind || (shader->kind != SHADER_TERRAIN && shader->kind != SHADER_GUEST)) found.kind = shader->kind;
         if (shader->mesh >= 0) found.mesh = shader->mesh;
     }
     GLint ok = 0;
     if (found.kind || patched) r_glGetProgramiv(id, GL_LINK_STATUS, &ok);
-    if (!ok && patched) {
+    while (!ok && patched) {
         char why[512] = "";
         r_glGetProgramInfoLog(id, sizeof why - 1, NULL, why);
-        log_line(PROBLEM "program %u does not link with the changes, using the game's shaders: %s", id, why);
-        for (int i = 0; i < count; i++) {
-            Shader *shader = attached[i] < IDS ? shaders[attached[i]] : NULL;
-            if (!shader || !shader->patched) continue;
-            const char *text = shader->original;
-            r_glShaderSource(attached[i], 1, &text, NULL);
-            r_glCompileShader(attached[i]);
-            shader->patched = 0;
-        }
+        int step = step_back(attached, count);
+        if (!step) break;
+        log_line(PROBLEM "program %u does not link with %s: %s", id, step == 2 ? "the shader pack, which is left out" : "the changes, using the original shaders", why);
         r_glLinkProgram(id);
         r_glGetProgramiv(id, GL_LINK_STATUS, &ok);
     }
@@ -139,11 +192,14 @@ static void APIENTRY my_glLinkProgram(GLuint id)
             found.looks = r_glGetUniformLocation(id, "uHookHorizonLooks");
             found.shade = r_glGetUniformLocation(id, "uHookHorizonShade");
             found.shadeAt = r_glGetUniformLocation(id, "uHookHorizonShadeAt");
+            found.cascades = r_glGetUniformLocation(id, "uHookHorizonCascades");
             found.fog = r_glGetUniformLocation(id, "uHookHorizonFog");
             found.fogAt = r_glGetUniformLocation(id, "uHookHorizonFogAt");
             found.tint = found.mesh == HV_MESH_FLUIDS ? r_glGetUniformLocation(id, "uWaterTintColor") : -1;
-            GLuint block = r_glGetUniformBlockIndex(id, "uboSceneDataBlock");
+            found.lights = found.kind == SHADER_LIGHTS ? r_glGetUniformLocation(id, "uLightIndicesOrDataBufferTexture") : -1;
+            GLuint block = r_glGetUniformBlockIndex(id, "uboSceneDataBlock"), lights = r_glGetUniformBlockIndex(id, "uboPointLightBlock");
             if (block != GL_INVALID_INDEX) found.block = (int)block;
+            if (lights != GL_INVALID_INDEX) found.lightBlock = (int)lights;
             // Never the unit of another kind of texture, not even while there is no terrain.
             if (found.horizon >= 0) r_glProgramUniform1i(id, found.horizon, HORIZON_UNIT);
             if (found.shade >= 0) r_glProgramUniform1i(id, found.shade, SHADE_UNIT);
@@ -192,6 +248,7 @@ static void note_unit(Program *p, GLint at, GLint value)
     if (!p || at < 0) return;
     if (at == p->texture) p->textureUnit = value;
     if (at == p->depth) p->depthUnit = value;
+    if (at == p->lights) p->lightUnit = value;
 }
 static void APIENTRY my_glUniformMatrix4fv(GLint at, GLsizei count, GLboolean turned, const GLfloat *value)
 {
@@ -215,6 +272,7 @@ static void APIENTRY my_glProgramUniform1i(GLuint id, GLint at, GLint value)
 }
 
 Program *programs_current(void) { return current; }
+int programs_cascades(void) { return cascades; }
 GLuint programs_current_id(void) { return currentId; }
 
 Proc programs_hook(const char *name, Proc found)

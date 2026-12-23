@@ -1,4 +1,5 @@
 // See glow.h.
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include "horizons/glow.h"
@@ -95,4 +96,41 @@ int hg_light(HvNode *out, const HvNode *const near[27])
     if (!changed)
         hv_free(out);
     return changed > 0;
+}
+
+float hg_reach(const HzLamp *lamp)
+{
+    float most = fmaxf(lamp->light[0], fmaxf(lamp->light[1], lamp->light[2]));
+    return fminf(most * 10, 2 * HV_SIDE);
+}
+
+// As getChannelLightNEW in the game's LightCluster_inc.glsl. Its result counts three times there, and twice
+// for the light in the terrain.
+static float strength(float light, float distance)
+{
+    return light > 0 && distance < light * 10 ? powf(1 - distance / (light * 10), 1.5f) * light * 0.8f * 1.5f : 0;
+}
+
+int hg_lamps(HvNode *node, int x, int y, int z, const HzLamp *lamps, int count)
+{
+    int changed = 0;
+    for (int l = 0; l < count; l++) {
+        const HzLamp *lamp = &lamps[l];
+        float at[3] = {lamp->at[0] - (float)(x * HV_SIDE), lamp->at[1] - (float)(y * HV_SIDE), lamp->at[2] - (float)(z * HV_SIDE)};
+        float reach = hg_reach(lamp);
+        int near = 1;
+        for (int c = 0; c < 3; c++)
+            near &= at[c] > -reach && at[c] < HV_SIDE + reach;
+        for (int i = 0; near && i < node->total; i++) {
+            HvSurfel *s = &node->surfels[i];
+            float dx = (float)hv_x(s) + 0.5f - at[0], dy = (float)hv_y(s) + 0.5f - at[1], dz = (float)hv_z(s) + 0.5f - at[2];
+            float distance = sqrtf(dx * dx + dy * dy + dz * dz);
+            if (distance >= reach)
+                continue;
+            uint32_t before = s->color;
+            hv_light(s, (float[3]){strength(lamp->light[0], distance), strength(lamp->light[1], distance), strength(lamp->light[2], distance)});
+            changed += s->color != before;
+        }
+    }
+    return changed;
 }

@@ -183,6 +183,47 @@ static void gap(const char *path)
     puts("gap: filled, and given up for the real ground");
 }
 
+// How the only surfel of a chunk is lit, once the worker has nothing left to do.
+static uint32_t light_of(int x, int y, int z)
+{
+    assert(hw_flush(10));
+    usleep(300000); // it looks for lamps now and then
+    hw_lock();
+    HwNode *n = hw_find(0, x, y, z);
+    assert(n && n->data.total == 1);
+    uint32_t color = n->data.surfels[0].color;
+    hw_unlock();
+    return color & HV_LIT ? color & (HV_LIT | 0x060707) : 0;
+}
+
+// As the hook does it, again and again: a busy worker is not waited for.
+static void tell(const HzLamp *lamps, int count)
+{
+    for (int i = 0; i < 20; i++, usleep(10000))
+        hw_lamps(lamps, count);
+}
+
+// The light of an object, as of a statue: on what is known, on what is recorded again, and gone with it.
+static void statue(const char *path)
+{
+    static const HzLamp lamp = {{8, 100, 5}, {1, 0.5f, 0}}; // the surfel lies at 5, 104, 5
+    begin(path);
+    give(0, 3, 0);
+    give(4, 3, 0);
+    assert(!light_of(0, 3, 0));
+    tell(&lamp, 1);
+    uint32_t lit = light_of(0, 3, 0);
+    assert(lit & HV_LIT && (lit & 7) > (lit >> 8 & 7) && !(lit >> 17 & 3) && !light_of(4, 3, 0));
+    give(0, 3, 0);
+    assert(light_of(0, 3, 0) == lit);
+    tell(NULL, 0);
+    assert(light_of(0, 3, 0) == lit); // until the game shows the place again
+    give(0, 3, 0);
+    assert(!light_of(0, 3, 0));
+    hw_stop(1);
+    puts("statue: shines on the land around it, and no longer than it stands there");
+}
+
 // Changes the version in the head of every file, to that of an earlier version of the mod.
 static int age(const char *path, int version)
 {
@@ -261,6 +302,7 @@ int main(int argc, char **argv)
     forest(in(root, "forest"));
     gap(in(root, "gap"));
     woods(in(root, "woods"));
+    statue(in(root, "statue"));
 
     // Three chunks, saved and read again.
     begin(world);

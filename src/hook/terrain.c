@@ -8,6 +8,7 @@
 #include "hook/camera.h"
 #include "hook/frame.h"
 #include "hook/generator.h"
+#include "hook/lights.h"
 #include "hook/shaders.h"
 #include "hook/terrain.h"
 #include "hook/watch.h"
@@ -51,6 +52,7 @@ static void lighting(Program *p)
     r_glGetIntegerv(GL_VIEWPORT, viewport);
     if (viewport[2] < 320 || viewport[3] < 200) return; // a picture in the interface
     litFrame = frame;
+    lights_scene(scene);
     float end = scene[205]; // the fog ends where the game's own terrain does
     nearRadius = end >= 32 && end <= 2048 ? (int)end : NATIVE_RADIUS;
     static char fogWorld[sizeof worldName];
@@ -73,6 +75,10 @@ static void before_draw(GLsizei count, GLenum type, const void *indices, int ele
     if (!p) return;
     if (p->kind == SHADER_INTERFACE) {
         if (litFrame == frame) generator_before_interface();
+        return;
+    }
+    if (p->kind == SHADER_LIGHTS) {
+        lights_drawn(p);
         return;
     }
     if (p->mesh >= 0 || p->kind == SHADER_LIGHTING) {
@@ -130,6 +136,7 @@ static void before_draw(GLsizei count, GLenum type, const void *indices, int ele
         r_glBindSampler(HORIZON_UNIT, 0);
         if (p->shadeAt >= 0) {
             HzShade shade = hz_shade();
+            if (p->cascades >= 0) r_glProgramUniform1i(programs_current_id(), p->cascades, setting[SET_SHADOWS] ? programs_cascades() : 0);
             for (int i = 0; i < HZ_MAPS; i++)
                 r_glProgramUniform4f(programs_current_id(), p->shadeAt + i, shade.map[i].x, shade.map[i].z,
                                      (float)(shade.map[i].place * 2 + shade.map[i].turned), shade.map[i].place < 0 ? 0 : shade.strength);
