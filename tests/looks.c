@@ -31,7 +31,9 @@ static const char *const NOTHING = "", *const CLOUDS =
     "#define USE_CLOUDS_SHADOWS 1\n#define IsCameraUnderwater 0.0\n#define CloudsShadowScale 0.01\n#define CloudsShadowAnimTime 0.0\n"
     "#define CloudsShadowBlurriness 0.0\n#define CloudsShadowIntensity 0.5\n",
     *const NO_SHADOWS = "#define USE_DEFERRED_SHADOW 0\n#define USE_CLOUDS_SHADOWS 0\n#define SunShadowIntensity 0.3\n",
-    *const FAINT = "#define USE_DEFERRED_SHADOW 1\n#define SunShadowIntensity 0.8\n";
+    *const FAINT = "#define USE_DEFERRED_SHADOW 1\n#define SunShadowIntensity 0.8\n",
+    *const CASCADES = "#define USE_DEFERRED_SHADOW 1\n#define SunShadowIntensity 0.3\n"
+    "const vec4 SunShadowCascadeStats[4] = vec4[4](vec4(20.0), vec4(80.0), vec4(400.0), vec4(0.0));\n";
 static Picture surface, plain, waves, later, dark, shaded, both, night, moon;
 static float scene[SCENE];
 static GLuint program;
@@ -82,7 +84,7 @@ static void compile(const char *options, const char *added)
     assert(ok);
     glUseProgram(program);
     free(patched);
-    static const struct { const char *name; int unit; } images[] = {{"uTopDownProjectionTexture", 1}, {"uDepthTexture", 2},
+    static const struct { const char *name; int unit; } images[] = {{"uTopDownProjectionTexture", 1}, {"uDepthTexture", 2}, {"uColorTexture", 1},
         {"uHookHorizon", 3}, {"uHookHorizonShade", 5}, {"uHookHorizonFog", 6}}; // without one, the fog stays the game's
     for (unsigned i = 0; i < sizeof images / sizeof *images; i++)
         glUniform1i(glGetUniformLocation(program, images[i].name), images[i].unit);
@@ -176,7 +178,8 @@ int main(int argc, char **argv)
     static Picture clouds;
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++)
-            clouds[y][x][3] = 1;
+            for (int i = 0; i < 4; i++)
+                clouds[y][x][i] = 1;
     picture(1, GL_RGBA32F, GL_RGBA, clouds);
     picture(3, GL_RGBA32F, GL_RGBA, surface);
     GLuint result = picture(4, GL_RGBA32F, GL_RGBA, NULL);
@@ -280,7 +283,7 @@ int main(int argc, char **argv)
 
     // What the options of the game do to land in the shadow of a hill: none without its own shadows, never
     // darker than there, and clouds take half of all light. Water has none of them.
-    static const struct { const char *options; float left; } ways[] = {{NOTHING, 0.5f}, {NO_SHADOWS, 1}, {FAINT, 0.8f}, {CLOUDS, 0.25f}};
+    static const struct { const char *options; float left; } ways[] = {{NOTHING, 0.55f}, {NO_SHADOWS, 1}, {FAINT, 0.82f}, {CLOUDS, 0.275f}}; // a little more, as in the game
     for (int i = 0; i < 4; i++) {
         compile(ways[i].options, added);
         glUniform4f(glGetUniformLocation(program, "uHookHorizonShadeAt") + 1, -4096, -4096, 2, 1);
@@ -292,6 +295,33 @@ int main(int argc, char **argv)
         printf("options %d: %.2f of the light is left, %.2f on water\n", i, left, water);
         assert(fabsf(left - ways[i].left) < 0.04f && water > ways[i].left / (i == 3 ? 0.5f : 1) - 0.04f);
     }
+
+    // White land of the game in that shadow, while its own grow fainter towards their end after 400 blocks.
+    // What both leave of the light must be the same from there on, without a step.
+    compile(CASCADES, added);
+    glUniform4f(glGetUniformLocation(program, "uHookHorizonShadeAt") + 1, -4096, -4096, 2, 1);
+    glUniform1i(glGetUniformLocation(program, "uHookHorizonCascades"), 3);
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++)
+            open[y][x] = surface[y][x][3] > 0 && surface[y][x][3] < 900 ? surface[y][x][3] / 1000 : 1;
+    picture(2, GL_R32F, GL_RED, open);
+    light(-1, 0, both);
+    float last = 1;
+    int taken = 0;
+    for (int y = 0; surface[y][LAMP][3] < 900; y++) {
+        float way[3], z = surface[y][LAMP][3];
+        direction(LAMP, y, way);
+        float distance = z * sqrtf(way[0] * way[0] + way[1] * way[1] + 1), game = fmaxf(0.3f, powf(fminf(distance / 400, 1), 0.75f));
+        float shadow = z > 210 ? 0.5f : 1, all = both[y][LAMP][0] * (0.9f * game + 0.1f);
+        if (fabsf(z - 200) < 10)
+            continue;
+        assert(fabsf(both[y][LAMP][0] - fminf(1, (0.9f * shadow + 0.1f) / (0.9f * game + 0.1f))) < 0.01f);
+        assert(z < 210 || (fabsf(all - 0.55f) < 0.01f && both[y][LAMP][0] <= last + 0.001f));
+        last = z > 210 ? both[y][LAMP][0] : 1;
+        taken += z > 210;
+    }
+    printf("shadows: %d rows go over from the game's to the distant ones\n", taken);
+    assert(taken > 20);
     free(added);
     puts("PASS: looks");
 }

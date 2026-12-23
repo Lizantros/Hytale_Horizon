@@ -4,6 +4,7 @@ uniform int uHookHorizonValid;
 uniform vec2 uHookHorizonLooks; // seconds of the waves on distant water, negative for water without any; light of the lamps
 uniform samplerBuffer uHookHorizonShade; // see src/horizons/horizons.h
 uniform vec4 uHookHorizonShadeAt[2]; // near and far: origin x and z, twice the place of the map and 1 more when turned, strength
+uniform int uHookHorizonCascades; // of the game's own shadows, 0 while that is not known
 uniform samplerBuffer uHookHorizonFog; // see horizonKnown
 uniform vec2 uHookHorizonFogAt; // the farthest that is drawn, 0 for the game's fog; side of the above
 
@@ -170,16 +171,29 @@ vec2 horizonDark(vec3 place, vec4 map, float size)
     vec2 part = fract(at), dark = mix(low, high, part.y);
     return vec2(mix(dark.x, dark.y, part.x), inside);
 }
+// What the game leaves of the light in full shadow. Its own shadows grow fainter all the way to where they end.
+float horizonGame(vec3 ray)
+{
+#ifdef HORIZON_HAS_CASCADES
+    float end = uHookHorizonCascades > 0 ? SunShadowCascadeStats[uHookHorizonCascades - 1].x : 0.0;
+    if (end > 0.0) return max(SunShadowIntensity, pow(clamp(length(ray) / end, 0.0, 1.0), uHookHorizonCascades <= 2 ? 0.15 : 0.75));
+#endif
+    return 1.0;
+}
+// Shadows are fainter where little of the sky's light gets, as in the game.
+float horizonIndoors(float shadow, float sky) { return mix(shadow, 1.0, clamp(0.1 / max(sky, 0.001), 0.0, 1.0)); }
 float horizonSun(vec3 ray)
 {
     // Ground that is only a little uneven stays bright, by the size of the cells. The far map only
     // where the near one has an end, so nearly all pixels read one of them.
     vec3 place = CameraPosition + ray;
     vec2 near = horizonDark(place, uHookHorizonShadeAt[0], 2.0);
-    float dark = near.y * (1.0 - smoothstep(-5.0, -1.5, place.y - near.x));
+    // Close below the height where the sun gets, among leaves, it is only half dark.
+    float below = near.x - place.y, dark = near.y * smoothstep(1.5, 5.0, below) * mix(0.4, 1.0, smoothstep(4.0, 9.0, below));
     if (near.y < uHookHorizonShadeAt[1].w) {
         vec2 far = horizonDark(place, uHookHorizonShadeAt[1], 8.0);
-        dark += max(far.y - near.y, 0.0) * (1.0 - smoothstep(-14.0, -4.0, place.y - far.x));
+        below = far.x - place.y;
+        dark += max(far.y - near.y, 0.0) * smoothstep(4.0, 14.0, below) * mix(0.4, 1.0, smoothstep(12.0, 20.0, below));
     }
     return mix(1.0, min(HORIZON_DARKEST, 1.0), dark);
 }
@@ -208,15 +222,17 @@ void horizonShade(vec2 uv, out vec4 result, out vec3 ray)
     ray *= surface.a / max(dot(ray, normalize(CameraDirection.xyz)), 0.0001);
     float sun = horizonSun(ray);
     float exposition = 0.6 + max(0.4 * clamp(normal.y, 0.0, 1.0), 0.2 * abs(normal.z));
-    if ((info & (1u << 21)) != 0u) { // leaves are as bright on all sides, and light comes through them
-        exposition = 1.0;
-        sun = mix(1.0, sun, 0.4);
-    }
+    if ((info & (1u << 21)) != 0u) exposition = 1.0; // leaves are as bright on all sides
+#ifdef HORIZON_HAS_CASCADES
+    else if (dot(normal, SunPositionWS) < 0.0) sun = min(sun, horizonGame(ray));
+#endif
+    sun = horizonIndoors(sun, sky);
     // The game keeps this light in a texture that ends at 1.
-    vec3 light = min(vec3(1.0), max(SunLightColor.rgb * SunLightColor.a * sky * sun, lamps) * exposition);
+    vec3 light = min(vec3(1.0), max(SunLightColor.rgb * SunLightColor.a * sky, lamps) * exposition);
 #ifdef HORIZON_HAS_AMBIENT
     light += computeSkyAmbient(normal, SunPositionWS, AmbientBackColor, AmbientFrontColor, AmbientIntensity, sky);
 #endif
+    light *= sun; // shadows take from all of it
 #ifdef HORIZON_HAS_CLOUDS
     if ((info & 65536u) == 0u) light *= horizonClouds(ray, sky);
 #endif
@@ -237,10 +253,32 @@ bool horizonSurface(vec2 uv, out vec4 result)
     horizonShade(uv, result, ray);
     return true;
 }
+// As the game's shadows grow fainter, those of the distance take over what they lose: on its own terrain too,
+// so that there is no ring without any between the two. Nearby this reads nothing. `sky`: 0 for what glows.
+vec3 horizonTakeOver(vec3 color, vec3 ray, float sky)
+{
+#ifdef HORIZON_HAS_CASCADES
+    float game = horizonGame(ray), left = uHookHorizonCascades > 0 ? min(HORIZON_DARKEST, 1.0) : 1.0;
+    if (sky <= 0.0 || left >= game) return color;
+    left = horizonSun(ray);
+    if (left >= game) return color;
+    left = horizonIndoors(left, sky) / horizonIndoors(game, sky);
+#ifdef HORIZON_HAS_FOG
+    vec4 fog = computeFog(ray, CameraPosition, SunPositionWS, FogTopColor.rgb, FogFrontColor.rgb, FogBackColor.rgb,
+                          horizonFog(ray), horizonMood(ray), FogHeightDensityAtViewer, uFogNoiseTexture, SceneBrightness.r);
+    return mix(min(fog.rgb * fog.a, color), color, left); // there is no shadow on the fog
+#else
+    return color * left;
+#endif
+#else
+    return color;
+#endif
+}
 // Towards the end of the game's terrain, its color turns into that of the distant one.
-void horizonBlend(vec2 uv, vec3 position, inout vec4 color)
+void horizonBlend(vec2 uv, vec3 position, float sky, inout vec4 color)
 {
     if (uHookHorizonValid == 0) return;
+    color.rgb = horizonTakeOver(color.rgb, position, sky);
     float share = texelFetch(uHookHorizon, ivec2(gl_FragCoord.xy), 0).b;
     if (share <= 0.0) return;
     vec4 other;

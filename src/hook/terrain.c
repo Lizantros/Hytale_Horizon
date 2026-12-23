@@ -136,6 +136,7 @@ static void before_draw(GLsizei count, GLenum type, const void *indices, int ele
         r_glBindSampler(HORIZON_UNIT, 0);
         if (p->shadeAt >= 0) {
             HzShade shade = hz_shade();
+            if (p->cascades >= 0) r_glProgramUniform1i(programs_current_id(), p->cascades, setting[SET_SHADOWS] ? programs_cascades() : 0);
             for (int i = 0; i < HZ_MAPS; i++)
                 r_glProgramUniform4f(programs_current_id(), p->shadeAt + i, shade.map[i].x, shade.map[i].z,
                                      (float)(shade.map[i].place * 2 + shade.map[i].turned), shade.map[i].place < 0 ? 0 : shade.strength);

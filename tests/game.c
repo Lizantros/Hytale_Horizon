@@ -285,7 +285,10 @@ int main(int argc, char **argv)
         }
         glBufferSubData(GL_TEXTURE_BUFFER, 0, sizeof listed, listed);
         glUseProgram(program[3]);
+        glEnable(GL_SCISSOR_TEST); // it leaves the sky alone
+        glScissor(0, 0, 1, 1);
         glDrawArrays(GL_TRIANGLES, 0, 3);
+        glDisable(GL_SCISSOR_TEST);
         glUseProgram(program[1]);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         if (hidden && !cleared && frames % 4 == 0) { // the ground 250 blocks away, where only the near chunks (112) are drawn

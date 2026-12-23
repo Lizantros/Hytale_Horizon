@@ -19,6 +19,7 @@ static Shader *shaders[IDS];
 static pthread_mutex_t programLock = PTHREAD_MUTEX_INITIALIZER; // shaders may be built on another thread
 static Program *current; // of the render thread
 static GLuint currentId;
+static int cascades; // see shader_cascades
 
 static void APIENTRY my_glShaderSource(GLuint id, GLsizei count, const GLchar *const *strings, const GLint *lengths)
 {
@@ -48,6 +49,8 @@ static void APIENTRY my_glShaderSource(GLuint id, GLsizei count, const GLchar *c
     free(shader->original);
     *shader = (Shader){.kind = shader_kind(source, type == GL_VERTEX_SHADER), .mesh = -1};
     if (shader->kind == SHADER_TERRAIN) shader->mesh = shader_mesh(source);
+    int parts = shader_cascades(source);
+    if (parts && parts != cascades) log_line("shadows of the game: %d cascades", cascades = parts);
     static char *extra;
     if (!extra && !(extra = read_file("horizons/game.glsl", NULL))) log_line(PROBLEM "missing files/horizons/game.glsl");
     char *patched = setting[SET_SHADERS] && shader->kind && type != GL_GEOMETRY_SHADER ? shader_patch(source, shader->kind, extra) : NULL;
@@ -59,9 +62,11 @@ static void APIENTRY my_glShaderSource(GLuint id, GLsizei count, const GLchar *c
     if (patched) {
         const char *text = patched;
         GLint ok = 0;
-        r_glShaderSource(id, 1, &text, NULL);
-        r_glCompileShader(id);
-        r_glGetShaderiv(id, GL_COMPILE_STATUS, &ok);
+        do {
+            r_glShaderSource(id, 1, &text, NULL);
+            r_glCompileShader(id);
+            r_glGetShaderiv(id, GL_COMPILE_STATUS, &ok);
+        } while (!ok && shader_simplify(patched));
         if (ok) {
             shader->patched = 1;
             shader->original = source;
@@ -139,6 +144,7 @@ static void APIENTRY my_glLinkProgram(GLuint id)
             found.looks = r_glGetUniformLocation(id, "uHookHorizonLooks");
             found.shade = r_glGetUniformLocation(id, "uHookHorizonShade");
             found.shadeAt = r_glGetUniformLocation(id, "uHookHorizonShadeAt");
+            found.cascades = r_glGetUniformLocation(id, "uHookHorizonCascades");
             found.fog = r_glGetUniformLocation(id, "uHookHorizonFog");
             found.fogAt = r_glGetUniformLocation(id, "uHookHorizonFogAt");
             found.tint = found.mesh == HV_MESH_FLUIDS ? r_glGetUniformLocation(id, "uWaterTintColor") : -1;
@@ -218,6 +224,7 @@ static void APIENTRY my_glProgramUniform1i(GLuint id, GLint at, GLint value)
 }
 
 Program *programs_current(void) { return current; }
+int programs_cascades(void) { return cascades; }
 GLuint programs_current_id(void) { return currentId; }
 
 Proc programs_hook(const char *name, Proc found)
