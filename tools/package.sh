@@ -16,6 +16,7 @@ cp "$root/README.md" "$out/README.md"
 if [[ $1 == Windows ]]; then
     cp "$root"/installers/windows/*.bat "$out/"
     cp "$root/installers/windows/install.ps1" "$out/horizon/"
+    cp -R "$root/build/windows/framegen" "$out/horizon/framegen"
 else
     cp "$root"/installers/macos/*.sh "$out/"
 fi

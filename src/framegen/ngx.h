@@ -32,12 +32,18 @@ extern PFN_FG_NGX_ReleaseFeature fg_ngxReleaseFeature;
 int fg_ngx_load(void); // 0: not on this computer
 void fg_ngx_unload(void);
 
-// Linux C++ ABI vtable for NVSDK_NGX_Parameter (declaration order in nvsdk_ngx_params.h)
+// The methods of the C++ class NVSDK_NGX_Parameter, by their place in its table. It declares them in this
+// order in nvsdk_ngx_params.h; Microsoft's compiler puts overloads in the table in reverse.
+#ifdef _WIN32
+enum { FG_SET_PTR = 0, FG_SET_I = 3, FG_SET_UI = 4, FG_SET_F = 6, FG_SET_ULL = 7, FG_GET_I = 11, FG_GET_UI = 12 };
+#else
+enum { FG_SET_ULL = 0, FG_SET_F = 1, FG_SET_UI = 3, FG_SET_I = 4, FG_SET_PTR = 7, FG_GET_UI = 11, FG_GET_I = 12 };
+#endif
 #define FG_NGX_VT(p) (*(void ***)(p))
-static inline void fg_ngx_set_ull(NVSDK_NGX_Parameter *p, const char *n, unsigned long long v) { ((void (*)(void *, const char *, unsigned long long))FG_NGX_VT(p)[0])(p, n, v); }
-static inline void fg_ngx_set_f(NVSDK_NGX_Parameter *p, const char *n, float v) { ((void (*)(void *, const char *, float))FG_NGX_VT(p)[1])(p, n, v); }
-static inline void fg_ngx_set_ui(NVSDK_NGX_Parameter *p, const char *n, unsigned v) { ((void (*)(void *, const char *, unsigned))FG_NGX_VT(p)[3])(p, n, v); }
-static inline void fg_ngx_set_i(NVSDK_NGX_Parameter *p, const char *n, int v) { ((void (*)(void *, const char *, int))FG_NGX_VT(p)[4])(p, n, v); }
-static inline void fg_ngx_set_ptr(NVSDK_NGX_Parameter *p, const char *n, void *v) { ((void (*)(void *, const char *, void *))FG_NGX_VT(p)[7])(p, n, v); }
-static inline NVSDK_NGX_Result fg_ngx_get_ui(NVSDK_NGX_Parameter *p, const char *n, unsigned *v) { return ((NVSDK_NGX_Result (*)(void *, const char *, unsigned *))FG_NGX_VT(p)[11])(p, n, v); }
-static inline NVSDK_NGX_Result fg_ngx_get_i(NVSDK_NGX_Parameter *p, const char *n, int *v) { return ((NVSDK_NGX_Result (*)(void *, const char *, int *))FG_NGX_VT(p)[12])(p, n, v); }
+static inline void fg_ngx_set_ull(NVSDK_NGX_Parameter *p, const char *n, unsigned long long v) { ((void (*)(void *, const char *, unsigned long long))FG_NGX_VT(p)[FG_SET_ULL])(p, n, v); }
+static inline void fg_ngx_set_f(NVSDK_NGX_Parameter *p, const char *n, float v) { ((void (*)(void *, const char *, float))FG_NGX_VT(p)[FG_SET_F])(p, n, v); }
+static inline void fg_ngx_set_ui(NVSDK_NGX_Parameter *p, const char *n, unsigned v) { ((void (*)(void *, const char *, unsigned))FG_NGX_VT(p)[FG_SET_UI])(p, n, v); }
+static inline void fg_ngx_set_i(NVSDK_NGX_Parameter *p, const char *n, int v) { ((void (*)(void *, const char *, int))FG_NGX_VT(p)[FG_SET_I])(p, n, v); }
+static inline void fg_ngx_set_ptr(NVSDK_NGX_Parameter *p, const char *n, void *v) { ((void (*)(void *, const char *, void *))FG_NGX_VT(p)[FG_SET_PTR])(p, n, v); }
+static inline NVSDK_NGX_Result fg_ngx_get_ui(NVSDK_NGX_Parameter *p, const char *n, unsigned *v) { return ((NVSDK_NGX_Result (*)(void *, const char *, unsigned *))FG_NGX_VT(p)[FG_GET_UI])(p, n, v); }
+static inline NVSDK_NGX_Result fg_ngx_get_i(NVSDK_NGX_Parameter *p, const char *n, int *v) { return ((NVSDK_NGX_Result (*)(void *, const char *, int *))FG_NGX_VT(p)[FG_GET_I])(p, n, v); }

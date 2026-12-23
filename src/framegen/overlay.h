@@ -1,5 +1,5 @@
 // The surface above the game's window on which Vulkan shows its pictures. The mouse and the keyboard
-// go through it to the game. overlay.c does it for Linux; another system brings its own.
+// go through it to the game. overlay.c does it for Linux, windows/overlay.c for Windows.
 #pragma once
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>

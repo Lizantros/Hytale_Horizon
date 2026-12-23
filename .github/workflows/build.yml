@@ -15,6 +15,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -q && sudo apt-get install -yq gcc-mingw-w64-x86-64
       - run: ./build-windows.sh && ./build-windows.sh tests && tools/package.sh Windows
+      - run: gcc -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Werror -fsyntax-only -Isrc -Ithird_party/DLSS/include -Ithird_party/vulkan/include src/framegen/*.c # for Linux
       - uses: actions/upload-artifact@v4
         with: {name: windows-build, path: build, retention-days: 3}
   windows:

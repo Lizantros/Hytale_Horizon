@@ -53,11 +53,12 @@ the worker is busy, the last view serves again.
 
 ## Frame generation
 
-`hook/generator.c` loads `.horizon/framegen/horizon-framegen.so` when it is there and the card is one of
-NVIDIA's, and calls it through the table in `framegen.h`; without it, the menu does not mention it. In
-the library, `overlay.c` holds all that is special to Linux windows and `ngx.c` loads DLSS. A version for
-Windows needs its own of these two and handles instead of file descriptors in `framegen.c`. Raise
-`HF_VERSION` when the table changes.
+`hook/generator.c` loads `.horizon/framegen/horizon-framegen.so`, or `.dll` on Windows, when it is there
+and the card is one of NVIDIA's, and calls it through the table in `framegen.h`; without it, the menu does not mention it. In
+the library, `overlay.c` holds all that is special to Linux windows, `windows/overlay.c` the same for
+Windows, and `ngx.c` loads DLSS. Vulkan and OpenGL share pictures through file descriptors on Linux and
+handles on Windows. The Windows version compiles and passes `tests/overlay.c`, but has not run on an
+NVIDIA card yet. Raise `HF_VERSION` when the table changes.
 
 ## Rules
 
