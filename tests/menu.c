@@ -129,7 +129,9 @@ int main(int argc, char **argv)
     mouse(BUTTON_DOWN, middle + 100, distance);
     assert(setting[SET_DISTANCE] == 4096);
     mouse(BUTTON_DOWN, middle + 100, distance);
-    assert(setting[SET_DISTANCE] == 4096); // the last one
+    mouse(BUTTON_DOWN, middle + 100, distance);
+    assert(setting[SET_DISTANCE] == 8192); // the last one
+    mouse(BUTTON_DOWN, middle - 100, distance);
     mouse(BUTTON_DOWN, middle - 100, distance);
     assert(setting[SET_DISTANCE] == 2048);
     // A row of its own for each part of the looks.

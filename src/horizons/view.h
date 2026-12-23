@@ -2,7 +2,7 @@
 #pragma once
 #include "horizons/terrain.h"
 
-enum { MAX_DRAWS = 8192, MAX_COMMANDS = MAX_DRAWS * 4, WINDOW = 256 }; // nodes; chunks
+enum { MAX_DRAWS = 8192, MAX_COMMANDS = MAX_DRAWS * 4, WINDOW = 512 }; // nodes; chunks, twice the longest distance
 enum { COMMAND_QUADS = 16000 }; // surfels that one command draws at most: indices of 16 bits reach their corners
 
 typedef struct {

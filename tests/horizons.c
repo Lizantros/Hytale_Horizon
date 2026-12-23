@@ -149,10 +149,12 @@ static void chunk(int mesh, int x, int y, int z, int skip)
     hz_mesh(frame, chunkKind, scene, model, blockTextures, indexCount[mesh] - skip, (size_t)skip * 4);
 }
 
+static int sight = 4096;
+
 static GLuint render(void)
 {
     gl.UseProgram(0);
-    return hz_render(frame++, scene, 2, 96, 4096);
+    return hz_render(frame++, scene, 2, 96, sight);
 }
 
 // Lets the worker read what the camera needs and the GPU receive it.
@@ -391,6 +393,21 @@ int main(int argc, char **argv)
     settle();
     assert(count_pixels() == 0);
     scene[132] -= 40000;
+    settle();
+    assert(count_pixels() == all);
+
+    // From a mountain 5,000 blocks away, with the longest distance alone.
+    scene[133] += 2300;
+    scene[134] += 5000;
+    settle();
+    assert(count_pixels() == 0);
+    sight = 8192;
+    settle();
+    printf("%d pixels from 5,000 blocks away\n", count_pixels());
+    assert(count_pixels() > 10);
+    sight = 4096;
+    scene[133] -= 2300;
+    scene[134] -= 5000;
     settle();
     assert(count_pixels() == all);
 
