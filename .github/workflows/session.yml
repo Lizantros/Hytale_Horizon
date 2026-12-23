@@ -1,0 +1,39 @@
+# Measures a long journey on Windows, with the first version for Windows and with this one.
+name: Long session
+on:
+  push:
+    branches: [less-waiting]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: python3 tests/test_place.py
+      - run: sudo apt-get update -q && sudo apt-get install -yq gcc-mingw-w64-x86-64
+      - run: git worktree add build/old v0.1.0-test.2 && ./build-windows.sh && ./build-windows.sh tests
+      - uses: actions/upload-artifact@v4
+        with: {name: session, path: build/windows/session-*.exe, retention-days: 3}
+  measure:
+    needs: build
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix: # threads that keep the processor busy for each core, MB/s of the disk
+        case: ["0 0", "2 0", "0 10", "2 10"]
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: session}
+      - shell: pwsh
+        timeout-minutes: 14
+        run: |
+          $busy, $disk = '${{ matrix.case }}'.Split(' ')
+          foreach ($version in 'old', 'new') {
+            "== $version"
+            & ".\session-$version.exe" "known-$version" 100 1440 180 5.5 $busy $disk
+            "exit $LASTEXITCODE"
+            if ($LASTEXITCODE) { exit 1 }
+          }

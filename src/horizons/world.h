@@ -37,6 +37,12 @@ const char *hw_path(void);
 void hw_stop(int discard); // saves everything, or deletes the folder
 void hw_focus(float x, float z, int nativeRadius, int farRadius, int base);
 int hw_submit(const HwJob *job); // 0: the worker holds the nodes, try again later
+typedef struct {
+    int files;
+    long long bytes; // both since the start
+    double longest;  // seconds for one file, since the last call
+} HwSaved;
+HwSaved hw_saved(void);
 void hw_atlas(HvAtlas atlas); // takes the texels
 int hw_busy(void);
 int hw_flush(double seconds); // waits for the queue; for tests

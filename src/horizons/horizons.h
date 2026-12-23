@@ -20,5 +20,8 @@ typedef struct {
     int pictures, kept, keptMost; // kept: with the nodes chosen for an earlier one, and how often in a row
     double spent, spentMost;      // seconds of the game's thread, in all and in the worst frame
     float reachLeast, reachMost;
+    int used, room, crowded; // MB of terrain on the graphics card, and pictures for which there was no room
+    int files, written;      // saved, in MB
+    double fileMost;         // seconds for the slowest one; the game does not wait for it
 } HzHealth;
 HzHealth hz_health(void);

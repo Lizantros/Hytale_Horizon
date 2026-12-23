@@ -28,31 +28,62 @@ const char *mod_directory(void)
     return directory;
 }
 
+// The log is written on a thread of its own: the game's must not wait for a slow or busy disk.
+static struct {
+    pthread_mutex_t lock;
+    pthread_cond_t wake;
+    int started, lines;
+    size_t length;
+    char text[1 << 16]; // not written yet
+} pages = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER};
+
+static void *write_log(void *unused)
+{
+    static char text[sizeof pages.text];
+    char path[PATH_MAX + 32];
+    (void)unused;
+    snprintf(path, sizeof path, "%s/horizon.log", mod_directory());
+    FILE *file = fopen(path, "w");
+    for (;;) {
+        pthread_mutex_lock(&pages.lock);
+        while (!pages.length) pthread_cond_wait(&pages.wake, &pages.lock);
+        size_t length = pages.length;
+        memcpy(text, pages.text, length);
+        pages.length = 0;
+        pthread_mutex_unlock(&pages.lock);
+        if (!file) continue;
+        fwrite(text, 1, length, file);
+        fflush(file);
+    }
+    return NULL;
+}
+
 void log_line(const char *format, ...)
 {
-    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-    static FILE *file;
-    static int lines;
-    pthread_mutex_lock(&lock);
-    if (!file && !lines) {
-        char path[PATH_MAX + 32];
-        snprintf(path, sizeof path, "%s/horizon.log", mod_directory());
-        file = fopen(path, "w");
+    char line[2048];
+    struct timespec now;
+    struct tm local;
+    clock_gettime(CLOCK_REALTIME, &now);
+    localtime_r(&now.tv_sec, &local);
+    int at = snprintf(line, sizeof line, "%02d:%02d:%02d.%03ld ", local.tm_hour, local.tm_min, local.tm_sec, now.tv_nsec / 1000000);
+    va_list values;
+    va_start(values, format);
+    int more = vsnprintf(line + at, sizeof line - (size_t)at - 1, format, values);
+    va_end(values);
+    if (more < 0) return;
+    size_t length = strlen(line);
+    line[length++] = '\n';
+    pthread_mutex_lock(&pages.lock);
+    if (!pages.started) {
+        pthread_t thread;
+        pages.started = pthread_create(&thread, NULL, write_log, NULL) ? -1 : 1;
     }
-    if (file && lines++ < 20000) {
-        struct timespec now;
-        struct tm local;
-        clock_gettime(CLOCK_REALTIME, &now);
-        localtime_r(&now.tv_sec, &local);
-        fprintf(file, "%02d:%02d:%02d.%03ld ", local.tm_hour, local.tm_min, local.tm_sec, now.tv_nsec / 1000000);
-        va_list values;
-        va_start(values, format);
-        vfprintf(file, format, values);
-        va_end(values);
-        fputc('\n', file);
-        fflush(file);
-    } else lines++;
-    pthread_mutex_unlock(&lock);
+    if (pages.started > 0 && pages.lines++ < 20000 && pages.length + length <= sizeof pages.text) {
+        memcpy(pages.text + pages.length, line, length);
+        pages.length += length;
+        pthread_cond_signal(&pages.wake);
+    }
+    pthread_mutex_unlock(&pages.lock);
 }
 
 char *read_file(const char *name, size_t *size)

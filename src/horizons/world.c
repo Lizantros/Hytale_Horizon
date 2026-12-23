@@ -15,7 +15,7 @@
 #include <sys/syscall.h>
 #endif
 
-enum { BUCKETS = 1 << 14, REGION = 8, MAGIC = 0x56485541, VERSION = 5, SAVE_SECONDS = 20 };
+enum { BUCKETS = 1 << 14, REGION = 8, MAGIC = 0x56485541, VERSION = 5, SAVE_SECONDS = 60 };
 
 enum { GUESS_BLOCKS = 32 };
 
@@ -59,6 +59,7 @@ static struct {
     int candidates, match;
     // Worker only.
     Guess guess[GUESS_BLOCKS];
+    HwSaved saved; // under the lock
     int guessAt, compared, same[HW_CANDIDATES], different[HW_CANDIDATES];
     Block *blocks;
     int blockCount, blockCapacity;
@@ -196,6 +197,7 @@ static int in_block(const HwNode *n, const Block *b)
 
 static void save_block(Block *b)
 {
+    double from = seconds();
     char path[4300], temp[4320];
     block_path(path, sizeof path, b->level, b->x, b->z);
     snprintf(temp, sizeof temp, "%s.XXXXXX", path);
@@ -210,6 +212,7 @@ static void save_block(Block *b)
         return;
     }
     int count = 0;
+    long long bytes = 0;
     for (HwNode *n = hw.list[b->level]; n; n = n->next)
         count += in_block(n, b) && n->data.total;
     uint32_t head[4] = {MAGIC, VERSION, sizeof(Record), (uint32_t)count};
@@ -222,11 +225,18 @@ static void save_block(Block *b)
         memcpy(r.columns, n->columns, sizeof r.columns);
         ok = fwrite(&r, sizeof r, 1, f) == 1 &&
              fwrite(n->data.surfels, sizeof *n->data.surfels, (size_t)n->data.total, f) == (size_t)n->data.total;
+        bytes += (long long)sizeof r + n->data.total * (long long)sizeof *n->data.surfels;
     }
     ok = fclose(f) == 0 && ok;
-    if (ok && rename(temp, path) == 0)
+    if (ok && rename(temp, path) == 0) {
         b->unsaved = 0;
-    else {
+        double took = seconds() - from;
+        worker_lock();
+        hw.saved.files++;
+        hw.saved.bytes += bytes;
+        hw.saved.longest = fmax(hw.saved.longest, took);
+        worker_unlock();
+    } else {
         unlink(temp);
         b->changed = seconds();
     }
@@ -891,6 +901,18 @@ int hw_submit(const HwJob *job)
         __atomic_fetch_sub(job->pending, 1, __ATOMIC_ACQ_REL);
     hw_unlock();
     return 1;
+}
+
+HwSaved hw_saved(void)
+{
+    static HwSaved last;
+    if (hw_try_lock()) {
+        last = hw.saved;
+        hw.saved.longest = 0;
+        hw_unlock();
+    } else
+        last.longest = 0;
+    return last;
 }
 
 void hw_atlas(HvAtlas atlas)

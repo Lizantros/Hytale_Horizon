@@ -21,6 +21,14 @@ if [[ ${1:-} == tests ]]; then # programs for tests/windows.ps1
     build menu.exe -DCANVAS "$root/tests/menu.c" "$root"/src/menu/{menu,rows,panel,counter,paint}.c "$root"/src/core/*.c "$root"/src/windows/port.c "$root"/src/canvas/canvas.c
     build overlay.exe "-I$root/third_party/vulkan/include" "$root/tests/overlay.c" "$root"/src/windows/{port,overlay}.c
     build crowded.exe "$root/tests/crowded.c" "$root"/src/horizons/{world,voxels,lakes}.c "$root"/src/windows/port.c
+    # The same journey with the sources of an earlier version too, when they are in build/old.
+    build session-new.exe -include "$root/tests/slow.h" "$root/tests/session.c" "$root"/src/horizons/{world,voxels,lakes,native,reach,view}.c "$root"/src/windows/port.c
+    old=$root/build/old
+    if [[ -d $old ]]; then
+        cp "$root/tests/session.c" "$old/tests/"
+        flags=("${flags[@]/#-I$root/-I$old}")
+        build session-old.exe -DOLD -include "$root/tests/slow.h" "$old/tests/session.c" "$old"/src/horizons/{world,voxels,lakes,native,reach,view}.c "$root"/src/windows/port.c
+    fi
     exit
 fi
 sources=("$root"/src/{core,gl,hook,horizons,menu}/*.c "$root"/src/windows/port.c "$root"/src/canvas/canvas.c)

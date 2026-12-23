@@ -7,6 +7,7 @@ static struct {
     HwRange *free; // sorted
     int count, capacity;
     int uploaded, full; // for this picture
+    int size, refused;  // refused: pictures without room for all, since the last report
 } pool;
 
 static void give_back(HwRange r)
@@ -54,7 +55,23 @@ static int reserve(int size)
     return -1;
 }
 
-void pool_setup(int size) { give_back((HwRange){0, size}); }
+void pool_setup(int size)
+{
+    pool.size = size;
+    give_back((HwRange){0, size});
+}
+
+void pool_health(HzHealth *health)
+{
+    int left = 0;
+    for (int i = 0; i < pool.count; i++)
+        left += pool.free[i].size;
+    health->room = (int)((long long)pool.size * 8 >> 20);
+    health->used = (int)((long long)(pool.size - left) * 8 >> 20);
+    health->crowded = pool.refused;
+    pool.refused = 0;
+}
+
 void pool_begin(void) { pool.uploaded = pool.full = 0; }
 
 void pool_reclaim(void)
@@ -77,6 +94,7 @@ static void evict(int olderThan)
 
 void pool_evict(void)
 {
+    pool.refused += pool.full;
     if (pool.full)
         evict(2);
     else if (hz.rendered % 256 == 0)
