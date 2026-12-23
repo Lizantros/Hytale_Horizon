@@ -57,11 +57,13 @@ function Test-Client([string]$folder) {
 
 # NVIDIA's library comes from NVIDIA itself. This is the exact file the mod was written for.
 $nvidia = 'https://raw.githubusercontent.com/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/lib/Windows_x86_64/rel/nvngx_dlssg.dll'
+$builtPart = Join-Path $PSScriptRoot 'framegen'
 $nvidiaHash = '8D59D49B36410DD6B62FEF2503A5871D347415BD85D943FA0848563A95DD50C7'
 
 function Test-Wanted([bool]$before) {
     if ($FrameGeneration) { return $true }
     if ($NoFrameGeneration) { return $false }
+    if (-not (Test-Path -LiteralPath $builtPart)) { return $false } # a download without that part
     if ($env:HORIZON_NO_PAUSE) { return $before }
     $cards = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'NVIDIA.*RTX' })
     if (-not $cards.Count) { return $before }
@@ -139,9 +141,8 @@ try {
     $part = Join-Path $folder 'framegen'
     $wanted = Test-Wanted (Test-Path -LiteralPath $part)
     if ($wanted) {
-        $builtPart = Join-Path $PSScriptRoot 'framegen'
         if (-not (Test-Path -LiteralPath $builtPart)) {
-            Stop-Here 'Some files of Hytale Horizon are missing. Extract the whole zip file again. Nothing was changed.'
+            Stop-Here 'This download does not have frame generation. Nothing was changed.'
         }
         $installedLibrary = Join-Path $part 'nvngx_dlssg.dll'
         $download = Get-Nvidia $installedLibrary
