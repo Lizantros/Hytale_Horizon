@@ -44,7 +44,8 @@ struct, and its header says what others may do with it.
 | `pool.c`, `renderer.c`, `gpu.c` | surfels on the GPU, and the picture of them | render |
 | `shade.c` | how high the shadows of hills reach, from the coarse nodes, for the lighting | render |
 | `timer.c` | what that picture costs the graphics card, for the menu and the log | render |
-| `compare.c`, `visit.c`, `place.c` | the compare view; opening the folder of the world; where the player is | render |
+| `compare.c`, `visit.c`, `place.c` | the compare view; opening, clearing and closing the folder of the world; where the player is | render |
+| `disk.c` | how much room the files take, while the menu shows it | its own |
 
 A *node* is a cube of 32³ voxels. At level 0 it is a chunk of the game, and each level doubles the size
 of a voxel, up to level 5. A *surfel* is one visible face, tuft of leaves or piece of water, in 8 bytes
@@ -84,6 +85,8 @@ does the writing, so a line costs the game some microseconds.
   short: that one has no last line `ended, problems: 0`.
 - `core/crash.c` adds where the mod crashed, when it was the mod. `addr2line -f -e <library> <place>`
   gives the function; for Windows add the ImageBase that `objdump -p` tells to the place.
+- The menu copies the log (`log_copy`), shortened to what a report on GitHub takes, with the end of the crashed one
+  when the run before was cut short.
 - Players share their logs. `log.c` takes the player's name and folders out of every line, and nobody
   writes the names of worlds or servers.
 - Files of the terrain that cannot be read are put aside as `.damaged`, never written over.

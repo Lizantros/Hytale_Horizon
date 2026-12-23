@@ -110,10 +110,16 @@ The menu is in English, and can be switched to French.
   menu, set **Distant detail** to Low on its page **Looks**, or lower the view distance of the game.
   High and Ultra show more detail and cost more. **Automatic detail** lowers it only while the game
   is slower than you want.
+- The page **Data** of the menu shows how much disk space the terrain takes, for this world and for all
+  of them. **Clear this world** deletes that of the world you are in, after a question; your Hytale save
+  and the other worlds are not touched.
 - Frame generation makes motion look smoother, but the game does not react faster. Moving creatures
   can show artifacts.
 
 ## Something is wrong
+
+**Copy the log**, on the page **Data** of the menu, puts Horizon's log on the clipboard, ready to paste into
+a report. It leaves out your name, your folders, and the names of worlds and servers.
 
 Horizon keeps its files in the folder `.horizon`, with `horizon.log`, inside the game's `Client` folder:
 

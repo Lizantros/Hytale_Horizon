@@ -944,6 +944,7 @@ int hw_released(HwRange *out, int capacity)
 
 static void clear_folder(void)
 {
+    int left = 0;
     DIR *d = opendir(hw.path);
     for (struct dirent *e; d && (e = readdir(d));) {
         char path[4600];
@@ -951,10 +952,12 @@ static void clear_folder(void)
         if (!rest || (*rest && *rest != '.'))
             continue;
         snprintf(path, sizeof path, "%s/%s", hw.path, e->d_name);
-        unlink(path);
+        left += unlink(path) != 0;
     }
     if (d)
         closedir(d);
+    if (left)
+        hw.log(PROBLEM "horizons: cannot delete %d files of the terrain: %s", left, strerror(errno));
 }
 
 void hw_start(const char *directory, int fresh, char (*candidate)[4200], int candidates, void (*log)(const char *, ...))

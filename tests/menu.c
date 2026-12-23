@@ -12,7 +12,7 @@
 typedef union { Event event; char room[128]; } Any;
 static double now = 1;
 static MenuFacts facts = {.fps = 72, .low = 58, .ms = 13.9f, .shown = 2, .generated = 5, .reflex = 1, .status = "Reflex + DLSS", .cost = 0.84f, .detail = 64,
-                          .world = "solo-Mon_monde-default-1a2b3c4d"};
+                          .world = "solo-Mon_monde-default-1a2b3c4d", .here = 431ll << 20, .all = 2362232013ll, .visit = 7};
 
 static int key(int code, int down)
 {
@@ -148,7 +148,7 @@ int main(int argc, char **argv)
     mouse(BUTTON_UP, 0, 0);
 
     // The keyboard: pages, choices, the limit of the graphics card, default.
-    for (int i = 0; i < 3; i++) tap(43);
+    for (int i = 0; i < 4; i++) tap(43);
     assert(menu.page == PAGE_SMOOTHNESS && chosen_row(menu.page) == row_of(SET_FRAMEGEN));
     facts.generated = 1;
     settle(1920, 1080);
@@ -181,6 +181,54 @@ int main(int argc, char **argv)
     facts.reflex = 1;
     settle(1920, 1080);
 
+    // The page of the data. Nothing is cleared without a yes to the question, and a double click is a no.
+    enum { ENTER = 40, LEFT = 80, RIGHT = 79, DOWN = 81, UP = 82 };
+    assert(!menu_measures());
+    mouse(BUTTON_DOWN, RAIL, rail_y(PAGE_DATA));
+    assert(menu_measures() && chosen_row(PAGE_DATA) == row_of(ACT_CLEAR));
+    double clear = ROWS + ROW * (row_place(row_of(ACT_CLEAR)) + 0.5), no = middle + 60, yes = middle - 60;
+    mouse(BUTTON_DOWN, yes, clear);
+    assert(!menu.asking);
+    mouse(BUTTON_DOWN, no, clear);
+    assert(menu.asking && !menu_clears());
+    mouse(BUTTON_DOWN, no, clear);
+    assert(!menu.asking && !menu_clears());
+    mouse(BUTTON_DOWN, no, clear);
+    mouse(BUTTON_DOWN, yes, clear);
+    assert(!menu.asking && menu_clears() == 7 && !menu_clears());
+    tap(ENTER); tap(ENTER);
+    assert(!menu.asking && !menu_clears());
+    tap(ENTER); tap(LEFT); tap(RIGHT); tap(ENTER);
+    assert(!menu.asking && !menu_clears());
+    assert(key(ENTER, 1));
+    Any held = {.event = {.type = KEY_DOWN, .key = {.code = ENTER, .down = 1, .repeat = 1}}};
+    assert(menu_event(&held) && menu.asking && key(ENTER, 0));
+    tap(ESC);
+    assert(menu_captures() && !menu.asking);
+    tap(ENTER); tap(LEFT); tap(ENTER);
+    assert(menu_clears() == 7);
+    // The question is about one world: in the next one it is gone. Without a world there is nothing to clear.
+    tap(ENTER); tap(LEFT);
+    facts.visit = 8;
+    settle(1920, 1080);
+    assert(!menu.asking);
+    tap(ENTER); tap(LEFT); tap(43); tap(75); tap(ENTER);
+    assert(menu.asking && !menu_clears());
+    facts.visit = 0;
+    settle(1920, 1080);
+    tap(ENTER); tap(LEFT); tap(ENTER);
+    assert(!menu.asking && !menu_clears());
+    facts.visit = 7;
+    settle(1920, 1080);
+    tap(DOWN);
+    assert(!menu_copies());
+    tap(ENTER);
+    assert(menu_copies() && !menu_copies());
+    menu_did(ACT_COPY, 1);
+    assert(menu.did == ACT_COPY);
+    tap(76); tap(UP);
+    assert(!menu.did && chosen_row(PAGE_DATA) == row_of(ACT_CLEAR));
+
     // Everything is on disk.
     int kept[SETTINGS];
     memcpy(kept, setting, sizeof kept);
@@ -207,6 +255,17 @@ int main(int argc, char **argv)
         assert(picture.x >= 0 && picture.y >= 0 && picture.x + picture.width <= sizes[i][0] + 1 && picture.y + picture.height <= sizes[i][1] + 1);
     }
     save(folder, "small", 800, 600);
+    for (int language = 1; language < 3; language++) {
+        setting[SET_LANGUAGE] = language;
+        menu.page = PAGE_DATA;
+        menu.selected[PAGE_DATA] = row_of(ACT_CLEAR);
+        menu.asking = menu.dirty = 1;
+        save(folder, language == 1 ? "en-asking" : "fr-asking", 1920, 1080);
+        menu.selected[PAGE_DATA] = row_of(ACT_COPY);
+        menu.asking = 0;
+        menu_did(ACT_COPY, 1);
+        save(folder, language == 1 ? "en-copied" : "fr-copied", 1920, 1080);
+    }
     setting[SET_LANGUAGE] = 1;
     setting[SET_TARGET] = 60;
     menu.page = PAGE_LOOKS;

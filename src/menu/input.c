@@ -47,7 +47,7 @@ int chosen_row(int page)
 {
     int row = menu.selected[page];
     if (rows[row].page != page) row = first_row(page); // none yet
-    while (!row_shown(row) && row + 1 < ROWS_COUNT && rows[row + 1].page == page) row++;
+    while ((!row_shown(row) || rows[row].kind == FACT) && row + 1 < ROWS_COUNT && rows[row + 1].page == page) row++;
     return row;
 }
 
@@ -66,16 +66,30 @@ void menu_settle(void)
     menu.hover = find();
 }
 
+// Whatever else the player does answers the question with no, and what was done is no longer news.
+static void forget(void) { menu.asking = menu.sure = menu.did = 0; }
+
 static void turn_page(int by)
 {
+    forget();
     do menu.page = (menu.page + PAGES + by) % PAGES;
     while (!page_shown(menu.page));
     menu.hover = find();
 }
 
+// `yes`: with the button that clears, not the one that cancels.
+static void act(int row, int yes)
+{
+    int asked = menu.asking;
+    forget();
+    if (rows[row].which == ACT_COPY) menu.copies = 1;
+    else if (menu.visit && !asked) menu.asking = 1;
+    else if (menu.visit && yes) menu.clears = menu.visit;
+}
+
 static void change(int row, int by)
 {
-    if (rows[row].kind == FACT) return;
+    if (rows[row].kind >= FACT) return;
     int which = rows[row].which, at = row_index(which), last = row_last(which);
     if (rows[row].kind == SWITCH) at = !at;
     else at += by;
@@ -87,7 +101,7 @@ static void change(int row, int by)
 
 static void reset(int row)
 {
-    if (rows[row].kind == FACT) return;
+    if (rows[row].kind >= FACT) return;
     setting[rows[row].which] = settingInfo[rows[row].which].standard;
     settings_save();
     menu.dirty = 1;
@@ -113,6 +127,9 @@ static Hit find(void)
     if (row < 0) return (Hit){HIT_NONE, 0};
     double right = PANEL + PANEL_W - 32;
     if (rows[row].kind == CHOICE && x >= right - CONTROL_W) return (Hit){x < right - CONTROL_W / 2.0 ? HIT_LESS : HIT_MORE, row};
+    // The button is on the right. To the question, that place says no: a double click must not clear anything.
+    if (rows[row].kind == ACTION && x >= right - CONTROL_W / 2.0) return (Hit){HIT_MORE, row};
+    if (rows[row].kind == ACTION && x >= right - CONTROL_W && menu.asking && rows[row].which == ACT_CLEAR) return (Hit){HIT_LESS, row};
     return (Hit){HIT_ROW, row};
 }
 
@@ -127,6 +144,7 @@ static void hover(void)
 static void open_menu(int open)
 {
     menu.open = open;
+    forget();
     menu.lent = 0;
     menu.dirty = 1;
     if (open) menu.x = menu.windowW / 2, menu.y = menu.windowH / 2, hover();
@@ -136,6 +154,14 @@ static void click(void)
 {
     hover();
     Hit hit = menu.hover;
+    if (hit.part >= HIT_ROW && rows[hit.index].kind == ACTION) {
+        menu.selected[menu.page] = hit.index;
+        if (hit.part != HIT_ROW) act(hit.index, hit.part == HIT_LESS);
+        menu.dirty = 1;
+        hover();
+        return;
+    }
+    forget();
     if (hit.part == HIT_CLOSE) open_menu(0);
     else if (hit.part == HIT_PAGE) menu.page = hit.index;
     else if (hit.part >= HIT_ROW && rows[hit.index].kind != FACT) {
@@ -151,9 +177,12 @@ static void press(int key)
     enum { ENTER = 40, ESCAPE = 41, TAB = 43, SPACE = 44, PAGE_UP = 75, DELETE = 76, PAGE_DOWN = 78, RIGHT = 79, LEFT = 80, DOWN = 81, UP = 82 };
     int row = chosen_row(menu.page);
     menu.dirty = 1;
-    if (key == ESCAPE) open_menu(0);
+    if (key == ESCAPE && menu.asking) forget();
+    else if (key == ESCAPE) open_menu(0);
     else if (key == TAB || key == PAGE_DOWN) turn_page(1);
     else if (key == PAGE_UP) turn_page(-1);
+    else if (rows[row].kind == ACTION && (key == LEFT || key == RIGHT)) menu.sure = menu.asking && key == LEFT;
+    else if (rows[row].kind == ACTION && (key == ENTER || key == SPACE)) act(row, menu.sure);
     else if (key == LEFT || key == RIGHT) change(row, key == LEFT ? -1 : 1);
     else if (key == ENTER || key == SPACE) {
         int which = rows[row].which;
@@ -162,7 +191,7 @@ static void press(int key)
     } else if (key == DELETE) reset(row);
     else if (key == UP || key == DOWN)
         for (int next = row + (key == UP ? -1 : 1); next >= 0 && next < ROWS_COUNT && rows[next].page == menu.page; next += key == UP ? -1 : 1)
-            if (rows[next].kind != FACT && row_shown(next)) { menu.selected[menu.page] = next; break; }
+            if (rows[next].kind != FACT && row_shown(next)) { menu.selected[menu.page] = next; forget(); break; }
 }
 
 // The events of SDL3 that matter here, as laid out in its public headers.
@@ -191,7 +220,9 @@ static int event_locked(const Event *event)
             return ours; // what the game has seen go down it must see go up
         }
         if (event->key.repeat && menu.keys[key]) {
-            if (menu.open && !menu.lent && key != (unsigned)setting[SET_KEY]) press((int)key);
+            if (menu.open && !menu.lent && key != (unsigned)setting[SET_KEY] &&
+                ((key != 40 && key != 44) || rows[chosen_row(menu.page)].kind != ACTION)) // held Enter presses a button once
+                press((int)key);
             return 1;
         }
         if (key == (unsigned)setting[SET_KEY]) {
@@ -264,6 +295,41 @@ int menu_captures(void)
     int captures = menu.open && !menu.lent;
     pthread_mutex_unlock(&menuLock);
     return captures;
+}
+
+int menu_measures(void)
+{
+    pthread_mutex_lock(&menuLock);
+    int measures = menu.open && menu.page == PAGE_DATA;
+    pthread_mutex_unlock(&menuLock);
+    return measures;
+}
+
+int menu_copies(void)
+{
+    pthread_mutex_lock(&menuLock);
+    int copies = menu.copies;
+    menu.copies = 0;
+    pthread_mutex_unlock(&menuLock);
+    return copies;
+}
+
+unsigned menu_clears(void)
+{
+    pthread_mutex_lock(&menuLock);
+    unsigned clears = menu.clears;
+    menu.clears = 0;
+    pthread_mutex_unlock(&menuLock);
+    return clears;
+}
+
+void menu_did(int what, int well)
+{
+    pthread_mutex_lock(&menuLock);
+    menu.did = what;
+    menu.well = well;
+    menu.dirty = 1;
+    pthread_mutex_unlock(&menuLock);
 }
 
 int menu_hides(void)

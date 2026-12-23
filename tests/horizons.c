@@ -730,6 +730,55 @@ int main(int argc, char **argv)
         assert(atoi(used + 1) == visits[v].folder && folders == (v < 1 ? 1 : v < 4 ? 2 : 3));
     }
 
+    // Clearing one of them deletes its files alone, also while it is being recorded, and the others are still recognised.
+    char folder[4300], gone[4300];
+    long long taken = 0, others = 0;
+    HzDisk room;
+    snprintf(gone, sizeof gone, "%s/../horizons/server-test.2", argv[1]);
+    for (int v = 0; v < 3; v++) {
+        static const struct { int hills, folder; } again[] = {{4, 2}, {5, 3}, {3, 1}};
+        here = (HpPlace){.known = 1, .ready = 1, .vague = 1, .visit = 30 + (unsigned)v, .name = "server-test"};
+        hills(again[v].hills);
+        hz_place(&here);
+        for (int i = 0; i < 400; i++) {
+            for (int x = 0; x < 8; x++)
+                chunk(3, x, 1, -9, 0);
+            render();
+            usleep(2000);
+        }
+        printf("after clearing %d: folder %s\n", v, strrchr(hw_path(), '.') + 1);
+        assert(atoi(strrchr(hw_path(), '.') + 1) == again[v].folder);
+        if (v)
+            continue;
+        settle();
+        while ((room = hz_disk()).here < 0) usleep(1000);
+        taken = room.here;
+        others = room.all - room.here;
+        assert(taken > 0 && others > 0 && !access(gone, F_OK));
+        for (int x = 0; x < 8; x++)
+            chunk(3, x, 1, -9, 0);
+        unsigned visit = hz_visit();
+        assert(visit && hz_clear());
+        while (!hz_visit()) {
+            hz_place(&here);
+            usleep(1000);
+        }
+        assert(hz_visit() == visit && !strcmp(strrchr(hw_path(), '/'), strrchr(gone, '/')));
+        while ((room = hz_disk()).here < 0) usleep(1000);
+        printf("%lld bytes cleared, %lld of the other worlds left\n", taken, room.all);
+        assert(room.here == 0 && room.all == others);
+        // It is left before anything is recorded, and its folder goes.
+        here.ready = 0;
+        hz_place(&here);
+        while (hz.closing) {
+            hz_place(&here);
+            usleep(1000);
+        }
+        assert(access(gone, F_OK) && !hz_visit() && !hz_clear() && hz_disk().here < 0);
+        snprintf(folder, sizeof folder, "%s/../horizons/server-test.3", argv[1]);
+        assert(!access(folder, F_OK));
+    }
+
     // A long wall between the sun and the plain: behind it, it is dark up to a height that falls with
     // the distance, and in front of it is no shadow. The same with everything turned by a quarter.
     ground(0, 8, 32);

@@ -53,7 +53,7 @@ int main(int argc, char **argv)
     SDL(bool, GL_SetSwapInterval, int); SDL(bool, PollEvent, void *); SDL(bool, PushEvent, void *);
     SDL(const bool *, GetKeyboardState, int *); SDL(bool, SetWindowRelativeMouseMode, void *, bool);
     SDL(bool, GetWindowRelativeMouseMode, void *); SDL(const char *, GetCurrentVideoDriver, void); SDL(bool, ShowWindow, void *);
-    SDL(void, Quit, void);
+    SDL(void, Quit, void); SDL(char *, GetClipboardText, void);
     proc = (void *(*)(const char *))dlsym(library, "SDL_GL_GetProcAddress");
     if (!Init(0x20)) { printf("no video: %s\n", GetError()); return 77; }
     GL_SetAttribute(17, 4); GL_SetAttribute(18, 1); GL_SetAttribute(20, 1); // 4.1 core, as Hytale asks for
@@ -185,6 +185,23 @@ int main(int argc, char **argv)
             PushEvent(&event);
         }
         if (frames == 45 && GetWindowRelativeMouseMode(window)) { puts("FAIL: the menu did not get the mouse"); return 1; }
+
+        // The page of the data: copies the log, then clears the terrain, which is recorded again.
+        static const int keys[] = {75, 81, 40, 0, 82, 40, 80, 40}; // Page up, Down, Enter; Up, Enter, Left, Enter
+        if (frames >= 50 && frames < 58) {
+            for (int down = 1; down >= 0; down--) {
+                memset(&event, 0, sizeof event);
+                event.type = down ? 0x300 : 0x301;
+                *(uint32_t *)(event.room + 24) = (uint32_t)keys[frames - 50];
+                event.room[36] = (char)down;
+                PushEvent(&event);
+            }
+            while (PollEvent(&event)) {}
+        }
+        if (frames == 53) {
+            const char *copied = GetClipboardText();
+            if (!copied || !strstr(copied, "== horizon.log\n") || !strstr(copied, " started\n")) { puts("FAIL: the log was not copied"); return 1; }
+        }
 
         // F9 shows the game alone for a while, then distant terrain is back at once.
         if ((!hidden && now > length * 0.7) || (hidden == 1 && now > length * 0.8)) {
