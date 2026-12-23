@@ -60,8 +60,6 @@ void main() {
                 uint c = uint(seen.r), i = uint(seen.g);
                 vec2 o = vec2(i&255u,(i>>8)&255u)/127.0-1.0;
                 vec2 up = vec2(o.x,1.0-abs(o.x)-abs(o.y)); // the normal, to the east and up
-                uint face = i&7u; // where lamps shine
-                if ((i&(1u<<23)) != 0u) up = vec2(face == 0u ? -1.0 : face == 1u ? 1.0 : 0.0,face == 2u ? -1.0 : face == 3u ? 1.0 : 0.0);
                 float light = 0.8+0.2*up.y+0.08*up.x;
                 color = seen.a > 0.0 ? vec3(c&255u,(c>>8)&255u,c>>16)/255.0*light : vec3(0.35,0.5,0.7);
             }
