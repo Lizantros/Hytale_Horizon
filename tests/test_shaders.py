@@ -11,8 +11,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SHADERS = Path(os.environ.get('HYTALE_SHADERS', '/nonexistent'))
-KINDS = {'MapChunkVS': 1, 'DeferredFS': 2, 'SkyFS': 3, 'CloudsFS': 4, 'BasicFS': 5, 'Batcher2DFS': 6, 'MapChunkFS': 7}
-VARIANTS = {'DeferredFS': ('USE_SKY_AMBIENT', 'USE_MOOD_FOG', 'USE_LINEAR_Z', 'USE_SSAO', 'USE_CLOUDS_SHADOWS'),
+KINDS = {'MapChunkVS': 1, 'DeferredFS': 2, 'SkyFS': 3, 'CloudsFS': 4, 'BasicFS': 5, 'Batcher2DFS': 6, 'MapChunkFS': 7, 'LightClusteredFS': 8}
+VARIANTS = {'DeferredFS': ('USE_SKY_AMBIENT', 'USE_MOOD_FOG', 'USE_LINEAR_Z', 'USE_SSAO', 'USE_CLOUDS_SHADOWS', 'USE_DEFERRED_SHADOW'),
             'MapChunkVS': ('ALPHA_BLEND', 'ALPHA_TEST', 'USE_MOOD_FOG', 'NEAR', 'USE_FOG', 'USE_SCENE_DATA_OVERRIDE'),
             'MapChunkFS': ('ALPHA_BLEND', 'USE_FOG', 'USE_OIT', 'USE_SKY_AMBIENT', 'USE_CLUSTERED_LIGHTING', 'USE_SCENE_DATA_OVERRIDE'),
             'BasicFS': ('WRITE_ALPHA', 'USE_DISCARD', 'USE_COLOR_AND_OPACITY')}
@@ -66,7 +66,7 @@ class Shaders(unittest.TestCase):
 
     def test_every_variant_compiles(self):
         for name in KINDS:
-            if name == 'Batcher2DFS':
+            if name in ('Batcher2DFS', 'LightClusteredFS'):
                 continue
             vertex, compiled, meshes = name.endswith('VS'), 0, set()
             for values in itertools.product((0, 1), repeat=len(VARIANTS.get(name, ('USE_MOOD_FOG',)))):
@@ -84,6 +84,9 @@ class Shaders(unittest.TestCase):
                 meshes.add(mesh)
                 answer = self.compiles(result, vertex)
                 self.assertEqual(answer.returncode, 0, (name, flags, answer.stdout))
+                if name == 'DeferredFS':
+                    self.assertIn('hasBloom ? 0.0 : sunOcclusion', result)
+                    self.assertIn('HORIZON_HAS_CASCADES', result.split('// Hytale Horizon adds')[0])
                 compiled += 1
             self.assertGreater(compiled, 0, name)
             if vertex:
