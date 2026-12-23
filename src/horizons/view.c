@@ -113,6 +113,9 @@ static void visit(HwNode *n, Part part)
             emit(n, lo, side, HV_WATER, part);
         return; // Hytale's
     }
+    // Close by the game shows all the ground there is.
+    if (!n->level && !view.all && n->childMask & HW_MENDED && native_inside(across))
+        return;
     float finer = 0;
     if (n->level && n->childMask)
         finer = melt(n, d < (float)(view.base << (n->level - 1)) && (children_ready(n) || !pool_resident(n)));

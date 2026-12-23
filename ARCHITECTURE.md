@@ -38,6 +38,7 @@ struct, and its header says what others may do with it.
 | `recorder.c`, `atlas.c` | copy meshes and block textures from the GPU, without waiting for it | render |
 | `world.c` | owns all nodes, their files and levels; recognises worlds that servers do not name | worker |
 | `voxels.c`, `lakes.c` | meshes to surfels, eight nodes to a coarser one, water that was lost; no OpenGL | worker |
+| `gaps.c` | ground for places that were never recorded, guessed from their edges; no OpenGL | worker |
 | `crowns.c` | leaves for trees that were seen without: learns their shape and color from whole trees | worker |
 | `glow.c` | the light of lava on the land around it, for terrain recorded before light was kept | worker |
 | `view.c`, `native.c` | what to draw: finer nearby, nothing where the game draws | render |
@@ -61,6 +62,10 @@ and its children are both drawn while one turns into the other, and share the pi
 
 The game draws no leaves for the chunks farthest away. `crowns.c` guesses them, and a node of level 0
 tells which it has in `childMask`: `HW_OWN` from the game, `HW_GROWN` guessed. Those of the game always win.
+
+It does not hand over what it never drew either, such as the floor of a valley behind a hill. `gaps.c`
+fills holes of up to 40,000 blocks that have known land all around: `HW_MENDED` in `childMask`, and
+`hv_guessed` for the faces. Real ground removes the guess in its chunk. Land that just ends stays open.
 
 The worker owns the nodes. The render thread reads them under `hw_lock`, and only tries to take it: when
 the worker is busy, the last view serves again.
@@ -96,7 +101,8 @@ does the writing, so a line costs the game some microseconds.
 
 - OpenGL functions above 4.1 need a replacement in `gl/gl41.c`, and Cairo functions one in `src/canvas`.
 - The library must load with the glibc of the Flatpak runtime; `build.sh` checks that.
-- Prefixes: `hz_` distant terrain, `hw_` its worker, `hv_` voxels, `hc_` crowns, `hg_` glow, `hl_` lakes, `hp_` place,
+- Prefixes: `hz_` distant terrain, `hw_` its worker, `hv_` voxels, `hc_` crowns, `hg_` glow, `hl_` lakes,
+  `hm_` gaps, `hp_` place,
   `hf_` frame generation.
 - Run `tests/all.sh` before each push. GitHub runs it too, and the tests for Windows and macOS.
 - A bug that is fixed gets a test that fails without the fix.
