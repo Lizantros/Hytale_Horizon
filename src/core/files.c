@@ -33,10 +33,10 @@ const char *mod_directory(void)
     return directory;
 }
 
-char *read_file(const char *name, size_t *size)
+static char *read_from(const char *folder, const char *name, size_t *size)
 {
     char path[PATH_MAX + 256];
-    snprintf(path, sizeof path, "%s/files/%s", mod_directory(), name);
+    snprintf(path, sizeof path, "%s/%s/%s", mod_directory(), folder, name);
     FILE *file = fopen(path, "rb");
     if (!file) return NULL;
     char *text = NULL;
@@ -49,3 +49,6 @@ char *read_file(const char *name, size_t *size)
     fclose(file);
     return text;
 }
+
+char *read_file(const char *name, size_t *size) { return read_from("files", name, size); }
+char *read_pack(const char *name) { return read_from("shaderpack", name, NULL); }

@@ -25,6 +25,8 @@ struct, and its header says what others may do with it.
 
 1. `programs.c` recognises the shaders that matter when the game compiles them (`shaders.c`), and adds
    distant terrain to its lighting, sky and fog.
+   `packs.c` holds the added lines, with the shader pack of the player when there is one. Shaders of other
+   mods that ask for distant terrain get `interface.glsl` instead: see [SHADERS.md](SHADERS.md).
 2. `camera.c` keeps copies of the scene data the game uploads.
 3. `terrain.c` hands each terrain mesh the game draws to `hz_mesh`, and calls `hz_render` right before
    the lighting, which then mixes both by depth.
@@ -103,6 +105,7 @@ does the writing, so a line costs the game some microseconds.
 
 ## Rules
 
+- What SHADERS.md promises to shader packs and other mods stays as it is. Without them, no shader may change.
 - OpenGL functions above 4.1 need a replacement in `gl/gl41.c`, and Cairo functions one in `src/canvas`.
 - The library must load with the glibc of the Flatpak runtime; `build.sh` checks that.
 - Prefixes: `hz_` distant terrain, `hw_` its worker, `hv_` voxels, `hc_` crowns, `hg_` glow, `hl_` lakes,

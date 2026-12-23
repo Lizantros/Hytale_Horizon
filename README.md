@@ -134,7 +134,8 @@ repair Hytale in its launcher.
 
 ## For developers
 
-[ARCHITECTURE.md](ARCHITECTURE.md) explains how the code is laid out.
+[ARCHITECTURE.md](ARCHITECTURE.md) explains how the code is laid out, and [SHADERS.md](SHADERS.md) how
+shader packs and other mods can change the look of distant terrain.
 
 `build-windows.sh` builds the Windows version on Linux with MinGW-w64, `build-macos.sh` the Mac
 version on a Mac, and `tools/package.sh Windows|macOS` puts the download together. GitHub does all of

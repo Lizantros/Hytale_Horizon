@@ -165,6 +165,17 @@ float horizonSun(vec3 ray)
     }
     return 1.0 - 0.5 * dark;
 }
+// Whether someone or something of the game stands in front of the distant terrain, both from the camera.
+bool horizonInFront(vec3 ray, vec3 position)
+{
+    vec3 behind = ray - position;
+    float gap = dot(behind, normalize(CameraDirection.xyz));
+    return gap > 3.0 && max(abs(behind.y), 0.05 * gap) > 1.2;
+}
+#ifndef HORIZON_GUEST // shaders of other mods light it themselves, see interface.glsl
+#ifdef HORIZON_PACK
+vec3 horizonPacked(vec3 standard);
+#endif
 // See horizons/voxel.frag for the format, and the game's MapChunkVS.glsl for the light.
 void horizonShade(vec2 uv, out vec4 result, out vec3 ray)
 {
@@ -192,6 +203,9 @@ void horizonShade(vec2 uv, out vec4 result, out vec3 ray)
 #endif
     result.rgb = shines ? albedo : albedo * light; // lava needs no light
     if (uHookHorizonLooks.x >= 0.0 && (info & 65536u) != 0u && ray.y < 0.0) result.rgb = horizonReflect(result.rgb, ray, sky, sun);
+#ifdef HORIZON_PACK
+    result.rgb = horizonPacked(result.rgb);
+#endif
 #ifdef HORIZON_HAS_FOG
     vec4 fog = computeFog(ray, CameraPosition, SunPositionWS, FogTopColor.rgb, FogFrontColor.rgb, FogBackColor.rgb,
                           horizonFog(ray), horizonMood(ray), FogHeightDensityAtViewer, uFogNoiseTexture, SceneBrightness.r);
@@ -216,10 +230,8 @@ void horizonBlend(vec2 uv, vec3 position, inout vec4 color)
     vec4 other;
     vec3 ray;
     horizonShade(uv, other, ray);
-    // Someone or something of the game stands in front: that stays.
-    vec3 behind = ray - position;
-    float gap = dot(behind, normalize(CameraDirection.xyz));
-    if (gap > 3.0 && max(abs(behind.y), 0.05 * gap) > 1.2) return;
+    if (horizonInFront(ray, position)) return;
     color.rgb = mix(color.rgb, other.rgb, share);
 }
+#endif
 #endif
