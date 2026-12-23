@@ -140,3 +140,14 @@ HYTALE_SHADERS=/path/to/game/shaders python3 tests/test_shaders.py
 `HORIZON_GL41=1 tests/horizons.sh` tries what Macs use, `CANVAS=1 tests/menu.sh` the menu of Windows
 and Mac. `tests/game.sh` runs a stand-in for the game in a hidden screen and needs gamescope, SDL3,
 an NVIDIA card and `./build.sh --frame-generation`.
+
+## License
+
+Hytale Horizon is under the [MIT license](LICENSE): use it, change it and build on it, as long as you
+keep the notice with Lizantros' name. A few files keep their own license:
+
+- the Cantarell font in `files/fonts`: [SIL Open Font License](files/fonts/Cantarell-OFL.txt);
+- Khronos' OpenGL headers in `src/khronos`: the notices are in the files.
+
+NVIDIA's frame generation library and headers are not part of this repository. Those who build or add
+that part download them from NVIDIA, under NVIDIA's own license.

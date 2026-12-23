@@ -14,7 +14,7 @@ rm -rf -- "$out"
 mkdir -p "$out/horizon"
 cp "$library" "$out/horizon/"
 cp -R "$root/files" "$out/horizon/files"
-cp "$root/README.md" "$out/README.md"
+cp "$root/README.md" "$root/LICENSE" "$out/"
 if [[ $1 == Windows ]]; then
     cp "$root"/installers/windows/*.bat "$out/"
     cp "$root/installers/windows/install.ps1" "$out/horizon/"
