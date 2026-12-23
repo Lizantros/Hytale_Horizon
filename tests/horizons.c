@@ -13,6 +13,7 @@
 // With what these keep to themselves.
 #include "../src/horizons/atlas.c"
 #include "../src/horizons/compare.c"
+#include "../src/horizons/reach.h"
 #include "../src/horizons/recorder.c"
 
 enum { W = 161, H = 97, TILES = 40, MESHES = 4 };
@@ -358,6 +359,16 @@ int main(int argc, char **argv)
         render();
     for (int i = 0; i < HZ_SECTORS; i++)
         assert(hz_reach()[i] > 480 && hz_reach()[i] < 1000);
+    // No wall of fog between a direction that is known far and one that is not.
+    float ends[HZ_SECTORS];
+    for (int i = 0; i < HZ_SECTORS; i++)
+        ends[i] = i < 4 || i == 20 ? 300 : 16000;
+    reach_soften(ends);
+    for (int i = 0; i < HZ_SECTORS; i++) {
+        float next = ends[(i + 1) % HZ_SECTORS];
+        assert(ends[i] >= 300 && ends[i] <= next * 2 && next <= ends[i] * 2);
+    }
+    assert(ends[0] == 300 && ends[20] == 300 && ends[4] == 600 && ends[12] > 16000 * 0.9f);
 
     // Files: another slot is empty, this one comes back, also after a long journey.
     here.ready = 0;
