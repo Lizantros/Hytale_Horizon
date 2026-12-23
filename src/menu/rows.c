@@ -27,6 +27,10 @@ const Row rows[ROWS_COUNT] = {
      {"Hills and trees melt into their finer or coarser shape instead of jumping to it. Costs a little while you move.",
       "Les collines et les arbres passent en fondu à leur forme plus fine ou plus simple, au lieu de changer d'un coup. "
       "Coûte un peu pendant vos déplacements."}, {SAME("")}},
+    {PAGE_LOOKS, SWITCH, SET_WATER, {"Water reflections", "Reflets sur l'eau"},
+     {"Distant lakes and seas have waves that reflect the sky and glitter in the sun. Costs next to nothing without water in view.",
+      "Les lacs et les mers au loin ont des vagues qui reflètent le ciel et scintillent au soleil. Ne coûte presque rien sans eau en vue."},
+     {SAME("")}},
     {PAGE_SMOOTHNESS, CHOICE, SET_FRAMEGEN, {"Frame generation", "Génération d'images"},
      {"NVIDIA DLSS draws pictures between those of the game. Motion looks smoother, but the game does not react faster. "
       "Needs a GeForce RTX 40 or newer, 3x and more an RTX 50.",

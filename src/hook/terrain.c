@@ -1,6 +1,8 @@
 // See terrain.h.
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include "core/clock.h"
 #include "core/files.h"
 #include "core/settings.h"
 #include "hook/camera.h"
@@ -104,6 +106,9 @@ static void before_draw(GLsizei count, GLenum type, const void *indices, int ele
         int valid = litFrame == frame && horizonImage;
         r_glProgramUniform1i(programs_current_id(), p->valid, valid);
         if (!valid) return;
+        // Starts again each hour, or the numbers get too large for smooth waves.
+        if (p->waves >= 0)
+            r_glProgramUniform1f(programs_current_id(), p->waves, setting[SET_WATER] ? (float)fmod(seconds(), 3600) : -1);
         // The game uses fewer than 32 units: nothing to put back but the active one.
         GLint unit;
         r_glGetIntegerv(GL_ACTIVE_TEXTURE, &unit);

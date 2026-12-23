@@ -1,0 +1,200 @@
+// How distant terrain is lit: the lines added to a stand-in for the game's lighting, on a made-up lake
+// with a shore. Usage: looks <game.glsl> [picture.ppm]
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../src/hook/shaders.h"
+#include "context.h"
+#include "scene.h"
+
+enum { W = 960, H = 540, SCENE = 256, SHORE = W / 4, UP = 127 | 127 << 8 | 15 << 17, WATER = 1 << 16 };
+#define GL(type, name) static type name;
+#define ALL(X)                                                                                                                     \
+    X(PFNGLCREATESHADERPROC, glCreateShader) X(PFNGLSHADERSOURCEPROC, glShaderSource) X(PFNGLCOMPILESHADERPROC, glCompileShader)    \
+    X(PFNGLCREATEPROGRAMPROC, glCreateProgram) X(PFNGLATTACHSHADERPROC, glAttachShader) X(PFNGLLINKPROGRAMPROC, glLinkProgram)      \
+    X(PFNGLGETPROGRAMIVPROC, glGetProgramiv) X(PFNGLGETPROGRAMINFOLOGPROC, glGetProgramInfoLog) X(PFNGLUSEPROGRAMPROC, glUseProgram) \
+    X(PFNGLGETSHADERINFOLOGPROC, glGetShaderInfoLog) X(PFNGLGETUNIFORMLOCATIONPROC, glGetUniformLocation) X(PFNGLUNIFORM1IPROC, glUniform1i) \
+    X(PFNGLUNIFORM1FPROC, glUniform1f) X(PFNGLUNIFORM1FVPROC, glUniform1fv) X(PFNGLGENBUFFERSPROC, glGenBuffers)                    \
+    X(PFNGLBINDBUFFERBASEPROC, glBindBufferBase) X(PFNGLBUFFERDATAPROC, glBufferData) X(PFNGLGENVERTEXARRAYSPROC, glGenVertexArrays) \
+    X(PFNGLBINDVERTEXARRAYPROC, glBindVertexArray) X(PFNGLGENTEXTURESPROC, glGenTextures) X(PFNGLBINDTEXTUREPROC, glBindTexture)    \
+    X(PFNGLACTIVETEXTUREPROC, glActiveTexture) X(PFNGLTEXIMAGE2DPROC, glTexImage2D) X(PFNGLTEXPARAMETERIPROC, glTexParameteri)     \
+    X(PFNGLGENFRAMEBUFFERSPROC, glGenFramebuffers) X(PFNGLBINDFRAMEBUFFERPROC, glBindFramebuffer)                                  \
+    X(PFNGLFRAMEBUFFERTEXTURE2DPROC, glFramebufferTexture2D) X(PFNGLVIEWPORTPROC, glViewport) X(PFNGLDRAWARRAYSPROC, glDrawArrays)  \
+    X(PFNGLREADPIXELSPROC, glReadPixels) X(PFNGLGETERRORPROC, glGetError) X(PFNGLGETUNIFORMBLOCKINDEXPROC, glGetUniformBlockIndex)
+ALL(GL)
+
+typedef float Picture[H][W][4];
+static Picture surface, plain, waves, later;
+static float scene[SCENE];
+static GLuint program;
+
+static char *whole_file(const char *name)
+{
+    FILE *file = fopen(name, "rb");
+    assert(file);
+    char *text = calloc(1, 1 << 16);
+    assert(fread(text, 1, (1 << 16) - 1, file) > 0);
+    fclose(file);
+    return text;
+}
+
+static GLuint picture(int unit, GLenum format, GLenum cells, const void *from)
+{
+    GLuint made;
+    glGenTextures(1, &made);
+    glActiveTexture(GL_TEXTURE0 + (GLenum)unit);
+    glBindTexture(GL_TEXTURE_2D, made);
+    glTexImage2D(GL_TEXTURE_2D, 0, (GLint)format, W, H, 0, cells, GL_FLOAT, from);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    return made;
+}
+
+static void compile(const char *added)
+{
+    char *patched = shader_patch(lightingFS, SHADER_LIGHTING, added);
+    assert(patched);
+    const char *source[2] = {screenVS, patched};
+    program = glCreateProgram();
+    for (int i = 0; i < 2; i++) {
+        GLuint shader = glCreateShader(i ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
+        glShaderSource(shader, 1, &source[i], NULL);
+        glCompileShader(shader);
+        char why[2048] = "";
+        glGetShaderInfoLog(shader, sizeof why, NULL, why);
+        if (*why)
+            puts(why);
+        glAttachShader(program, shader);
+    }
+    glLinkProgram(program);
+    GLint ok = 0;
+    glGetProgramiv(program, GL_LINK_STATUS, &ok);
+    assert(ok);
+    glUseProgram(program);
+    free(patched);
+}
+
+// The direction of a pixel, from 60 blocks above the water, looking down a little along -z.
+static void direction(int x, int y, float out[3])
+{
+    out[0] = (((float)x + 0.5f) / W * 2 - 1) / 0.9f;
+    out[1] = (((float)y + 0.5f) / H * 2 - 1) / 1.6f - 0.2f;
+    out[2] = -1;
+}
+
+static void light(float seconds, Picture to)
+{
+    glUniform1f(glGetUniformLocation(program, "uHookHorizonWaves"), seconds);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glReadPixels(0, 0, W, H, GL_RGBA, GL_FLOAT, to);
+    assert(!glGetError());
+}
+
+static void save(const char *name, Picture from)
+{
+    FILE *file = fopen(name, "wb");
+    assert(file);
+    fprintf(file, "P6 %d %d 255\n", W, H);
+    for (int y = H - 1; y >= 0; y--)
+        for (int x = 0; x < W; x++)
+            for (int i = 0; i < 3; i++)
+                fputc((int)(fminf(1, fmaxf(0, surface[y][x][3] > 0 ? from[y][x][i] : scene[196 + i])) * 255), file);
+    fclose(file);
+}
+
+int main(int argc, char **argv)
+{
+    setvbuf(stdout, NULL, _IONBF, 0);
+    assert(argc > 1);
+    if (!context())
+        return 77;
+#define LOAD(type, name) name = (type)proc(#name); assert(name);
+    ALL(LOAD)
+    char *added = whole_file(argv[1]);
+    compile(added);
+    free(added);
+
+    // The scene: the sun low in front, a blue sky that is paler at the horizon, and hardly any fog.
+    float *inverse = scene + 96; // of the view and its projection: x and y from the picture, z ahead
+    inverse[0] = 1 / 0.9f, inverse[5] = 1 / 1.6f, inverse[13] = -0.2f, inverse[14] = -1, inverse[15] = 1;
+    scene[133] = 100;
+    scene[138] = -1;
+    const float height = 0.35f, sun[3] = {0.1f, height, -sqrtf(1 - height * height - 0.01f)};
+    memcpy(scene + 168, sun, sizeof sun);
+    static const float colors[][4] = {{1, 0.95f, 0.85f, 1}, {1, 1, 1, 1}, {0.2f, 0.25f, 0.3f, 1}, {0.2f, 0.25f, 0.3f, 1},
+                                      {0.25f, 0.45f, 0.85f, 1}, {0.8f, 0.8f, 0.75f, 1}, {0.6f, 0.72f, 0.88f, 1}};
+    memcpy(scene + 176, colors, sizeof colors);
+    scene[204] = 9000, scene[205] = 10000;
+    GLuint buffer, array, target;
+    glGenBuffers(1, &buffer);
+    glBindBufferBase(GL_UNIFORM_BUFFER, 0, buffer);
+    glBufferData(GL_UNIFORM_BUFFER, sizeof scene, scene, GL_STATIC_DRAW);
+    glGenVertexArrays(1, &array);
+    glBindVertexArray(array);
+
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            float way[3];
+            direction(x, y, way);
+            if (way[1] > -60.0f / 4000)
+                continue; // the sky
+            int land = x < SHORE;
+            surface[y][x][0] = (float)(land ? 70 | 110 << 8 | 50 << 16 : 30 | 80 << 8 | 130 << 16);
+            surface[y][x][1] = (float)(UP | (land ? 0 : WATER));
+            surface[y][x][3] = -60 / way[1];
+        }
+    static float open[H][W];
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++)
+            open[y][x] = 1;
+    picture(2, GL_R32F, GL_RED, open);
+    picture(3, GL_RGBA32F, GL_RGBA, surface);
+    GLuint result = picture(4, GL_RGBA32F, GL_RGBA, NULL);
+    glGenFramebuffers(1, &target);
+    glBindFramebuffer(GL_FRAMEBUFFER, target);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, result, 0);
+    glViewport(0, 0, W, H);
+    glUniform1i(glGetUniformLocation(program, "uDepthTexture"), 2);
+    glUniform1i(glGetUniformLocation(program, "uHookHorizon"), 3);
+    glUniform1i(glGetUniformLocation(program, "uHookHorizonValid"), 1);
+
+    light(-1, plain);
+    light(100, waves);
+    light(101, later);
+    if (argc > 2)
+        save(argv[2], waves);
+
+    // Land stays as it is, and without waves water is lit like land.
+    int moved = 0, wet = 0;
+    double toSun = 0, aside = 0;
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            if (!(surface[y][x][3] > 0))
+                continue;
+            if (x < SHORE) {
+                assert(!memcmp(plain[y][x], waves[y][x], sizeof plain[y][x]));
+                continue;
+            }
+            for (int i = 0; i < 3; i++)
+                assert(waves[y][x][i] >= 0 && waves[y][x][i] < 4 && fabsf(plain[y][x][i] - plain[0][W - 1][i]) < 0.01f);
+            wet++;
+            moved += fabsf(waves[y][x][0] - later[y][x][0]) > 0.004f;
+            if (abs(x - (int)(W * 0.548f)) < 40)
+                toSun += waves[y][x][0];
+            if (x >= W - 80)
+                aside += waves[y][x][0];
+        }
+    // The sun glitters below itself, far water takes the color of the sky, and the waves move.
+    float shore = 0, near = 0;
+    for (int x = W - 80; x < W; x++) {
+        int y = H - 1;
+        while (!(surface[y][x][3] > 0))
+            y--;
+        shore += waves[y][x][0] / 80;
+        near += waves[0][x][0] / 80;
+    }
+    printf("water: %d pixels, %d move; %.2f times brighter below the sun; %.2f far away and %.2f near\n", wet, moved, toSun / aside, shore, near);
+    assert(moved > wet / 4 && toSun > aside * 1.2 && shore > near * 1.3f);
+    puts("PASS: looks");
+}

@@ -106,8 +106,8 @@ The menu is in English, and can be switched to French.
 - Terrain appears in the distance once you have been near it. Each world, server and dimension has
   its own.
 - Distant terrain costs graphics power. If the game gets slow, choose a shorter distance in the
-  menu, set **Distant detail** to Low (on the page **Looks**), or lower the view distance of the game. High and Ultra show
-  more detail and cost more.
+  menu, set **Distant detail** to Low on its page **Looks**, or lower the view distance of the game.
+  High and Ultra show more detail and cost more.
 - Frame generation makes motion look smoother, but the game does not react faster. Moving creatures
   can show artifacts.
 
@@ -133,6 +133,7 @@ that and runs `tests/windows.ps1` and `tests/macos.sh` for each push. On Linux:
 
 ```bash
 tests/horizons.sh
+tests/looks.sh
 tests/menu.sh
 tests/generator.sh
 tests/game.sh

@@ -128,6 +128,7 @@ static void APIENTRY my_glLinkProgram(GLuint id)
             found.horizon = r_glGetUniformLocation(id, "uHookHorizon");
             found.valid = r_glGetUniformLocation(id, "uHookHorizonValid");
             found.reach = r_glGetUniformLocation(id, "uHookHorizonReach");
+            found.waves = r_glGetUniformLocation(id, "uHookHorizonWaves");
             found.tint = found.mesh == HV_MESH_FLUIDS ? r_glGetUniformLocation(id, "uWaterTintColor") : -1;
             GLuint block = r_glGetUniformBlockIndex(id, "uboSceneDataBlock");
             if (block != GL_INVALID_INDEX) found.block = (int)block;

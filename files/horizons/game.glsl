@@ -2,6 +2,7 @@
 uniform sampler2D uHookHorizon;
 uniform int uHookHorizonValid;
 uniform float uHookHorizonReach[32];
+uniform float uHookHorizonWaves; // seconds of the waves on distant water, negative for water without any
 
 #ifndef HORIZON_VERTEX
 bool horizonCovers()
@@ -60,6 +61,49 @@ vec4 horizonMood(vec3 ray)
 #endif
 #endif
 #ifdef HORIZON_SURFACE
+// Slope of a surface of bumps one unit wide, about 1 at most.
+vec2 horizonBumps(vec2 p)
+{
+    ivec2 cell = ivec2(floor(p));
+    vec4 height;
+    for (int i = 0; i < 4; i++) {
+        uint n = uint((cell.x + (i & 1)) * 73856093) ^ uint((cell.y + (i >> 1)) * 19349663);
+        n = (n ^ (n >> 15)) * 0x2c1b3c6du;
+        n ^= n >> 12;
+        height[i] = float(n & 65535u) / 65535.0;
+    }
+    vec2 f = fract(p), s = f * f * (3.0 - 2.0 * f);
+    return 6.0 * f * (1.0 - f) * (height.yz - height.x + (height.x - height.y - height.z + height.w) * s.yx) * 0.67;
+}
+// Distant water reflects the sky, the more the flatter one looks at it, and the sun on its waves.
+vec3 horizonReflect(vec3 color, vec3 ray, float sky)
+{
+    vec3 way = normalize(ray);
+    float height = max(-way.y, 0.02);
+    // Waves smaller than a pixel only blur the sun.
+    float pixel = length(ray) * 1.2 / float(textureSize(uHookHorizon, 0).y) / sqrt(height);
+    vec2 slope = vec2(0.0), at = ray.xz + CameraPosition.xz;
+    float width = 23.0, blur = 0.004;
+    for (int i = 0; i < 3; i++) {
+        float shown = 1.0 / (1.0 + 4.0 * pixel * pixel / (width * width));
+        slope += 0.05 * shown * horizonBumps(at / width + uHookHorizonWaves * vec2(0.9, 0.5) / sqrt(width));
+        blur += 0.003 * (1.0 - shown * shown);
+        at = mat2(0.8, 0.6, -0.6, 0.8) * at;
+        width *= 0.37;
+    }
+    vec3 normal = normalize(vec3(-slope.x, 1.0, -slope.y));
+    float mirror = 0.02 + 0.8 * pow(1.0 - clamp(dot(normal, -way), 0.0, 1.0), 5.0);
+    // The sky there, with the colors that the game's fog takes from it.
+    vec3 up = reflect(way, normal);
+    up.y = abs(up.y);
+    vec3 above = mix(mix(FogBackColor.rgb, FogFrontColor.rgb, dot(up, SunPositionWS) * 0.5 + 0.5), FogTopColor.rgb, clamp(up.y * 1.25, 0.0, 1.0));
+    // How many of the waves have the slope that shows the sun.
+    vec3 between = normalize(SunPositionWS - way + vec3(0.0, 0.0001, 0.0));
+    vec2 off = between.xz / max(between.y, 0.05) + slope;
+    float sun = exp(-dot(off, off) / blur) / (12.6 * blur * height) * (0.02 + 0.98 * pow(1.0 - clamp(dot(between, -way), 0.0, 1.0), 5.0));
+    sun = sun / (2.0 + sun) * smoothstep(0.0, 0.1, SunPositionWS.y); // never a plain white
+    return mix(color, above, mirror * sky) + SunLightColor.rgb * SunLightColor.a * sun * sky;
+}
 // See horizons/voxel.frag for the format, and the game's MapChunkVS.glsl for the light.
 void horizonShade(vec2 uv, out vec4 result, out vec3 ray)
 {
@@ -79,6 +123,7 @@ void horizonShade(vec2 uv, out vec4 result, out vec3 ray)
     light += computeSkyAmbient(normal, SunPositionWS, AmbientBackColor, AmbientFrontColor, AmbientIntensity, sky);
 #endif
     result.rgb = albedo * light;
+    if (uHookHorizonWaves >= 0.0 && (info & 65536u) != 0u && ray.y < 0.0) result.rgb = horizonReflect(result.rgb, ray, sky);
 #ifdef HORIZON_HAS_FOG
     vec4 fog = computeFog(ray, CameraPosition, SunPositionWS, FogTopColor.rgb, FogFrontColor.rgb, FogBackColor.rgb,
                           horizonFog(ray), horizonMood(ray), FogHeightDensityAtViewer, uFogNoiseTexture, SceneBrightness.r);

@@ -7,7 +7,7 @@ enum { HORIZON_UNIT = 32 }; // texture unit of distant terrain; the game uses fe
 
 typedef struct {
     int kind, mesh; // SHADER_*, HV_MESH_* or -1
-    int model, texture, depth, horizon, valid, reach, tint; // uniform locations
+    int model, texture, depth, horizon, valid, reach, waves, tint; // uniform locations
     int textureUnit, depthUnit, reachFrame, reachSet, block;
     float matrix[16];
     int moved; // matrix holds something

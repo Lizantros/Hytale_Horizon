@@ -17,6 +17,7 @@ hash() { (cd "$app" && find . -type f -exec shasum -a 256 {} + | sort -k 2 | sha
 "$root/tests/menu.sh" "$out"
 result=0
 "$root/tests/horizons.sh" || result=1
+"$root/tests/looks.sh" || result=1
 
 mkdir -p "$macos" "$stage/UserData/Logs"
 clang -std=gnu11 -O2 "-I$root/src/khronos" "$root/tests/game.c" -o "$macos/HytaleClient"

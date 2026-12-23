@@ -15,8 +15,9 @@ const Setting settingInfo[SETTINGS] = {
     [SET_KEY] = {"menu_key", 74, 4, {74, 73, 65, 67}},     // scancodes: Home, Insert, F8, F10
     [SET_LANGUAGE] = {"language", 1, 2, {1, 2}},           // English, French
     [SET_SMOOTH] = {"smooth_detail", 1, 2, {0, 1}},
+    [SET_WATER] = {"water_reflections", 1, 2, {0, 1}},
 };
-int setting[SETTINGS] = {2, 2048, 100, 0, 0, 0, 74, 1, 1};
+int setting[SETTINGS] = {2, 2048, 100, 0, 0, 0, 74, 1, 1, 1};
 
 static int allowed(const Setting *info, int value)
 {
