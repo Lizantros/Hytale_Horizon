@@ -14,7 +14,7 @@
 #include <sys/syscall.h>
 #endif
 
-enum { BUCKETS = 1 << 14, REGION = 8, MAGIC = 0x56485541, VERSION = 3, SAVE_SECONDS = 20 };
+enum { BUCKETS = 1 << 14, REGION = 8, MAGIC = 0x56485541, VERSION = 4, SAVE_SECONDS = 20 };
 
 enum { GUESS_BLOCKS = 32 };
 

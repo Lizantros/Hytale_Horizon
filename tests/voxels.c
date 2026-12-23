@@ -138,5 +138,18 @@ int main(void)
         }
         hv_free(&node);
     }
+
+    // A single column of water is not lost, and white water does not turn the blue one pale.
+    HvSurfel wet[4] = {{4u | HV_WATER << 15 | 15u << 18 | 19u << 22, 0xffff0000u},
+                       {8u | HV_WATER << 15 | 15u << 18 | 19u << 22, 0xffff0000u},
+                       {9u | HV_WATER << 15 | 15u << 18 | 18u << 22, 0xffffffffu},
+                       {8u | 1u << 10 | HV_WATER << 15 | 15u << 18 | 18u << 22, 0xffffffffu}};
+    node = (HvNode){.surfels = wet, .total = 4};
+    node.count[HV_WATER] = 4;
+    const HvNode *shore[8] = {&node};
+    assert(hv_parent(&up, shore) && up.count[HV_WATER] == 2 && up.total == 2);
+    for (int i = 0; i < 2; i++)
+        assert(up.surfels[i].place >> 22 == 19 && (up.surfels[i].color & 0xffffff) == 0xff0000);
+    hv_free(&up);
     puts("PASS: voxels");
 }

@@ -70,7 +70,7 @@ try {
         Check ($game.ExitCode -eq 0) "game, $way"
     }
     $env:HORIZON_GL41 = $null
-    Check ([IO.File]::ReadAllBytes($old)[4] -eq 3) 'older terrain is brought up to date'
+    Check ([IO.File]::ReadAllBytes($old)[4] -eq 4) 'older terrain is brought up to date'
     $folders = @(Get-ChildItem .horizon\horizons -Directory -Filter 'solo-Test-default-*')
     Check ($folders.Count -eq 1) 'terrain has a folder for the world'
 } finally { Pop-Location }

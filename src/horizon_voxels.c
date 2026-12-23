@@ -461,8 +461,9 @@ int hv_parent(HvNode *out, const HvNode *const part[8])
     uint8_t *solid = calloc(CELLS, 1), *border = calloc(CELLS, 1), *thin = calloc(CELLS, 1), *kept = calloc(CELLS, 1);
     Sum *post = calloc(CELLS, sizeof *post);
     int *waterEffect = calloc(CELLS, sizeof *waterEffect), *waterTop = calloc(CELLS, sizeof *waterTop), ok = 0;
+    uint8_t *waterCount = calloc(CELLS, 1);
     uint8_t *fine = calloc(WIDE_CELLS, 1), *low = calloc(CELLS, 1), *open = calloc(CELLS, 1);
-    if (!state || !faces || !queue || !sum || !leaf || !water || !solid || !border || !thin || !kept || !post || !waterEffect || !waterTop || !fine || !low || !open)
+    if (!state || !faces || !queue || !sum || !leaf || !water || !solid || !border || !thin || !kept || !post || !waterEffect || !waterTop || !waterCount || !fine || !low || !open)
         goto done;
     static const int step[6] = {-1, 1, -WIDE, WIDE, -WIDE * WIDE, WIDE * WIDE};
     for (int k = 0; k < 8; k++) {
@@ -478,8 +479,13 @@ int hv_parent(HvNode *out, const HvNode *const part[8])
                 continue;
             }
             if (kind == HV_WATER) {
-                accumulate(&water[coarse], rgb, sky, 1);
-                waterEffect[coarse] = (int)(s->place >> 22);
+                // Colors that still need their tint do not mix with those that have it.
+                int effect = (int)(s->place >> 22);
+                waterCount[coarse]++;
+                if (!waterEffect[coarse])
+                    waterEffect[coarse] = effect;
+                if (waterEffect[coarse] == effect)
+                    accumulate(&water[coarse], rgb, sky, 1);
                 int top = hv_water_top(p[1], (int)(s->color >> 24));
                 waterTop[coarse] = top > waterTop[coarse] ? top : waterTop[coarse];
                 continue;
@@ -601,7 +607,8 @@ int hv_parent(HvNode *out, const HvNode *const part[8])
                     quarter[q] = luminance(rgb);
             push(&list, p[0], p[1], p[2], k, total.sky / total.weight, low[i] << 1, rgb, detail(quarter));
         }
-        if (water[i].weight >= 2) {
+        // The edge of a shore belongs to the land, unless there is none: nothing would be drawn.
+        if (waterCount[i] >= 2 || (waterCount[i] && !solid[i])) {
             const Sum *s = &water[i];
             float rgb[3] = {s->r / s->weight, s->g / s->weight, s->b / s->weight};
             push(&list, p[0], p[1], p[2], HV_WATER, s->sky / s->weight, waterEffect[i], rgb, waterTop[i]);
@@ -641,6 +648,7 @@ done:
     free(post);
     free(waterEffect);
     free(waterTop);
+    free(waterCount);
     free(fine);
     free(low);
     free(open);
