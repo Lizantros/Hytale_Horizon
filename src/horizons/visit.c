@@ -2,6 +2,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
+#include "core/clock.h"
 #include "horizons/atlas.h"
 #include "horizons/compare.h"
 #include "horizons/native.h"
@@ -47,9 +49,34 @@ static void open_world(const char *known)
     hw_start(path, 0, candidate, count < HW_CANDIDATES ? count : HW_CANDIDATES, hz.log);
 }
 
+static char next[4200]; // folder of the world to open, when it is known
+static double since;
+
+// Saving can take long on a slow disk. The game goes on meanwhile, without distant terrain.
 static void restart(const char *known)
 {
-    hw_stop(known != NULL);
+    snprintf(next, sizeof next, "%s", known ? known : "");
+    if (!hz.closing)
+        since = seconds();
+    hz.closing = 1;
+    hz.started = 0;
+    int closed = hw_close(known != NULL);
+    for (double from = seconds(); !closed && seconds() - from < 0.004;) { // mostly there is little to save
+        usleep(500);
+        closed = hw_close(known != NULL);
+    }
+    if (closed)
+        visit_continue();
+}
+
+void visit_continue(void)
+{
+    if (!hw_close(0))
+        return;
+    hz.closing = 0;
+    if (seconds() - since > 0.05)
+        hz.log("horizons: saving the last world took %.1f s", seconds() - since);
+    const char *known = *next ? next : NULL;
     pool_reclaim();
     recorder_reset();
     native_reset();
@@ -86,6 +113,8 @@ void hz_select(int mode)
 
 void hz_place(const HpPlace *now)
 {
+    if (hz.closing)
+        visit_continue();
     // Without the game's log nothing tells the worlds apart, and nothing may be kept.
     int away = now->known && !now->ready;
     if (hz.away == away && place.known == now->known && (away || place.visit == now->visit))

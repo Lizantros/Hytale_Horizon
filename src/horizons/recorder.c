@@ -243,7 +243,7 @@ void recorder_reset(void)
 
 void hz_mesh(int frame, int kind, const float *scene, const float *model, unsigned atlas, int count, size_t offset)
 {
-    if (hz.available != 1 || !hz.mode || hz.away || count < 6)
+    if (hz.available != 1 || !hz.mode || hz.away || hz.closing || count < 6)
         return;
     if (frame != hz.frame)
         begin(frame, atlas);

@@ -280,7 +280,17 @@ int main(int argc, char **argv)
         printf("level %d: %d nodes in memory, %.1f MB\n", l, nodes[l], (double)surfels[l] * 8 / 1e6);
     over = 1;
     double before = seconds();
+    double longest = 0;
+#ifdef OLD
     hw_stop(0);
-    printf("leaving the world takes %.1f s; %.0f MB written in all\n", seconds() - before, (double)diskWritten / 1e6);
+    longest = seconds() - before;
+#else
+    for (int closed = 0; !closed; usleep(4000)) {
+        double from = seconds();
+        closed = hw_close(0);
+        longest = fmax(longest, seconds() - from);
+    }
+#endif
+    printf("the game waits %.3f s to leave; leaving the world takes %.1f s; %.0f MB written in all\n", longest, seconds() - before, (double)diskWritten / 1e6);
     return 0;
 }

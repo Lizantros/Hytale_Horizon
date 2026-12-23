@@ -35,6 +35,8 @@ int hw_match(void);
 int hw_refused(HwJob *out); // a mesh whose textures were missing, to be sent again later; or 0
 const char *hw_path(void);
 void hw_stop(int discard); // saves everything, or deletes the folder
+// The same without waiting: call it until it returns 1. No meshes may be handed over meanwhile.
+int hw_close(int discard);
 void hw_focus(float x, float z, int nativeRadius, int farRadius, int base);
 int hw_submit(const HwJob *job); // 0: the worker holds the nodes, try again later
 typedef struct {
