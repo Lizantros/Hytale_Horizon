@@ -12,11 +12,13 @@ enum { BRANCH, TRUNK = 8, PARTS };
 
 // What lies around the wood of one color, for each distance.
 typedef struct {
-    int cells[PARTS][REACH], leaves[PARTS][REACH], seen, known;
+    int cells[PARTS][REACH], leaves[PARTS][REACH], seen;
+    int known; // 0, or how many were known with this one
     float color[3];
     int colors;
 } Kind;
 static Kind kinds[KEYS];
+static int kindsKnown;
 
 typedef struct {
     uint8_t filled[WIDE][WIDE][WIDE]; // z, y, x: a block
@@ -28,7 +30,11 @@ typedef struct {
 } Grid;
 static Grid grid;
 
-void hc_forget(void) { memset(kinds, 0, sizeof kinds); }
+void hc_forget(void)
+{
+    memset(kinds, 0, sizeof kinds);
+    kindsKnown = 0;
+}
 
 static int is_block(const HvSurfel *s) { return hv_kind(s) < HV_LEAF && !(s->place >> 22 & 1); }
 
@@ -129,7 +135,7 @@ int hc_learn(const HvNode *node)
     clear();
     put(node, here);
     if (!grid.woods)
-        return 0;
+        return kindsKnown;
     memset(leaves, 0, sizeof leaves);
     for (int i = node->total - 1; i >= 0; i--) {
         const HvSurfel *s = &node->surfels[i];
@@ -137,7 +143,6 @@ int hc_learn(const HvNode *node)
             leaves[s->place & 0x7fff] = (s->color & 0xffffff) | 1u << 24;
     }
     spread();
-    int news = 0;
     // Leaves deep inside a crown were left out when it was recorded: these places say nothing, and are
     // those that have leaves on all sides.
     for (int i = 0; i < SIDE * SIDE * SIDE; i++) {
@@ -165,17 +170,20 @@ int hc_learn(const HvNode *node)
             k->colors++;
         }
         if (!k->known && k->seen >= ENOUGH)
-            k->known = news = 1;
+            k->known = ++kindsKnown;
     }
-    return news;
+    return kindsKnown;
 }
 
-int hc_reaches(const HvNode *node)
+int hc_reaches(const HvNode *node, int since)
 {
     int reached = 0;
     look_at(node, look);
     for (int i = 0; i < SIDE * SIDE * SIDE; i++) {
         if (look[i].faces < 4 || look[i].sides < 2)
+            continue;
+        const Kind *k = &kinds[key_of(&look[i])];
+        if (k->known <= since || !k->colors)
             continue;
         int p[3] = {i & 31, i >> 5 & 31, i >> 10}, from[3], to[3];
         for (int c = 0; c < 3; c++) {
