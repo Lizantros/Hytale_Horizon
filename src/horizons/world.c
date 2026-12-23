@@ -937,7 +937,7 @@ void hw_atlas(HvAtlas atlas)
 int hw_busy(void)
 {
     pthread_mutex_lock(&hw.lock);
-    int busy = hw.running && (hw.busy || hw.jobCount);
+    int busy = hw.running && !__atomic_load_n(&hw.closed, __ATOMIC_ACQUIRE) && (hw.busy || hw.jobCount);
     pthread_mutex_unlock(&hw.lock);
     return busy;
 }
