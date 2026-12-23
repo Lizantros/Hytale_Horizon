@@ -1,0 +1,171 @@
+// The files of the terrain when something goes wrong: damaged, cut, of a later version, left over by a
+// crash, or on a disk that takes nothing. Usage: world <new folder>
+#include <assert.h>
+#include <dirent.h>
+#include <stdarg.h>
+#include "../src/horizons/world.c"
+
+static int problems;
+static void say(const char *format, ...)
+{
+    va_list values;
+    problems += !strncmp(format, PROBLEM, sizeof PROBLEM - 1);
+    va_start(values, format);
+    vprintf(format, values);
+    va_end(values);
+    putchar('\n');
+}
+
+static HvVertex vertex[4];
+static uint32_t indices[6] = {0, 1, 2, 0, 2, 3};
+static char root[4000];
+
+static void give(int x, int y, int z)
+{
+    int pending = 1;
+    HwJob job = {.x = x, .y = y, .z = z, .mesh = {vertex, indices, 4, 6}, .pending = &pending, .last = 1};
+    while (!hw_submit(&job)) usleep(100);
+    while (__atomic_load_n(&pending, __ATOMIC_ACQUIRE)) usleep(100);
+}
+
+static void begin(const char *path)
+{
+    static uint8_t green[32 * 32 * 4];
+    HvAtlas atlas;
+    for (int i = 0; i < 32 * 32; i++) green[i * 4 + 1] = green[i * 4 + 3] = 255;
+    assert(hv_atlas(&atlas, green, 32, 32, 1));
+    hw_start(path, 0, NULL, 0, say);
+    hw_atlas(atlas);
+}
+
+// Opens the world, waits until all of it is read, and counts the nodes of the finest level.
+static int known(const char *path)
+{
+    int count = 0;
+    begin(path);
+    hw_focus(16, 16, 192, 1024, 200);
+    for (int reads = 0; !reads; usleep(200)) { // it looks for the player only now and then
+        hw_lock();
+        reads = hw.blockCount;
+        pthread_cond_signal(&hw.wake);
+        hw_unlock();
+    }
+    assert(hw_flush(30));
+    hw_lock();
+    for (HwNode *n = hw_nodes(0); n; n = n->next) count++;
+    hw_unlock();
+    hw_stop(0);
+    return count;
+}
+
+static const char *in(const char *folder, const char *name)
+{
+    static char path[32][4200];
+    static int next;
+    char *out = path[next++ % 32];
+    snprintf(out, sizeof path[0], "%s/%s", folder, name);
+    return out;
+}
+
+static long size_of(const char *path)
+{
+    struct stat info; // of Windows it only knows whether the file is there
+    FILE *f = stat(path, &info) ? NULL : fopen(path, "rb");
+    if (!f) return -1;
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fclose(f);
+    return size;
+}
+
+static void change(const char *path, long at, uint32_t value)
+{
+    FILE *f = fopen(path, "rb+");
+    assert(f && !fseek(f, at, SEEK_SET) && fwrite(&value, 4, 1, f) == 1 && !fclose(f));
+}
+
+static void cut(const char *path, long length)
+{
+    char data[8192];
+    assert(length < (long)sizeof data);
+    FILE *f = fopen(path, "rb");
+    assert(f && fread(data, 1, (size_t)length, f) == (size_t)length && !fclose(f));
+    f = fopen(path, "wb");
+    assert(f && fwrite(data, 1, (size_t)length, f) == (size_t)length && !fclose(f));
+}
+
+int main(int argc, char **argv)
+{
+    assert(argc == 2);
+    setvbuf(stdout, NULL, _IONBF, 0);
+    snprintf(root, sizeof root, "%s", argv[1]);
+    for (int k = 0; k < 4; k++)
+        vertex[k] = (HvVertex){.position = {(int16_t)((5 + (k == 1 || k == 2)) * 512), 9 * 512, (int16_t)((5 + (k >= 2)) * 512)},
+                               .uv = {(uint16_t)((k == 1 || k == 2) * 32), (uint16_t)((k >= 2) * 32), 0, 0},
+                               .normal = 128 | 255 << 8 | 128 << 16, .tint = 0xffffff, .light = 0xff000000u};
+    const char *world = in(root, "world"), *file = in(root, "world/v0.0.0.bin"), *aside = in(root, "world/v0.0.0.bin.damaged");
+
+    // Three chunks, saved and read again.
+    begin(world);
+    for (int i = 0; i < 3; i++) give(i, 3, 0);
+    hw_stop(0);
+    long whole = size_of(file), node = (long)sizeof(Record) + 8;
+    printf("%ld bytes, %ld for a node\n", whole, node);
+    assert(whole == 16 + 3 * node && known(world) == 3 && !problems);
+
+    // Cut in the middle, as after a power failure: two remain, and nothing is lost unnoticed.
+    cut(file, whole - node - 4);
+    long rest = size_of(file);
+    assert(known(world) == 1 && problems == 1 && size_of(aside) == rest && size_of(file) == 16 + node);
+    assert(known(world) == 1 && problems == 1);
+
+    // A count that cannot be, no header, and a later version of the mod.
+    change(file, 16 + (long)offsetof(Record, count), 0x7fffffff);
+    assert(known(world) == 0 && problems == 2 && size_of(aside) == 16 + node);
+    cut(aside, 7);
+    assert(!rename(aside, file) && known(world) == 0 && problems == 3 && size_of(aside) == 7);
+    begin(world);
+    give(1, 3, 0);
+    hw_stop(0);
+    change(file, 4, VERSION + 1);
+    assert(known(world) == 0 && problems == 4 && size_of(aside) == 16 + node && size_of(file) < 0);
+
+    // What a crash leaves half written goes with the next visit; a world that is discarded goes as a whole.
+    static const char *const left[] = {"world/v0.0.0.bin.a1B2c3", "world/v3.-4.12.bin.zzzzzz", "world/notes.txt"};
+    for (int i = 0; i < 3; i++) {
+        FILE *f = fopen(in(root, left[i]), "wb");
+        assert(f && !fclose(f));
+    }
+    known(world);
+    assert(size_of(in(root, left[0])) < 0 && size_of(in(root, left[1])) < 0 && size_of(in(root, left[2])) == 0 && size_of(aside) > 0);
+    assert(!unlink(in(root, left[2])));
+    begin(world);
+    hw_stop(1);
+    assert(size_of(world) < 0 && !opendir(world) && problems == 4);
+
+    // A folder that cannot be made: told once for it, and once for each file.
+    const char *blocked = in(root, "file");
+    FILE *f = fopen(blocked, "wb");
+    assert(f && !fclose(f));
+    begin(in(root, "file/world"));
+    give(0, 3, 0);
+    hw_stop(0);
+    assert(problems == 4 + 1 + HW_LEVELS);
+
+    // Rubbish of every kind: it must neither crash nor hang. The same each time.
+    unsigned random = 1;
+    for (int round = 0; round < 50; round++) {
+        begin(world);
+        for (int i = 0; i < 3; i++) give(i, 3, 0);
+        hw_stop(0);
+        for (int i = 0; i < 1 + round % 8; i++) {
+            random = random * 1103515245u + 12345;
+            change(file, (long)(random >> 16) % (size_of(file) / 4) * 4, round & 1 ? random : random >> 28);
+        }
+        known(world);
+        begin(world);
+        hw_stop(1);
+    }
+    puts("PASS: world");
+    return 0;
+}

@@ -21,6 +21,8 @@ if [[ ${1:-} == tests ]]; then # programs for tests/windows.ps1
     build menu.exe -DCANVAS "$root/tests/menu.c" "$root"/src/menu/{menu,rows,panel,counter,paint}.c "$root"/src/core/*.c "$root"/src/windows/port.c "$root"/src/canvas/canvas.c
     build overlay.exe "-I$root/third_party/vulkan/include" "$root/tests/overlay.c" "$root"/src/windows/{port,overlay}.c
     build crowded.exe "$root/tests/crowded.c" "$root"/src/horizons/{world,voxels,lakes}.c "$root"/src/windows/port.c
+    build log.exe "$root/tests/log.c" "$root"/src/core/{crash,files}.c "$root"/src/windows/port.c
+    build world.exe "$root/tests/world.c" "$root"/src/horizons/{voxels,lakes}.c "$root"/src/windows/port.c
     # The same journey with the sources of an earlier version too, when they are in build/old.
     build session-new.exe -include "$root/tests/slow.h" "$root/tests/session.c" "$root"/src/horizons/{world,voxels,lakes,native,reach,view}.c "$root"/src/windows/port.c
     old=$root/build/old

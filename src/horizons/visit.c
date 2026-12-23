@@ -1,4 +1,5 @@
 // See visit.h.
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -30,7 +31,8 @@ static void open_world(const char *known)
         return;
     }
     snprintf(root, sizeof root, "%.3900s/../horizons", directory);
-    mkdir(root, 0755);
+    if (mkdir(root, 0755) && errno != EEXIST)
+        hz.log(PROBLEM "horizons: no folder for the worlds: %s", strerror(errno));
     int count = 0;
     if (known)
         snprintf(path, sizeof path, "%s", known);
