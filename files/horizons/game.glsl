@@ -38,10 +38,10 @@ float horizonKnown(vec2 place)
 {
     int side = int(uHookHorizonFogAt.y);
     vec2 at = place / 32.0 - 0.5, part = fract(at);
-    ivec2 low = ivec2(floor(at)) & (side - 1), high = (low + 1) & (side - 1);
-    vec2 near = vec2(texelFetch(uHookHorizonFog, low.y * side + low.x).r, texelFetch(uHookHorizonFog, low.y * side + high.x).r);
-    vec2 far = vec2(texelFetch(uHookHorizonFog, high.y * side + low.x).r, texelFetch(uHookHorizonFog, high.y * side + high.x).r);
-    vec2 both = mix(near, far, part.y);
+    ivec2 low = ivec2(floor(at)) & (side - 1);
+    // One read for all four corners: the game asks for each vertex of its terrain.
+    vec4 corner = texelFetch(uHookHorizonFog, low.y * side + low.x);
+    vec2 both = mix(corner.xz, corner.yw, part.y);
     return mix(both.x, both.y, part.x);
 }
 // How much of the game's fog gives way there: all of it where the land is known, and only if that goes

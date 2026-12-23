@@ -8,7 +8,7 @@
 #include "horizons/recorder.h"
 
 enum { BIG = 96 << 20, TRIES_BLANK = 4,                        // the largest mesh, in bytes; tries for one without textures
-       STAGES = 6, STAGE_BYTES = 4 << 20, STAGE_MESHES = 64 }; // batches in flight; the size of one
+       STAGES = 6, STAGE_BYTES = 4 << 20, STAGE_MESHES = 80 }; // batches in flight; the size of one
 
 // Meshes on their way from the game's buffers to the worker, one batch a frame.
 typedef struct {
@@ -131,8 +131,8 @@ static int record(int x, int y, int z, int kind, int count, int last)
     // The game draws its ground first, then models with the leaves of trees, and its water last. On a fast
     // journey the ground alone would fill every batch: some room is kept for each of the others.
     static const struct { int meshes, bytes; } room[HV_MESHES] = {
-        [HV_MESH_BLOCKS] = {STAGE_MESHES / 2, STAGE_BYTES / 4},
-        [HV_MESH_MODELS] = {STAGE_MESHES * 3 / 4, STAGE_BYTES * 3 / 8},
+        [HV_MESH_BLOCKS] = {STAGE_MESHES - 32, STAGE_BYTES / 4},
+        [HV_MESH_MODELS] = {STAGE_MESHES - 16, STAGE_BYTES * 3 / 8},
         [HV_MESH_FLUIDS] = {STAGE_MESHES, STAGE_BYTES / 2}};
     if (s->count >= room[kind].meshes || s->used > room[kind].bytes)
         return 0;

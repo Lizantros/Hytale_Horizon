@@ -13,6 +13,7 @@ static struct {
     int x, z, count;               // chunk at its corner
     // Repeating every WINDOW chunks, so that a value stays in its place when the window moves.
     uint8_t target[CELLS], shown[CELLS];
+    uint32_t corners[CELLS]; // each with those to the south, east and southeast: the shader needs all four
     int settled;
     double eased;
     GLuint buffer, texture;
@@ -74,6 +75,18 @@ static void measure(void)
     }
 }
 
+static void upload(void)
+{
+    for (int z = 0; z < WINDOW; z++) {
+        const uint8_t *a = reach.shown + z * WINDOW, *b = reach.shown + ((z + 1) & (WINDOW - 1)) * WINDOW;
+        for (int x = 0; x < WINDOW; x++) {
+            int east = (x + 1) & (WINDOW - 1);
+            reach.corners[z * WINDOW + x] = a[x] | (uint32_t)b[x] << 8 | (uint32_t)a[east] << 16 | (uint32_t)b[east] << 24;
+        }
+    }
+    gl.NamedBufferSubData(reach.buffer, 0, sizeof reach.corners, reach.corners);
+}
+
 // By time and not by frame, so that new land does not pop out of the fog.
 static void ease(void)
 {
@@ -90,16 +103,16 @@ static void ease(void)
     }
     reach.settled = !moved;
     if (moved)
-        gl.NamedBufferSubData(reach.buffer, 0, CELLS, reach.shown);
+        upload();
 }
 
 void reach_update(void)
 {
     if (!reach.texture) {
         gl.CreateBuffers(1, &reach.buffer);
-        gl.NamedBufferStorage(reach.buffer, CELLS, reach.shown, GL_DYNAMIC_STORAGE_BIT);
+        gl.NamedBufferStorage(reach.buffer, sizeof reach.corners, reach.corners, GL_DYNAMIC_STORAGE_BIT);
         gl.CreateTextures(GL_TEXTURE_BUFFER, 1, &reach.texture);
-        gl.TextureBuffer(reach.texture, GL_R8, reach.buffer);
+        gl.TextureBuffer(reach.texture, GL_RGBA8, reach.buffer);
     }
     if (hz.rendered % 8 == 0) {
         static uint32_t known[WINDOW][WORDS];
@@ -129,7 +142,7 @@ void reach_reset(void)
     memset(reach.shown, 0, sizeof reach.shown);
     reach.count = reach.settled = 0;
     if (reach.buffer)
-        gl.NamedBufferSubData(reach.buffer, 0, CELLS, reach.shown);
+        upload();
 }
 
 int reach_known(void) { return reach.count; }
