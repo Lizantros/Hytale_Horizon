@@ -75,7 +75,7 @@ try {
     & .\overlay.exe
     Check ($LASTEXITCODE -eq 0) 'surface for generated pictures'
     foreach ($i in 1..3) {
-        & .\crowded.exe "$stage\crowded"
+        & .\crowded.exe ..\crowded # its arguments only take letters of the code page
         Check ($LASTEXITCODE -eq 0) 'the game does not wait for the worker'
     }
     foreach ($way in 'normal', 'gl41') {
