@@ -375,15 +375,15 @@ int main(int argc, char **argv)
     for (int i = 0; i < HZ_SECTORS; i++)
         assert(hz_reach()[i] > 480 && hz_reach()[i] < 1000);
     // No wall of fog between a direction that is known far and one that is not.
-    float ends[HZ_SECTORS];
+    float fog[HZ_SECTORS];
     for (int i = 0; i < HZ_SECTORS; i++)
-        ends[i] = i < 4 || i == 20 ? 300 : 16000;
-    reach_soften(ends);
+        fog[i] = i < 4 || i == 20 ? 300 : 16000;
+    reach_soften(fog);
     for (int i = 0; i < HZ_SECTORS; i++) {
-        float next = ends[(i + 1) % HZ_SECTORS];
-        assert(ends[i] >= 300 && ends[i] <= next * 2 && next <= ends[i] * 2);
+        float next = fog[(i + 1) % HZ_SECTORS];
+        assert(fog[i] >= 300 && fog[i] <= next * 2 && next <= fog[i] * 2);
     }
-    assert(ends[0] == 300 && ends[20] == 300 && ends[4] == 600 && ends[12] > 16000 * 0.9f);
+    assert(fog[0] == 300 && fog[20] == 300 && fog[4] == 600 && fog[12] > 16000 * 0.9f);
 
     // Files: another slot is empty, this one comes back, also after a long journey.
     here.ready = 0;

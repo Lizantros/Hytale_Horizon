@@ -10,7 +10,7 @@ static struct {
 
 // Fog that ends near in one direction and very far in the next would show as a wall between the
 // two: each may end twice as far as its neighbours at most.
-void reach_soften(float end[HZ_SECTORS])
+void reach_soften(float *end)
 {
     for (int i = 0; i < 4 * HZ_SECTORS; i++) { // twice around, both ways
         int at = i < 2 * HZ_SECTORS ? i : 4 * HZ_SECTORS - 1 - i, before = i < 2 * HZ_SECTORS ? at + HZ_SECTORS - 1 : at + 1;
