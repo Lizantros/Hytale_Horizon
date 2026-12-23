@@ -1074,7 +1074,7 @@ static void *work(void *unused)
         // Leaves are a guess, and there may be much to do for them: the files and quitting never wait for it.
         int growing = !quit && !waiting && grow_some();
         more |= growing;
-        if (focused && !quit && !more && !waiting && (hw.unlit || hw.outdatedCount) && !rebuilds()) {
+        if (focused && !quit && !more && !waiting && (hw.unlit || (hw.outdatedCount && !rebuilds()))) {
             if (!hw.unlit)
                 renew_one();
             renew_more();
@@ -1087,9 +1087,9 @@ static void *work(void *unused)
                 ;
             rebuild_some(1 << 30);
         }
-        else if ((!waiting && !growing) || now - lastRebuild > 2) {
+        else if ((!waiting && !growing && !hw.unlit) || now - lastRebuild > 2) {
             // More than the meshes ask for, or the coarse levels, the files and the memory never get their turn.
-            more |= rebuild_some(waiting || growing ? 64 : 8);
+            more |= rebuild_some(waiting || growing || hw.unlit ? 64 : 8);
             if (!rebuilds())
                 lastRebuild = now;
         }
