@@ -1,9 +1,10 @@
-// Decides when frame generation and Reflex run, and feeds them the frames of the game.
+// Loads the optional part for frame generation and Reflex, decides when frame generation and it runs, and feeds it the frames of the
+// game.
 #pragma once
 
 int generator_wanted(void);  // by the settings
-int generator_running(void);
-int generator_most(void);    // pictures between two frames at most, -1 before it is known
+int generator_reflex(void);  // Reflex can be chosen
+int generator_most(void);    // pictures between two frames at most, -1 before it is known, 0 for none
 int generator_shown(void);   // pictures on the screen for each frame of the game
 const char *generator_status(void);
 

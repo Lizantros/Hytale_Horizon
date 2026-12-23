@@ -52,7 +52,7 @@ static void status_text(char *text, size_t size, const MenuFacts *facts)
 static void draw_row(int row, const MenuFacts *facts)
 {
     const Row *it = &rows[row];
-    double y = ROWS + (row - first_row(it->page)) * ROW, middle = y + ROW / 2.0, x = PANEL + 20, right = PANEL + PANEL_W - 32;
+    double y = ROWS + row_place(row) * ROW, middle = y + ROW / 2.0, x = PANEL + 20, right = PANEL + PANEL_W - 32;
     int chosen = row == menu.selected[menu.page], over = menu.hover.part >= HIT_ROW && menu.hover.index == row;
     char text[256];
     if (it->kind == FACT) {
@@ -72,7 +72,7 @@ static void draw_row(int row, const MenuFacts *facts)
     if (chosen || over) box(x - 4, y + 4, PANEL_W - 32, ROW - 8, 8, chosen ? AMBER_TINT : WHITE, 1);
     if (chosen) box(x - 4, y + 14, 3.5, ROW - 28, 2, AMBER, 1);
     else if (!over) box(x + 8, y + ROW - 1, PANEL_W - 56, 1, 0, LINE, 0.8);
-    int at = row_works(row) ? row_index(it->which) : 0, last = row_works(row) ? row_last(it->which) : 0;
+    int at = row_index(it->which), last = row_last(it->which);
     if (it->kind == SWITCH) {
         write_line(SAY(it->name), x + 16, middle, 380, 16.5, chosen ? 600 : 500, INK, LEFT_OF);
         box(right - 50, middle - 13, 50, 26, 13, at ? AMBER : 0xB9BEC7, 1);
@@ -105,11 +105,7 @@ static void draw_foot(const MenuFacts *facts)
     while (settingInfo[it->which].value[standard] != settingInfo[it->which].standard) standard++;
     const char *value = it->kind == SWITCH ? (french() ? "Désactivé" : "Off") : SAY(it->value[standard]);
     snprintf(text, sizeof text, french() ? "Par défaut : %s" : "Default: %s", value);
-    if (!row_works(row)) snprintf(text, sizeof text, "%s", french() ? "Seulement sur Linux pour l'instant." : "Only on Linux for now.");
-    else if (it->which == SET_FRAMEGEN && facts->generated == 0) {
-        snprintf(text, sizeof text, "%s", french() ? "Cet ordinateur ne peut pas générer d'images." : "This computer cannot generate frames.");
-        color = RED;
-    } else if (it->which == SET_REFLEX && setting[SET_FRAMEGEN] && !setting[SET_REFLEX]) {
+    if (it->which == SET_REFLEX && facts->generated && setting[SET_FRAMEGEN] && !setting[SET_REFLEX]) {
         snprintf(text, sizeof text, "%s", french() ? "Actif, car la génération d'images l'est." : "On, because frame generation is.");
         color = AMBER_INK;
     }
@@ -119,6 +115,7 @@ static void draw_foot(const MenuFacts *facts)
 void draw_menu(const MenuFacts *facts)
 {
     for (int page = 0; page < PAGES; page++) {
+        if (!page_shown(page)) continue;
         double y = rail_y(page);
         int on = page == menu.page, over = menu.hover.part == HIT_PAGE && menu.hover.index == page;
         for (int i = 4; i; i--) disc(RAIL, y + 2, RADIUS + i * 1.5, 0x0B1016, 0.05);
@@ -148,7 +145,7 @@ void draw_menu(const MenuFacts *facts)
     for (int i = 0; i < 2; i++) stroke(cross[i], 2, CLOSE, TOP + 42, closing ? WHITE : MUTED, 2);
     box(PANEL + 16, TOP + 80, PANEL_W - 32, 1, 0, LINE, 1);
     for (int row = 0; row < ROWS_COUNT; row++)
-        if (rows[row].page == menu.page) draw_row(row, facts);
+        if (rows[row].page == menu.page && row_shown(row)) draw_row(row, facts);
     draw_foot(facts);
 
     static const Text keys[][2] = {{SAME("Ctrl"), {"hold to play", "maintenir pour jouer"}},

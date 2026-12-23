@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Downloads what the build needs and this repository does not carry: NVIDIA's DLSS headers and frame
+"""Downloads what the optional part needs and this repository does not carry: NVIDIA's DLSS headers and frame
 generation library, and Khronos' Vulkan headers. Every file is pinned to a revision and a SHA-256.
 NVIDIA's license comes with them; read it before you pass its library on."""
 import hashlib
@@ -70,8 +70,6 @@ def main():
     for (repository, revision, folder), files in SOURCES.items():
         for name, expected in files.items():
             target = ROOT / folder / name
-            if name.startswith('lib/'):  # goes with the mod, not with the build
-                target = ROOT / 'files/dlss' / Path(name).name
             if digest(target) == expected:
                 continue
             print('Downloading', name, flush=True)
@@ -84,8 +82,6 @@ def main():
                 fresh.unlink()
                 raise SystemExit(f'{name} is not the expected file')
             os.replace(fresh, target)
-    text = ROOT / 'third_party/DLSS/LICENSE.txt'
-    (ROOT / 'files/dlss/NVIDIA-DLSS-LICENSE.txt').write_bytes(text.read_bytes())
 
 
 if __name__ == '__main__':

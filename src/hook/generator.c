@@ -1,4 +1,5 @@
 // See generator.h.
+#include <dlfcn.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -6,6 +7,7 @@
 #include "core/files.h"
 #include "core/settings.h"
 #include "framegen/framegen.h"
+#include "framegen/cards.h"
 #include "hook/camera.h"
 #include "hook/frame.h"
 #include "hook/generator.h"
@@ -19,11 +21,52 @@ static int resized;     // in this frame; the game's window takes its new size o
 static int onScreen;    // the game's window
 static int sceneCopied; // the frame whose picture without the interface was taken
 
-int generator_wanted(void) { return HAS_VULKAN && (setting[SET_FRAMEGEN] || setting[SET_REFLEX]); }
-int generator_running(void) { return running; }
-int generator_most(void) { return !HAS_VULKAN ? 0 : state == READY ? hf_max_generated() : -1; }
-int generator_shown(void) { return running ? (int)hf_shown() : 1; }
-const char *generator_status(void) { return generator_wanted() ? hf_status() : ""; }
+// ---- The optional part
+
+#ifdef _WIN32
+#define PART "horizon-framegen.dll"
+#else
+#define PART "horizon-framegen.so"
+#endif
+static const FrameGenerator *part; // NULL: not installed, or not for this graphics card
+static int cardGenerates;
+
+static const char *part_directory(void)
+{
+    static char directory[4200];
+    if (!*directory) snprintf(directory, sizeof directory, "%s/framegen", mod_directory());
+    return directory;
+}
+
+static void look_for_part(void)
+{
+    char path[4300];
+    snprintf(path, sizeof path, "%s/" PART, part_directory());
+    FILE *file = fopen(path, "rb");
+    if (!file) return;
+    fclose(file);
+    const char *vendor = (const char *)r_glGetString(GL_VENDOR), *card = (const char *)r_glGetString(GL_RENDERER);
+    if (!vendor || !card || !strstr(vendor, "NVIDIA")) {
+        log_line("framegen: not for this graphics card, %s", card ? card : "unknown");
+        return;
+    }
+    void *library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    HfPart get = library ? (HfPart)dlsym(library, "horizon_framegen") : NULL;
+    if (!get || get()->version != HF_VERSION) {
+        log_line("framegen: %s cannot be used, install the mod again", path);
+        return;
+    }
+    part = get();
+    cardGenerates = card_generates(card);
+}
+
+static int wants_generation(void) { return generator_most() ? setting[SET_FRAMEGEN] : 0; }
+
+int generator_wanted(void) { return part && (wants_generation() || setting[SET_REFLEX]); }
+int generator_reflex(void) { return part != NULL; }
+int generator_most(void) { return !part || !cardGenerates ? 0 : state == READY ? part->max_generated() : -1; }
+int generator_shown(void) { return running ? (int)part->shown() : 1; }
+const char *generator_status(void) { return generator_wanted() ? part->status() : ""; }
 void generator_swap_interval(int interval) { swapInterval = interval; }
 
 // Vulkan does not wait for the screen as the game's vertical sync does: Reflex keeps the pace.
@@ -46,8 +89,8 @@ static unsigned frame_interval(int generated)
 
 static void give_up(void)
 {
-    log_line("framegen: %s", hf_status());
-    hf_shutdown();
+    log_line("framegen: %s", part->status());
+    part->shutdown();
     state = FAILED;
     running = 0;
 }
@@ -55,23 +98,21 @@ static void give_up(void)
 static int prepare(int width, int height)
 {
     static int tried;
-    int wanted = setting[SET_FRAMEGEN] << 4 | setting[SET_REFLEX];
+    int wanted = wants_generation() << 4 | setting[SET_REFLEX];
     if (tried != wanted) {
         tried = wanted;
         if (state == FAILED) state = UNTRIED;
     }
     if (state == FAILED || !window || !outputWidth || !onScreen) return 0;
     if (state == UNTRIED) {
-        char directory[4200];
-        snprintf(directory, sizeof directory, "%s/files/dlss", mod_directory());
-        if (!hf_init(log_line, gl_function, directory, window)) {
+        if (!part->init(log_line, gl_function, part_directory(), window)) {
             give_up();
             return 0;
         }
         state = READY;
     }
-    int generated = setting[SET_FRAMEGEN] < hf_max_generated() ? setting[SET_FRAMEGEN] : hf_max_generated();
-    if (hf_configure(width, height, outputWidth, outputHeight, generated, setting[SET_REFLEX], frame_interval(generated))) {
+    int generated = wants_generation() < part->max_generated() ? wants_generation() : part->max_generated();
+    if (part->configure(width, height, outputWidth, outputHeight, generated, setting[SET_REFLEX], frame_interval(generated))) {
         running = 1;
         return 1;
     }
@@ -81,6 +122,7 @@ static int prepare(int width, int height)
 
 void generator_window(void *target, int width, int height, double now)
 {
+    if (!window) look_for_part();
     window = target;
     resized = width != outputWidth || height != outputHeight;
     outputWidth = width;
@@ -98,18 +140,18 @@ void generator_window(void *target, int width, int height, double now)
 
 void generator_render_begins(void)
 {
-    if (running) hf_render_begins();
+    if (running) part->render_begins();
 }
 
 void generator_scene(int width, int height, int depthUnit, unsigned horizon)
 {
-    if (!HAS_VULKAN || !setting[SET_FRAMEGEN]) return;
+    if (!wants_generation()) return;
     renderWidth = width;
     renderHeight = height;
     if (!prepare(renderWidth, renderHeight) || depthUnit < 0) return;
     GLint depth = 0;
     r_glGetIntegeri_v(GL_TEXTURE_BINDING_2D, (GLuint)depthUnit, &depth);
-    hf_inputs((GLuint)depth, horizon, camera_scene(), camera_previous());
+    part->inputs((GLuint)depth, horizon, camera_scene(), camera_previous());
 }
 
 void generator_before_interface(void)
@@ -119,25 +161,25 @@ void generator_before_interface(void)
     r_glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &target);
     if (target) return;
     sceneCopied = frame;
-    hf_hudless();
+    part->hudless();
 }
 
 void generator_scene_ends(void)
 {
-    if (running && sceneCopied != frame) hf_hudless();
+    if (running && sceneCopied != frame) part->hudless();
 }
 
 int generator_present(int scene, int allowed)
 {
     if (!generator_wanted() || !onScreen || resized || !allowed) {
-        if (running) hf_stop();
+        if (running) part->stop();
         running = 0;
         return 0;
     }
-    if (!renderWidth || !setting[SET_FRAMEGEN]) renderWidth = outputWidth, renderHeight = outputHeight;
+    if (!renderWidth || !wants_generation()) renderWidth = outputWidth, renderHeight = outputHeight;
     // In a menu of the game there is no scene, and no picture is generated.
-    if (!(scene && setting[SET_FRAMEGEN] ? running : prepare(renderWidth, renderHeight))) return 0;
-    int shown = hf_present(camera_cut());
-    if (!shown && strstr(hf_status(), "failed")) give_up();
+    if (!(scene && wants_generation() ? running : prepare(renderWidth, renderHeight))) return 0;
+    int shown = part->present(camera_cut());
+    if (!shown && strstr(part->status(), "failed")) give_up();
     return shown;
 }

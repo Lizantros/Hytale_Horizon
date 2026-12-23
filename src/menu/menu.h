@@ -4,7 +4,8 @@
 typedef struct {
     float fps, low, ms; // of the game
     int shown;          // pictures on the screen for each frame of the game
-    int generated;      // the most that can be generated, -1 before it is known
+    int generated;      // the most that can be generated, -1 before it is known, 0 for none
+    int reflex;         // can be chosen
     const char *status, *world;
     int hidden; // distant terrain, with F9
 } MenuFacts;

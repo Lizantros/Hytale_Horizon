@@ -77,7 +77,7 @@ EXPORT bool SDL_GL_SwapWindow(void *target)
     window_size(target, &width, &height);
     generator_window(target, width, height, now);
 
-    MenuFacts facts = {.shown = generator_shown(), .generated = generator_most(), .status = generator_status(),
+    MenuFacts facts = {.shown = generator_shown(), .generated = generator_most(), .reflex = generator_reflex(), .status = generator_status(),
                        .world = terrain_world(), .hidden = menu_hides()};
     measure(&facts, now);
     if (terrain_lit()) generator_scene_ends();

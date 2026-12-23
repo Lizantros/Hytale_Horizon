@@ -143,7 +143,8 @@ void *port_dlopen(const char *name, int flags)
     Wide w;
     (void)flags;
     if (!port_dladdr((void *)port_dlopen, &self)) return NULL;
-    snprintf(path, sizeof path, "%.*s%s", (int)(strrchr(self.dli_fname, '/') + 1 - self.dli_fname), self.dli_fname, name);
+    if (strchr(name, ':')) snprintf(path, sizeof path, "%s", name); // with its drive: a whole path
+    else snprintf(path, sizeof path, "%.*s%s", (int)(strrchr(self.dli_fname, '/') + 1 - self.dli_fname), self.dli_fname, name);
     for (char *at = path; *at; at++)
         if (*at == '/') *at = '\\';
     return (void *)LoadLibraryExW(wide(path, &w), NULL, LOAD_WITH_ALTERED_SEARCH_PATH);

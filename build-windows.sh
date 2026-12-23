@@ -18,8 +18,5 @@ if [[ ${1:-} == tests ]]; then # programs for tests/windows.ps1
     build menu.exe -DCANVAS "$root/tests/menu.c" "$root"/src/menu/{menu,rows,panel,counter,paint}.c "$root"/src/core/*.c "$root"/src/windows/port.c "$root"/src/canvas/canvas.c
     exit
 fi
-sources=()
-for file in "$root"/src/{core,gl,hook,horizons,menu,framegen}/*.c "$root"/src/windows/port.c "$root"/src/canvas/canvas.c; do
-    [[ $file == */framegen.c ]] || sources+=("$file")
-done
+sources=("$root"/src/{core,gl,hook,horizons,menu}/*.c "$root"/src/windows/port.c "$root"/src/canvas/canvas.c)
 build SDL3.dll -shared "${sources[@]}" "$root/src/windows/exports.def"

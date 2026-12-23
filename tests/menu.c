@@ -7,10 +7,11 @@
 #include <string.h>
 #include "../src/menu/input.c" // for its Event
 #include "../src/menu/paint.h"
+#include "../src/framegen/cards.h"
 
 typedef union { Event event; char room[128]; } Any;
 static double now = 1;
-static MenuFacts facts = {.fps = 72, .low = 58, .ms = 13.9f, .shown = 2, .generated = 5, .status = "Reflex + DLSS",
+static MenuFacts facts = {.fps = 72, .low = 58, .ms = 13.9f, .shown = 2, .generated = 5, .reflex = 1, .status = "Reflex + DLSS",
                           .world = "solo-Mon_monde-default-1a2b3c4d"};
 
 static int key(int code, int down)
@@ -134,7 +135,6 @@ int main(int argc, char **argv)
     // The keyboard: pages, choices, the limit of the graphics card, default.
     tap(43); tap(43);
     assert(menu.page == 1 && menu.selected[1] == 6);
-#ifdef __linux__
     facts.generated = 1;
     settle(1920, 1080);
     tap(79); tap(79);
@@ -149,12 +149,22 @@ int main(int argc, char **argv)
     assert(menu.selected[1] == 7);
     tap(79);
     assert(setting[SET_REFLEX] == 1);
-#else
-    tap(79);
-    assert(setting[SET_FRAMEGEN] == 0); // not on this system
-    setting[SET_REFLEX] = 1;
-    settings_save();
-#endif
+    assert(card_generates("NVIDIA GeForce RTX 5070 Ti Laptop GPU/PCIe/SSE2") && card_generates("NVIDIA RTX PRO 6000") &&
+           !card_generates("NVIDIA GeForce RTX 3080/PCIe/SSE2") && !card_generates("Quadro RTX 6000/PCIe/SSE2") &&
+           !card_generates("NVIDIA GeForce GTX 1660/PCIe/SSE2"));
+    // Without the optional part its page is gone, and with Reflex alone the row of generation.
+    facts.generated = 0;
+    settle(1920, 1080);
+    assert(menu.page == 1 && menu.selected[1] == 7 && row_place(7) == 0 && !row_shown(6));
+    facts.reflex = 0;
+    settle(1920, 1080);
+    assert(menu.page == 0);
+    tap(43);
+    assert(menu.page == 2 && rail_y(0) + STEP == rail_y(2));
+    save(folder, "without", 1920, 1080);
+    facts.generated = 5;
+    facts.reflex = 1;
+    settle(1920, 1080);
 
     // Everything is on disk.
     int kept[SETTINGS];

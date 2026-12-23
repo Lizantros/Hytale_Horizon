@@ -22,7 +22,7 @@ class Install(unittest.TestCase):
         self.library.write_bytes(SDL.read_bytes())
 
     def run_it(self, *more, ok=True):
-        result = subprocess.run([sys.executable, ROOT / 'tools/install.py', '--client', self.client, *more], capture_output=True, text=True)
+        result = subprocess.run([sys.executable, ROOT / 'tools/install.py', '--client', self.client, *more], stdin=subprocess.DEVNULL, capture_output=True, text=True)
         self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         return result.stdout + result.stderr
 
@@ -48,6 +48,21 @@ class Install(unittest.TestCase):
         self.library.write_bytes(newer)
         self.run_it()
         self.assertEqual(self.original.read_bytes(), newer)
+
+    @unittest.skipUnless((ROOT / 'build/framegen').is_dir(), 'needs ./build.sh --frame-generation')
+    def test_frame_generation_is_a_choice_that_stays(self):
+        part = self.client / '.horizon/framegen/horizon-framegen.so'
+        self.run_it()
+        self.assertFalse(part.exists())
+        self.run_it('--frame-generation')
+        self.assertTrue(part.is_file())
+        self.run_it()
+        self.assertTrue(part.is_file())
+        self.run_it('--no-frame-generation')
+        self.assertFalse(part.parent.exists())
+        (self.client / '.horizon/files/dlss').mkdir()  # an earlier version always had it
+        self.run_it()
+        self.assertTrue(part.is_file())
 
     def test_another_mod_is_left_alone(self):
         self.library.write_bytes(b'AURORA_SDL_PROXY_V1')

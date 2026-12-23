@@ -22,7 +22,8 @@
     X(GetIntegeri_v, PFNGLGETINTEGERI_VPROC) X(GetIntegerv, PFNGLGETINTEGERVPROC)                                  \
     X(GetProgramiv, PFNGLGETPROGRAMIVPROC) X(GetShaderInfoLog, PFNGLGETSHADERINFOLOGPROC)                          \
     X(GetShaderiv, PFNGLGETSHADERIVPROC) X(GetUniformBlockIndex, PFNGLGETUNIFORMBLOCKINDEXPROC)                    \
-    X(GetUniformLocation, PFNGLGETUNIFORMLOCATIONPROC) X(GetUniformfv, PFNGLGETUNIFORMFVPROC) X(IsEnabled, PFNGLISENABLEDPROC)                            \
+    X(GetUniformLocation, PFNGLGETUNIFORMLOCATIONPROC) X(GetUniformfv, PFNGLGETUNIFORMFVPROC)                       \
+    X(GetString, PFNGLGETSTRINGPROC) X(IsEnabled, PFNGLISENABLEDPROC)                                               \
     X(LinkProgram, PFNGLLINKPROGRAMPROC) X(MapBufferRange, PFNGLMAPBUFFERRANGEPROC)                                \
     X(PixelStorei, PFNGLPIXELSTOREIPROC) X(ProgramUniform1fv, PFNGLPROGRAMUNIFORM1FVPROC)                          \
     X(ProgramUniform1i, PFNGLPROGRAMUNIFORM1IPROC) \

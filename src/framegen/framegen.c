@@ -1117,7 +1117,7 @@ static void fg_ngx_start(const char *directory)
         fg_maxGenerated = most < 1 ? 1 : most > FG_MAX_GENERATED ? FG_MAX_GENERATED : (int)most;
 }
 
-int hf_init(HfLog log, HfGetProc getProc, const char *runtimeDirectory, void *window)
+static int hf_init(HfLog log, HfGetProc getProc, const char *runtimeDirectory, void *window)
 {
     if (fg_initialized) return fg_ready && fg_sdlWindow == window;
     fg_initialized = 1;
@@ -1382,7 +1382,7 @@ static void fg_reflex_mode(void)
     fg_reflexReady = 0;
 }
 
-int hf_configure(int renderWidth, int renderHeight, int outputWidth, int outputHeight, int generated, int reflex, unsigned intervalUs)
+static int hf_configure(int renderWidth, int renderHeight, int outputWidth, int outputHeight, int generated, int reflex, unsigned intervalUs)
 {
     if (!fg_ready || renderWidth < 32 || renderHeight < 32 || outputWidth < 512 || outputHeight < 512) return 0;
     if (generated > fg_maxGenerated) generated = fg_maxGenerated;
@@ -1529,7 +1529,7 @@ static void fg_camera_of(const float *scene, const float *previous, int width, i
     fg_camera.valid = isfinite(fg_camera.near) && fg_camera.near > 0 && fg_camera.far > fg_camera.near;
 }
 
-int hf_inputs(unsigned depth, unsigned horizon, const float *scene, const float *previous)
+static int hf_inputs(unsigned depth, unsigned horizon, const float *scene, const float *previous)
 {
     fg_inputsCaptured = 0;
     if (!fg_swapchain || !fg_generated || !depth) return 0;
@@ -1610,7 +1610,7 @@ static void fg_capture_window(const FgImage *im)
 }
 
 
-int hf_hudless(void)
+static int hf_hudless(void)
 {
     if (!fg_inputsCaptured || fg_hudCaptured) return 0;
     fg_reclaim();
@@ -1618,7 +1618,7 @@ int hf_hudless(void)
     return fg_hudCaptured = 1;
 }
 
-void hf_render_begins(void)
+static void hf_render_begins(void)
 {
     if (!fg_swapchain || fg_rendering) return;
     fg_rendering = 1;
@@ -1626,7 +1626,7 @@ void hf_render_begins(void)
     fg_reflex_marker(fg_reflexId, VK_LATENCY_MARKER_RENDERSUBMIT_START_NV);
 }
 
-int hf_present(int reset)
+static int hf_present(int reset)
 {
     if (!fg_swapchain || fg_dispSwapLost) return 0;
     if (fg_sdl_get_flags && (fg_sdl_get_flags(fg_sdlWindow) & (0x8ULL | 0x40ULL))) return 0; // hidden or minimized
@@ -1832,7 +1832,7 @@ int hf_present(int reset)
     return 1;
 }
 
-void hf_stop(void)
+static void hf_stop(void)
 {
     fg_release_sized();
     fg_wayland_hide();
@@ -1841,7 +1841,7 @@ void hf_stop(void)
     snprintf(fg_statusText, sizeof(fg_statusText), "Off");
 }
 
-void hf_shutdown(void)
+static void hf_shutdown(void)
 {
     hf_stop();
     if (fg_device) {
@@ -1885,9 +1885,25 @@ void hf_shutdown(void)
     if (fg_vkLib) { dlclose(fg_vkLib); fg_vkLib = NULL; }
 }
 
-int hf_max_generated(void) { return fg_maxGenerated; }
-int hf_reflex_ready(void) { return fg_reflexReady; }
-unsigned hf_shown(void) { return fg_swapchain ? fg_presentedFrames : 1; }
-const char *hf_status(void) { return fg_statusText; }
+static int hf_max_generated(void) { return fg_maxGenerated; }
+static unsigned hf_shown(void) { return fg_swapchain ? fg_presentedFrames : 1; }
+static const char *hf_status(void) { return fg_statusText; }
 
-
+__attribute__((visibility("default"))) const FrameGenerator *horizon_framegen(void)
+{
+    static const FrameGenerator part = {
+        .version = HF_VERSION,
+        .init = hf_init,
+        .configure = hf_configure,
+        .inputs = hf_inputs,
+        .hudless = hf_hudless,
+        .render_begins = hf_render_begins,
+        .present = hf_present,
+        .stop = hf_stop,
+        .shutdown = hf_shutdown,
+        .max_generated = hf_max_generated,
+        .shown = hf_shown,
+        .status = hf_status,
+    };
+    return &part;
+}

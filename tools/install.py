@@ -13,8 +13,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-BUILT = ROOT / 'build/libhorizon.so'
+BUILT, PART = ROOT / 'build/libhorizon.so', ROOT / 'build/framegen'  # PART: frame generation and Reflex
 LIBRARY, ORIGINAL, FOLDER = 'libSDL3.so', 'libSDL3.horizon-original.so', '.horizon'
+GENERATOR = 'horizon-framegen.so'
 MARKER = b'HYTALE_HORIZON_PROXY_V1'
 OTHERS = {b'AURORA_SDL_PROXY_V1': 'Aurora Shaders'}
 FLATPAK = 'com.hypixel.HytaleLauncher'
@@ -57,16 +58,20 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def loads(client, original):
+def loads(client, original, part):
     """Asks the loader the game will use, before the game's folder is touched."""
     stage = ROOT / 'build/check'
     shutil.rmtree(stage, ignore_errors=True)
     stage.mkdir(parents=True)
     shutil.copy2(BUILT, stage / LIBRARY)
     shutil.copy2(original, stage / ORIGINAL)
+    names = [LIBRARY]
+    if part:
+        shutil.copy2(PART / GENERATOR, stage / GENERATOR)
+        names.append(GENERATOR)
     check = 'for l in /lib64/ld-linux-x86-64.so.2 /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 /usr/lib/x86_64-linux-gnu/' \
-            'ld-linux-x86-64.so.2; do [ -x $l ] && exec $l --list "$0"; done; exit 1'
-    command = ['sh', '-c', check, str(stage / LIBRARY)]
+            'ld-linux-x86-64.so.2; do [ -x $l ] || continue; for f; do $l --list "$f" || exit 1; done; exit 0; done; exit 1'
+    command = ['sh', '-c', check, 'sh', *(str(stage / name) for name in names)]
     if FLATPAK in client.parts:
         command = ['flatpak', 'run', '--command=sh', '--env=LC_ALL=C', f'--filesystem={stage}:ro', FLATPAK, *command[1:]]
     result = subprocess.run(command, capture_output=True, text=True, timeout=60)
@@ -75,24 +80,46 @@ def loads(client, original):
         raise SystemExit('The game could not load the mod, nothing was changed:\n' + result.stdout + result.stderr)
 
 
-def install(client, terrain):
+def wants_part(folder, wanted):
+    """The choice given, or the one made before, or an answer. Left out unless someone asks for it."""
+    if wanted is not None:
+        return wanted
+    if (folder / 'framegen').is_dir() or (folder / 'files/dlss').is_dir():  # where earlier versions had it
+        return True
+    if not sys.stdin.isatty() or folder.is_dir():
+        return False
+    print('NVIDIA frame generation and Reflex can be added. They need a GeForce RTX card, download files\n'
+          "of NVIDIA with their own license, and take about 10 MB. Distant terrain works without them.")
+    return input('Add them? [y/N] ').strip().lower() in ('y', 'yes', 'o', 'oui')
+
+
+def copy_folder(source, target):
+    fresh = target.with_name(target.name + '.new')
+    shutil.rmtree(fresh, ignore_errors=True)
+    shutil.copytree(source, fresh, ignore=shutil.ignore_patterns('*.log'))
+    shutil.rmtree(target, ignore_errors=True)
+    fresh.rename(target)
+
+
+def install(client, terrain, wanted):
     library, original, folder = client / LIBRARY, client / ORIGINAL, client / FOLDER
     content = library.read_bytes()
     for marker, name in OTHERS.items():
         if marker in content:
             raise SystemExit(f'{name} is installed. Both need the same place: uninstall it first, nothing was changed.')
-    if not BUILT.is_file():
-        subprocess.run([ROOT / 'build.sh'], check=True)
+    part = wants_part(folder, wanted)
+    if not BUILT.is_file() or (part and not (PART / GENERATOR).is_file()):
+        subprocess.run([ROOT / 'build.sh', *(['--frame-generation'] if part else [])], check=True)
     source = original if is_mod(library) else library
     if not source.is_file() or is_mod(source):
         raise SystemExit("The game's own libSDL3.so is missing: repair Hytale in its launcher first")
-    loads(client, source)
+    loads(client, source, part)
     folder.mkdir(exist_ok=True)
-    fresh, old = folder / 'files.new', folder / 'files'
-    shutil.rmtree(fresh, ignore_errors=True)
-    shutil.copytree(ROOT / 'files', fresh, ignore=shutil.ignore_patterns('*.log'))
-    shutil.rmtree(old, ignore_errors=True)
-    fresh.rename(old)
+    copy_folder(ROOT / 'files', folder / 'files')
+    if part:
+        copy_folder(PART, folder / 'framegen')
+    else:
+        shutil.rmtree(folder / 'framegen', ignore_errors=True)
     if terrain:
         for world in sorted(terrain.iterdir()):
             target = folder / 'horizons' / world.name
@@ -106,7 +133,8 @@ def install(client, terrain):
         replace(library, original)
     replace(BUILT, library)
     print(f'Hytale Horizon is installed in {client}\nStart Hytale as usual. Home (Début) opens the menu.\n'
-          'After an update of the game, run this again.')
+          'After an update of the game, run this again.\n'
+          f'Frame generation and Reflex: {"installed" if part else "left out, add them with --frame-generation"}.')
 
 
 def uninstall(client):
@@ -126,11 +154,13 @@ def main():
     parser.add_argument('--client', type=Path, help="Hytale's Client folder")
     parser.add_argument('--uninstall', action='store_true')
     parser.add_argument('--terrain', type=Path, help='a folder of saved terrain to copy, one folder for each world')
+    parser.add_argument('--frame-generation', action=argparse.BooleanOptionalAction,
+                        help='NVIDIA frame generation and Reflex, for GeForce RTX cards; the earlier choice is kept')
     args = parser.parse_args()
     client = client_folder(args.client)
     if running(client):
         raise SystemExit('Close Hytale first.')
-    uninstall(client) if args.uninstall else install(client, args.terrain)
+    uninstall(client) if args.uninstall else install(client, args.terrain, args.frame_generation)
 
 
 if __name__ == '__main__':

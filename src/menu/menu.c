@@ -26,7 +26,12 @@ MenuPicture menu_draw(int width, int height, const MenuFacts *facts, double now)
     menu.height = height;
     menu.left = fmin(30 * scale, fmax(0, width - MENU_W * scale));
     menu.top = fmax(0, (height - MENU_H * scale) / 2);
-    if (menu.most != facts->generated) menu.most = facts->generated, menu.dirty = 1;
+    if (menu.most != facts->generated || menu.reflex != facts->reflex) {
+        menu.most = facts->generated;
+        menu.reflex = facts->reflex;
+        menu.dirty = 1;
+        menu_settle();
+    }
     int changed = show && (menu.dirty || show != showing || now - drawn > 0.5);
     showing = show;
     if (changed) {

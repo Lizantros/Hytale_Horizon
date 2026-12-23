@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the stand-in for the game with the built mod in a hidden screen (gamescope), once without
-# Vulkan, once with Reflex and once with frame generation. The last two need an NVIDIA card.
+# Vulkan, once with Reflex and once with frame generation. The last two need an NVIDIA card and
+# ./build.sh --frame-generation.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 stage=$(mktemp -d)
@@ -13,6 +14,7 @@ run() { # name, driver, settings
     local mod=$stage/$1
     mkdir "$mod"
     cp -r "$root/files" "$mod/files" # a copy: terrain is saved beside it
+    [[ $1 == plain || $1 == off ]] || cp -r "$root/build/framegen" "$mod/framegen"
     printf '%s\n' "${@:3}" > "$mod/settings.txt"
     echo "== $1"
     local card=()

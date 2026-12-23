@@ -13,7 +13,7 @@ typedef struct {
     int part, index;
 } Hit;
 extern struct Menu {
-    int open, lent, compares, hides, page, selected[PAGES], dirty, most; // lent: Ctrl gives the controls back to the game
+    int open, lent, compares, hides, page, selected[PAGES], dirty, most, reflex; // most, reflex: see MenuFacts; lent: Ctrl gives the controls back to the game
     float windowW, windowH, x, y;                       // of the window; the pointer in it
     int width, height;                                  // the window in pixels
     double scale, left, top;                            // of the menu, in pixels
@@ -25,5 +25,8 @@ extern pthread_mutex_t menuLock;
 int first_row(int page);
 int row_index(int which); // position of a value among those of the setting
 int row_last(int which);
-int row_works(int row);   // on this system
+int row_shown(int row);   // on this computer, with the parts of the mod that are installed
+int row_place(int row);   // among those shown on its page
+int page_shown(int page);
+void menu_settle(void);   // leaves pages and rows that are no longer shown
 double rail_y(int page);  // middle of the button of a page

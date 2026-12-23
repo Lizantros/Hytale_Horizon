@@ -1,10 +1,9 @@
 // What the mouse and the keyboard do in the menu.
 #include <math.h>
-#include "framegen/framegen.h"
 #include "menu/menu.h"
 #include "menu/state.h"
 
-struct Menu menu = {.selected = {0, 6, 10}, .dirty = 1, .most = -1};
+struct Menu menu = {.selected = {0, 6, 10}, .dirty = 1, .most = 0};
 pthread_mutex_t menuLock = PTHREAD_MUTEX_INITIALIZER;
 
 int first_row(int page)
@@ -28,14 +27,49 @@ int row_last(int which)
     return settingInfo[which].count - 1;
 }
 
-int row_works(int row)
+int page_shown(int page) { return page != PAGE_SMOOTHNESS || menu.most || menu.reflex; }
+
+int row_shown(int row)
 {
-    return HAS_VULKAN || (rows[row].which != SET_FRAMEGEN && rows[row].which != SET_REFLEX) || rows[row].kind == FACT;
+    if (rows[row].kind != FACT && rows[row].which == SET_FRAMEGEN) return menu.most != 0;
+    if (rows[row].kind != FACT && rows[row].which == SET_REFLEX) return menu.reflex;
+    return page_shown(rows[row].page);
+}
+
+int row_place(int row)
+{
+    int place = 0;
+    for (int i = first_row(rows[row].page); i < row; i++) place += row_shown(i);
+    return place;
+}
+
+static Hit find(void);
+
+static int row_at(int place) // on the open page, -1 for none
+{
+    for (int row = first_row(menu.page); row < ROWS_COUNT && rows[row].page == menu.page; row++)
+        if (row_shown(row) && !place--) return row;
+    return -1;
+}
+
+void menu_settle(void)
+{
+    if (!page_shown(menu.page)) menu.page = 0;
+    int row = first_row(PAGE_SMOOTHNESS); // generation, and Reflex below it
+    if (!row_shown(menu.selected[PAGE_SMOOTHNESS])) menu.selected[PAGE_SMOOTHNESS] = row_shown(row) ? row : row + 1;
+    menu.hover = find();
+}
+
+static void turn_page(int by)
+{
+    do menu.page = (menu.page + PAGES + by) % PAGES;
+    while (!page_shown(menu.page));
+    menu.hover = find();
 }
 
 static void change(int row, int by)
 {
-    if (rows[row].kind == FACT || !row_works(row)) return;
+    if (rows[row].kind == FACT) return;
     int which = rows[row].which, at = row_index(which), last = row_last(which);
     if (rows[row].kind == SWITCH) at = !at;
     else at += by;
@@ -53,7 +87,12 @@ static void reset(int row)
     menu.dirty = 1;
 }
 
-double rail_y(int page) { return TOP + PANEL_H / 2.0 + (page - 1) * STEP - 10; }
+double rail_y(int page)
+{
+    int before = 0, all = 0;
+    for (int i = 0; i < PAGES; i++) all += page_shown(i), before += i < page && page_shown(i);
+    return TOP + PANEL_H / 2.0 + (before - (all - 1) / 2.0) * STEP - 10;
+}
 
 static Hit find(void)
 {
@@ -62,10 +101,10 @@ static Hit find(void)
     double y = (menu.y * menu.height / menu.windowH - menu.top) / menu.scale;
     if (hypot(x - CLOSE, y - (TOP + 42)) < 19) return (Hit){HIT_CLOSE, 0};
     for (int page = 0; page < PAGES; page++)
-        if (hypot(x - RAIL, y - rail_y(page)) < RADIUS + 5) return (Hit){HIT_PAGE, page};
+        if (page_shown(page) && hypot(x - RAIL, y - rail_y(page)) < RADIUS + 5) return (Hit){HIT_PAGE, page};
     if (x < PANEL + 16 || x > PANEL + PANEL_W - 16 || y < ROWS) return (Hit){HIT_NONE, 0};
-    int row = first_row(menu.page) + (int)((y - ROWS) / ROW);
-    if (row >= ROWS_COUNT || rows[row].page != menu.page) return (Hit){HIT_NONE, 0};
+    int row = row_at((int)((y - ROWS) / ROW));
+    if (row < 0) return (Hit){HIT_NONE, 0};
     double right = PANEL + PANEL_W - 32;
     if (rows[row].kind == CHOICE && x >= right - CONTROL_W) return (Hit){x < right - CONTROL_W / 2.0 ? HIT_LESS : HIT_MORE, row};
     return (Hit){HIT_ROW, row};
@@ -107,8 +146,8 @@ static void press(int key)
     int row = menu.selected[menu.page];
     menu.dirty = 1;
     if (key == ESCAPE) open_menu(0);
-    else if (key == TAB || key == PAGE_DOWN) menu.page = (menu.page + 1) % PAGES;
-    else if (key == PAGE_UP) menu.page = (menu.page + PAGES - 1) % PAGES;
+    else if (key == TAB || key == PAGE_DOWN) turn_page(1);
+    else if (key == PAGE_UP) turn_page(-1);
     else if (key == LEFT || key == RIGHT) change(row, key == LEFT ? -1 : 1);
     else if (key == ENTER || key == SPACE) {
         int which = rows[row].which;
@@ -117,7 +156,7 @@ static void press(int key)
     } else if (key == DELETE) reset(row);
     else if (key == UP || key == DOWN)
         for (int next = row + (key == UP ? -1 : 1); next >= 0 && next < ROWS_COUNT && rows[next].page == menu.page; next += key == UP ? -1 : 1)
-            if (rows[next].kind != FACT) { menu.selected[menu.page] = next; break; }
+            if (rows[next].kind != FACT && row_shown(next)) { menu.selected[menu.page] = next; break; }
 }
 
 // The events of SDL3 that matter here, as laid out in its public headers.
