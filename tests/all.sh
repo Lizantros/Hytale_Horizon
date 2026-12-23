@@ -20,6 +20,7 @@ start world tests/world.sh
 start world-threads env SANITIZE=thread tests/world.sh
 start menu tests/menu.sh
 start menu-canvas env CANVAS=1 tests/menu.sh
+start looks tests/looks.sh
 start generator tests/generator.sh
 start place python3 tests/test_place.py
 start install python3 tests/test_install.py
@@ -35,7 +36,6 @@ finish() {
 finish
 # These expect the worker and the card to keep up, and get the processor to themselves.
 start horizons tests/horizons.sh
-start looks tests/looks.sh
 start horizons-gl41 env HORIZON_GL41=1 tests/horizons.sh
 finish
 if [[ -n ${SDL3:-} ]]; then # alone, as it shows how the game runs

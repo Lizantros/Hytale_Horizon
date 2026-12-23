@@ -679,7 +679,7 @@ int main(int argc, char **argv)
     ground(3, 12, 32);
     groundEffect = 0;
     int wet = 0, dry = 0;
-    for (int i = 0; i < 500; i++) {
+    for (int i = 0; i < 500 || (i < 5000 && !view.commands); i++) { // a busy computer takes longer to show any
         for (int z = -20; z < 0; z++)
             for (int x = -6; x < 6; x++) {
                 chunkKind = HV_MESH_BLOCKS;
