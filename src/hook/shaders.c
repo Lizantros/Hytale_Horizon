@@ -16,7 +16,7 @@ int shader_kind(const char *source, int vertex)
         {SHADER_QUAD, 0, {"uniform int uMipLevel", "USE_COLOR_AND_OPACITY"}},
         {SHADER_INTERFACE, 0, {"uMaskTextureAtlas", "fragScissor"}},
         {SHADER_FLUID, 0, {"#define ALPHA_BLEND 1", "vec3 baseRefractedColor"}},
-        {SHADER_LIGHTS, 0, {"uniform vec3 uLightGridResolution;", "uLightIndicesOrDataBufferTexture"}},
+        {SHADER_LIGHTS, 0, {"fetchClusterData(texCoords, depthVS,", "uLightIndicesOrDataBufferTexture"}},
     };
     for (unsigned i = 0; i < sizeof known / sizeof *known; i++)
         if (known[i].vertex == vertex && strstr(source, known[i].has[0]) && strstr(source, known[i].has[1])) return known[i].kind;
@@ -93,11 +93,20 @@ char *shader_seams(const char *source)
 #define KNOWN "hasBloom ? 0.0 : sunOcclusion"
 int shader_simplify(char *patched)
 {
+    static const char *const extras[] = {"#define HORIZON_HAS_CASCADES", "#define HORIZON_HAS_CLOUDS"};
     char *at = strstr(patched, KNOWN);
-    if (!at) return 0;
-    memset(at, ' ', sizeof KNOWN - 1);
-    memcpy(at, "1.0", 3);
-    return 1;
+    if (at) {
+        memset(at, ' ', sizeof KNOWN - 1);
+        memcpy(at, "1.0", 3);
+        return 1;
+    }
+    int changed = 0; // then without what follows the game's own shadows and clouds
+    for (int i = 0; i < 2; i++)
+        if ((at = strstr(patched, extras[i]))) {
+            memset(at, ' ', strlen(extras[i]));
+            changed = 1;
+        }
+    return changed;
 }
 
 char *shader_patch(const char *source, int kind, const char *extra)

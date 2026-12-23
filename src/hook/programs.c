@@ -167,7 +167,7 @@ static void APIENTRY my_glLinkProgram(GLuint id)
         Shader *shader = attached[i] < IDS ? shaders[attached[i]] : NULL;
         if (shader) patched |= shader->patched;
         if (!shader || !shader->kind) continue;
-        if (!found.kind || (shader->kind != SHADER_TERRAIN && shader->kind != SHADER_GUEST)) found.kind = shader->kind;
+        if (!found.kind || (shader->kind != SHADER_TERRAIN && shader->kind != SHADER_GUEST && (shader->kind != SHADER_LIGHTS || found.kind != SHADER_TERRAIN))) found.kind = shader->kind;
         if (shader->mesh >= 0) found.mesh = shader->mesh;
     }
     GLint ok = 0;
