@@ -42,6 +42,15 @@ $sdlHash = Hash $Sdl
 $record = 176 # bytes, of a Record in src/horizons/world.c
 $modHash = Hash "$built\SDL3.dll"
 
+# The log, crashes included, and files of the terrain that are damaged.
+foreach ($one in 'log', 'world') {
+    $folder = Join-Path ([IO.Path]::GetTempPath()) "horizon-$one-$(Get-Random)"
+    [void](New-Item -ItemType Directory $folder)
+    $text = & "$built\$one.exe" $folder | Select-Object -Last 5 | Out-String
+    Check ($LASTEXITCODE -eq 0) "$one.exe: $($text.Trim())"
+    Remove-Item -LiteralPath $folder -Recurse -Force
+}
+
 $part = Join-Path $client '.horizon\framegen'
 
 [void](Run 'Install.bat' 1 $stage) # not the game's folder
@@ -66,7 +75,7 @@ try {
     & .\overlay.exe
     Check ($LASTEXITCODE -eq 0) 'surface for generated pictures'
     foreach ($i in 1..3) {
-        & .\crowded.exe "$stage\crowded"
+        & .\crowded.exe ..\crowded # its arguments only take letters of the code page
         Check ($LASTEXITCODE -eq 0) 'the game does not wait for the worker'
     }
     foreach ($way in 'normal', 'gl41') {
@@ -87,6 +96,11 @@ try {
         Get-Content "$Out\$way.log"
         Check ($game.ExitCode -eq 0) "game, $way"
         Check ((Get-Content "$Out\$way.log" -Raw) -match 'framegen: not for this graphics card') "no frame generation without an NVIDIA card, $way"
+        # A computer without a graphics card is slow, and that may be in the log. Nothing else may.
+        $problems = @(Get-Content "$Out\$way.log" | Where-Object { $_ -match 'problem: ' -and $_ -notmatch 'held up the game' })
+        Check (-not $problems.Count) "no problems in the log, $way $problems"
+        Check ((Get-Content "$Out\$way.log" -Tail 1) -match 'ended, problems: ') "the log has its end, $way"
+        Check ((Get-Content "$Out\$way.log" -Raw) -notmatch "$([regex]::Escape($stage))|solo-Test") "no names in the log, $way"
     }
     $env:HORIZON_GL41 = $env:BLACK = $null
     $text = Get-Content "$Out\normal.log" -Raw

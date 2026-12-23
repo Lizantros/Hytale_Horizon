@@ -26,3 +26,4 @@ typedef struct {
 } HzHealth;
 HzHealth hz_health(void);
 double hz_spent(void); // seconds of the game's thread for terrain since the start
+void hz_leave(void); // the game ends: waits until the terrain is saved

@@ -72,6 +72,7 @@ int main(int argc, char **argv)
     SDL(bool, GL_SetSwapInterval, int); SDL(bool, PollEvent, void *); SDL(bool, PushEvent, void *);
     SDL(const bool *, GetKeyboardState, int *); SDL(bool, SetWindowRelativeMouseMode, void *, bool);
     SDL(bool, GetWindowRelativeMouseMode, void *); SDL(const char *, GetCurrentVideoDriver, void); SDL(bool, ShowWindow, void *);
+    SDL(void, Quit, void);
     proc = (void *(*)(const char *))dlsym(library, "SDL_GL_GetProcAddress");
     if (!Init(0x20)) { printf("no video: %s\n", GetError()); return 77; }
     GL_SetAttribute(17, 4); GL_SetAttribute(18, 1); GL_SetAttribute(20, 1); // 4.1 core, as Hytale asks for
@@ -184,7 +185,7 @@ int main(int argc, char **argv)
     struct timespec begin, time;
     clock_gettime(CLOCK_MONOTONIC, &begin);
     double length = atof(argv[2]), now = 0;
-    int frames = 0, polled = 0, hidden = 0, bare = 0, looks = 0, beyond = 0, checked = 0, step = 0;
+    int frames = 0, polled = 0, hidden = 0, bare = 0, looks = 0, beyond = 0, checked = 0, step = 0, dots = 0;
     unsigned worst = 0;
     while (now < length) {
         clock_gettime(CLOCK_MONOTONIC, &time);
@@ -296,6 +297,17 @@ int main(int argc, char **argv)
                 int jump = abs(column[y * 4] - column[y * 4 - 32]);
                 step = jump > step ? jump : step;
             }
+            // Nor may the sides of what lies below it shine through, as dark dots.
+            static unsigned char all[H][W][4];
+            glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, all);
+            int found = 0;
+            for (int y = 4; y < H - 4; y++)
+                for (int x = 0; x < W; x++) {
+                    const unsigned char *above = all[y + 4][x], *below = all[y - 4][x];
+                    int least = above[0] < below[0] ? above[0] : below[0];
+                    found += above[2] < 100 && below[2] < 100 && all[y][x][0] < least - 25;
+                }
+            dots = found > dots ? found : dots;
         }
         glUseProgram(program[2]);
         glEnable(GL_SCISSOR_TEST);
@@ -326,11 +338,12 @@ int main(int argc, char **argv)
         usleep(8000); // gentle on whatever else uses the graphics card
     }
     int count;
-    printf("%d frames, %.0f fps, distant terrain in %d of %d pixels, %d of %d with F9, largest step in the ground %d, keys of the mod seen %d times, GL error %x\n", frames, frames / now, beyond, checked, bare, looks, step,
+    printf("%d frames, %.0f fps, distant terrain in %d of %d pixels, %d of %d with F9, largest step in the ground %d, dots in it %d, keys of the mod seen %d times, GL error %x\n", frames, frames / now, beyond, checked, bare, looks, step, dots,
            polled, worst);
     int off = getenv("NO_TERRAIN") != NULL;
-    if (worst || polled || GetKeyboardState(&count)[74] || !checked || !looks || bare || step > 60 || (off ? beyond : beyond < checked * 9 / 10)) { puts("FAIL"); return 1; }
+    if (worst || polled || GetKeyboardState(&count)[74] || !checked || !looks || bare || step > 60 || dots > 100 || (off ? beyond : beyond < checked * 9 / 10)) { puts("FAIL"); return 1; }
     puts("PASS: game");
     fflush(stdout);
-    _Exit(0);
+    Quit(); // the terrain is saved and the log gets its last line
+    exit(0);
 }

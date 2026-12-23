@@ -61,6 +61,9 @@ static void note(const char *what, int of)
              of, frame - of, what, f->scene, f->terrain, f->menu, f->apart, f->own, f->swap, f->ok ? "" : ", swap failed");
 }
 
+// The log counts these.
+static void wrong(const char *what) { log_line(PROBLEM "check: frame %d: %s", frame, what); }
+
 static int setup(void)
 {
     if (state) return state > 0;
@@ -290,7 +293,7 @@ void watch_state_after(void)
     for (int i = 0; i < VALUES && told < 40; i++)
         if (after[i] != before[i]) {
             told++;
-            log_line("check: the mod left OpenGL value %d changed, %d instead of %d", i, after[i], before[i]);
+            log_line(PROBLEM "check: the mod left OpenGL value %d changed, %d instead of %d", i, after[i], before[i]);
         }
 }
 
@@ -398,8 +401,8 @@ static void look_for_error(void)
     unsigned error = state > 0 ? w_GetError() : 0;
     char text[64];
     if (!error) return;
-    snprintf(text, sizeof text, "OpenGL error %x", error);
-    note(text, frame);
+    snprintf(text, sizeof text, "OpenGL error %x, of the game or of the mod", error);
+    wrong(text);
 }
 
 void watch_swapped(void *window, int ok, double began, double handed, double done, int scene, int terrain, int menu)
@@ -421,7 +424,7 @@ void watch_swapped(void *window, int ok, double began, double handed, double don
         const char *(*why)(void) = (const char *(*)(void))sdl_function("SDL_GetError");
         char text[300];
         snprintf(text, sizeof text, "the swap failed: %.200s", why ? why() : "?");
-        note(text, frame);
+        wrong(text);
     }
     double from = seconds();
     if (setting[SET_CHECK] > 1) look_for_error();
@@ -446,7 +449,7 @@ void watch_report(void)
     }
     if (nvidia) for (GLenum i = 0; i < 3; i++) r_glGetIntegerv(0x9049 + i, &card[i]); // GL_NVX_gpu_memory_info
     if (state > 0) w_GetError();
-    log_line("check: %d pictures looked at, %d not; turned black %d times, black in part %d; %d long frames, %d swaps failed; "
+    log_line("check: %d pictures looked at, %d not; turned black %d times, black in part %d; %d long frames, %d swaps not done; "
              "terrain %.0f ms in all; graphics memory free %d MB, moved out %d times, %d MB",
              looked, missed, black, flashes, slow, failed, hz_spent() * 1000, card[0] >> 10, card[1], card[2] >> 10);
     if (swaps)

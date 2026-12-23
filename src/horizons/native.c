@@ -2,12 +2,14 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include "core/clock.h"
 #include "horizons/native.h"
 
 static struct {
     uint32_t mask[MASK * MASK * MASK_HIGH / 32], models[MASK * MASK * MASK_HIGH / 32];
     // The farthest chunk for each direction: in this frame, eased, and the least of neighbours.
     float farthest[HZ_SECTORS], end[HZ_SECTORS], edge[HZ_SECTORS], nearestEdge;
+    double updated; // when the edge was eased last
 } native;
 
 void native_begin(void)
@@ -57,13 +59,18 @@ int native_has_models(int x, int y, int z)
 void native_upload(void) { gl.NamedBufferSubData(hz.buffer[NATIVE], 0, sizeof native.mask, native.mask); }
 
 // A wall in front of the camera says nothing about where the terrain ends: come closer only slowly.
+// By time and not by frame: with few frames the end of the game's terrain would show for long.
 void native_update_edge(float nearRadius)
 {
+    double now = seconds();
+    float passed = (float)fmin(now - native.updated, 0.25); // the first frame after a pause is no reason to jump
+    float further = 1 - expf(-1.8f * passed), closer = 1 - expf(-0.6f * passed);
+    native.updated = now;
     for (int i = 0; i < HZ_SECTORS; i++) {
         if (!native.farthest[i] && native.end[i])
             continue; // not in view
         float end = fminf(fmaxf(native.farthest[i], nearRadius * 0.6f), nearRadius * 1.5f);
-        native.end[i] = native.end[i] ? native.end[i] + (end - native.end[i]) * (end > native.end[i] ? 0.03f : 0.01f) : end;
+        native.end[i] = native.end[i] ? native.end[i] + (end - native.end[i]) * (end > native.end[i] ? further : closer) : end;
     }
     memset(native.farthest, 0, sizeof native.farthest);
     native.nearestEdge = 1e9f;

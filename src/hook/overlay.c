@@ -31,7 +31,7 @@ void overlay_show(const MenuPicture *picture, int width, int height)
         look = r_glGetUniformLocation(program, "alpha");
         r_glGenVertexArrays(1, &array);
         r_glGenTextures(1, &texture);
-        if (!ok) { failed = 1; log_line("the menu cannot be drawn"); return; }
+        if (!ok) { failed = 1; log_line(PROBLEM "the menu cannot be drawn"); return; }
     }
     static const GLenum switches[] = {GL_DEPTH_TEST, GL_SCISSOR_TEST, GL_CULL_FACE, GL_STENCIL_TEST, GL_FRAMEBUFFER_SRGB,
                                       GL_RASTERIZER_DISCARD};

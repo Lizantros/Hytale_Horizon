@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "core/clock.h"
+#include "core/crash.h"
 #include "core/files.h"
 #include "core/settings.h"
 #include "hook/camera.h"
@@ -79,6 +80,7 @@ static void log_start(void)
     const char *card = (const char *)r_glGetString(GL_RENDERER), *vendor = (const char *)r_glGetString(GL_VENDOR),
                *version = (const char *)r_glGetString(GL_VERSION);
     log_line("graphics card: %s, %s, OpenGL %s", card ? card : "?", vendor ? vendor : "?", version ? version : "?");
+    crash_watch();
 }
 
 // What the player changes, so that the log tells what was on when something went wrong.
@@ -115,6 +117,8 @@ static void log_health(void)
     if (h.pictures)
         log_line("terrain on the card: %d of %d MB, no room in %d frames; saved %d files, %d MB, %.0f ms at most for one", h.used, h.room,
                  h.crowded, h.files, h.written, h.fileMost * 1000);
+    if (h.spentMost > 0.1) log_line(PROBLEM "distant terrain held up the game for %.0f ms", h.spentMost * 1000);
+    if (h.pictures > 60 && h.kept == h.pictures) log_line(PROBLEM "the worker has kept the terrain to itself for %d frames", h.keptMost);
 }
 
 EXPORT bool SDL_GL_SwapWindow(void *target)
@@ -184,6 +188,13 @@ EXPORT bool SDL_GL_SetSwapInterval(int interval)
     SDL(bool, "SDL_GL_SetSwapInterval", int);
     generator_swap_interval(interval);
     return real(interval);
+}
+
+EXPORT void SDL_Quit(void)
+{
+    SDL(void, "SDL_Quit", void);
+    hz_leave();
+    real();
 }
 
 EXPORT Proc SDL_GL_GetProcAddress(const char *name)

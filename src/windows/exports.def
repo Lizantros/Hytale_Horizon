@@ -8,6 +8,7 @@ EXPORTS
     SDL_GL_SetSwapInterval
     SDL_PollEvent
     SDL_PumpEvents
+    SDL_Quit
     SDL_GetKeyboardState
     SDL_GetMouseState
     SDL_SetWindowRelativeMouseMode
@@ -847,7 +848,6 @@ EXPORTS
     SDL_qsort = SDL3_horizon.SDL_qsort
     SDL_qsort_r = SDL3_horizon.SDL_qsort_r
     SDL_QueryGPUFence = SDL3_horizon.SDL_QueryGPUFence
-    SDL_Quit = SDL3_horizon.SDL_Quit
     SDL_QuitSubSystem = SDL3_horizon.SDL_QuitSubSystem
     SDL_RaiseWindow = SDL3_horizon.SDL_RaiseWindow
     SDL_rand = SDL3_horizon.SDL_rand

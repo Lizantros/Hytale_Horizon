@@ -49,7 +49,7 @@ static void APIENTRY my_glShaderSource(GLuint id, GLsizei count, const GLchar *c
     *shader = (Shader){.kind = shader_kind(source, type == GL_VERTEX_SHADER), .mesh = -1};
     if (shader->kind == SHADER_TERRAIN) shader->mesh = shader_mesh(source);
     static char *extra;
-    if (!extra && !(extra = read_file("horizons/game.glsl", NULL))) log_line("missing files/horizons/game.glsl");
+    if (!extra && !(extra = read_file("horizons/game.glsl", NULL))) log_line(PROBLEM "missing files/horizons/game.glsl");
     char *patched = setting[SET_SHADERS] && shader->kind && type != GL_GEOMETRY_SHADER ? shader_patch(source, shader->kind, extra) : NULL;
     if (!patched && type == GL_FRAGMENT_SHADER && (setting[SET_SEAMS] == 2 || (setting[SET_SEAMS] == 1 && driver_forces_filtering()))) {
         patched = shader_seams(source);
@@ -69,7 +69,7 @@ static void APIENTRY my_glShaderSource(GLuint id, GLsizei count, const GLchar *c
         } else {
             char why[512] = "";
             r_glGetShaderInfoLog(id, sizeof why - 1, NULL, why);
-            log_line("shader %d is left as it is: %s", shader->kind, why);
+            log_line(PROBLEM "shader %d is left as it is: %s", shader->kind, why);
         }
         free(patched);
     }
@@ -114,7 +114,9 @@ static void APIENTRY my_glLinkProgram(GLuint id)
     GLint ok = 0;
     if (found.kind || patched) r_glGetProgramiv(id, GL_LINK_STATUS, &ok);
     if (!ok && patched) {
-        log_line("program %u does not link with the changes, using the game's shaders", id);
+        char why[512] = "";
+        r_glGetProgramInfoLog(id, sizeof why - 1, NULL, why);
+        log_line(PROBLEM "program %u does not link with the changes, using the game's shaders: %s", id, why);
         for (int i = 0; i < count; i++) {
             Shader *shader = attached[i] < IDS ? shaders[attached[i]] : NULL;
             if (!shader || !shader->patched) continue;

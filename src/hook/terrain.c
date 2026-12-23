@@ -152,8 +152,7 @@ const char *terrain_world(void) { return worldName; }
 int terrain_compare(int width, int height)
 {
     if (!menu_compares() || !setting[SET_TERRAIN] || litFrame != frame) return 0;
-    hz_compare(0, frame, camera_scene(), width, height, nearRadius, setting[SET_DISTANCE]);
-    return 1;
+    return hz_compare(0, frame, camera_scene(), width, height, nearRadius, setting[SET_DISTANCE]);
 }
 
 Proc terrain_hook(const char *name, Proc found)

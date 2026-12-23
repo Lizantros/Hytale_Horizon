@@ -55,7 +55,7 @@ static void look_for_part(void)
     void *library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     HfPart get = library ? (HfPart)dlsym(library, "horizon_framegen") : NULL;
     if (!get || get()->version != HF_VERSION) {
-        log_line("framegen: %s cannot be used, install the mod again", path);
+        log_line(PROBLEM "framegen: %s cannot be used, install the mod again", path);
         return;
     }
     part = get();
@@ -103,7 +103,7 @@ static void leave(int atOnce)
 
 static void give_up(void)
 {
-    log_line("framegen: %s", part->status());
+    log_line(PROBLEM "framegen: %s", part->status());
     part->shutdown();
     state = FAILED;
     running = leaving = 0;

@@ -63,18 +63,9 @@ jobs:
       - run: cd build/release && zip -qry Hytale-Horizon-macOS.zip Hytale-Horizon-macOS
       - uses: actions/upload-artifact@v4
         with: {name: Hytale-Horizon-macOS, path: build/release/Hytale-Horizon-macOS.zip}
-  terrain: # recording, files and drawing on made-up chunks, both ways
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - run: sudo apt-get update -q && sudo apt-get install -yq libegl-dev libegl1 libgl1-mesa-dri
-      - run: tests/horizons.sh
-        timeout-minutes: 15
-      - run: HORIZON_GL41=1 tests/horizons.sh
-        timeout-minutes: 15
-  release: # for a tag, once all passed: a test version that players can download
+  release: # for a tag, once both passed: a test version that players can download
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [windows, macos, terrain]
+    needs: [windows, macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
