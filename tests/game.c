@@ -71,6 +71,7 @@ int main(int argc, char **argv)
     SDL(bool, GL_SetSwapInterval, int); SDL(bool, PollEvent, void *); SDL(bool, PushEvent, void *);
     SDL(const bool *, GetKeyboardState, int *); SDL(bool, SetWindowRelativeMouseMode, void *, bool);
     SDL(bool, GetWindowRelativeMouseMode, void *); SDL(const char *, GetCurrentVideoDriver, void); SDL(bool, ShowWindow, void *);
+    SDL(void, Quit, void);
     proc = (void *(*)(const char *))dlsym(library, "SDL_GL_GetProcAddress");
     if (!Init(0x20)) { printf("no video: %s\n", GetError()); return 77; }
     GL_SetAttribute(17, 4); GL_SetAttribute(18, 1); GL_SetAttribute(20, 1); // 4.1 core, as Hytale asks for
@@ -311,5 +312,6 @@ int main(int argc, char **argv)
     if (worst || polled || GetKeyboardState(&count)[74] || !checked || !looks || bare || step > 60 || (off ? beyond : beyond < checked * 9 / 10)) { puts("FAIL"); return 1; }
     puts("PASS: game");
     fflush(stdout);
-    _Exit(0);
+    Quit(); // the terrain is saved and the log gets its last line
+    exit(0);
 }

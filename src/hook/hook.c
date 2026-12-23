@@ -161,6 +161,13 @@ EXPORT bool SDL_GL_SetSwapInterval(int interval)
     return real(interval);
 }
 
+EXPORT void SDL_Quit(void)
+{
+    SDL(void, "SDL_Quit", void);
+    hz_leave();
+    real();
+}
+
 EXPORT Proc SDL_GL_GetProcAddress(const char *name)
 {
     static pthread_once_t once = PTHREAD_ONCE_INIT;

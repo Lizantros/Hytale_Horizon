@@ -5,8 +5,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "core/clock.h"
-#include "horizons/atlas.h"
 #include "core/log.h"
+#include "horizons/atlas.h"
 #include "horizons/compare.h"
 #include "horizons/native.h"
 #include "horizons/pool.h"
@@ -96,6 +96,18 @@ void visit_continue(void)
         atlas_forget();
     open_world(known);
     hz.started = 1;
+}
+
+// The last minute would be lost otherwise. Should the game go on after all, the world opens again.
+void hz_leave(void)
+{
+    if (hz.available != 1 || !hz.mode)
+        return;
+    *next = 0;
+    since = seconds();
+    hw_stop(0);
+    hz.closing = 1;
+    hz.started = 0;
 }
 
 void visit_start(void) { restart(NULL); }
