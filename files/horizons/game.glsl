@@ -34,6 +34,24 @@ float horizonWater()
 #define HORIZON_HAS_AMBIENT
 #endif
 #endif
+// Not drawn at all where the player turned the game's own shadows off, or the distance would be darker.
+#define HORIZON_DARKEST 0.5
+#ifdef USE_DEFERRED_SHADOW
+#if USE_DEFERRED_SHADOW
+#ifdef SunShadowIntensity
+#undef HORIZON_DARKEST
+#define HORIZON_DARKEST max(0.5, SunShadowIntensity)
+#endif
+#else
+#undef HORIZON_DARKEST
+#define HORIZON_DARKEST 1.0
+#endif
+#endif
+#ifdef USE_CLOUDS_SHADOWS
+#if USE_CLOUDS_SHADOWS
+#define HORIZON_HAS_CLOUDS
+#endif
+#endif
 #ifdef HORIZON_FOG
 #ifdef HORIZON_HAS_FOG
 // How well the land around a place is known: 1 inside, 0 where it ends. See HzFog in src/horizons/horizons.h.
@@ -163,8 +181,17 @@ float horizonSun(vec3 ray)
         vec2 far = horizonDark(place, uHookHorizonShadeAt[1], 8.0);
         dark += max(far.y - near.y, 0.0) * (1.0 - smoothstep(-14.0, -4.0, place.y - far.x));
     }
-    return 1.0 - 0.5 * dark;
+    return mix(1.0, min(HORIZON_DARKEST, 1.0), dark);
 }
+#ifdef HORIZON_HAS_CLOUDS
+// The shadows of the game's clouds have no end, and move over near and distant land alike.
+float horizonClouds(vec3 ray, float sky)
+{
+    if (IsCameraUnderwater == 1.0) return 1.0; // the texture has another use there
+    vec2 at = (CameraPosition.xz + ray.xz) * CloudsShadowScale + vec2(CloudsShadowAnimTime);
+    return 1.0 - textureLod(uTopDownProjectionTexture, at, CloudsShadowBlurriness).a * CloudsShadowIntensity * sky;
+}
+#endif
 // See horizons/voxel.frag for the format, and the game's MapChunkVS.glsl for the light.
 void horizonShade(vec2 uv, out vec4 result, out vec3 ray)
 {
@@ -189,6 +216,9 @@ void horizonShade(vec2 uv, out vec4 result, out vec3 ray)
     vec3 light = min(vec3(1.0), max(SunLightColor.rgb * SunLightColor.a * sky * sun, lamps) * exposition);
 #ifdef HORIZON_HAS_AMBIENT
     light += computeSkyAmbient(normal, SunPositionWS, AmbientBackColor, AmbientFrontColor, AmbientIntensity, sky);
+#endif
+#ifdef HORIZON_HAS_CLOUDS
+    if ((info & 65536u) == 0u) light *= horizonClouds(ray, sky);
 #endif
     result.rgb = shines ? albedo : albedo * light; // lava needs no light
     if (uHookHorizonLooks.x >= 0.0 && (info & 65536u) != 0u && ray.y < 0.0) result.rgb = horizonReflect(result.rgb, ray, sky, sun);

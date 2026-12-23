@@ -26,6 +26,12 @@ enum { W = 960, H = 540, SCENE = 256, SHORE = W / 4, LAMP = W / 8, LAVA = 8, UP 
 ALL(GL)
 
 typedef float Picture[H][W][4];
+// What the options of the game add to its lighting.
+static const char *const NOTHING = "", *const CLOUDS =
+    "#define USE_CLOUDS_SHADOWS 1\n#define IsCameraUnderwater 0.0\n#define CloudsShadowScale 0.01\n#define CloudsShadowAnimTime 0.0\n"
+    "#define CloudsShadowBlurriness 0.0\n#define CloudsShadowIntensity 0.5\n",
+    *const NO_SHADOWS = "#define USE_DEFERRED_SHADOW 0\n#define USE_CLOUDS_SHADOWS 0\n#define SunShadowIntensity 0.3\n",
+    *const FAINT = "#define USE_DEFERRED_SHADOW 1\n#define SunShadowIntensity 0.8\n";
 static Picture surface, plain, waves, later, dark, shaded, both, night, moon;
 static float scene[SCENE];
 static GLuint program;
@@ -51,9 +57,12 @@ static GLuint picture(int unit, GLenum format, GLenum cells, const void *from)
     return made;
 }
 
-static void compile(const char *added)
+static void compile(const char *options, const char *added)
 {
-    char *patched = shader_patch(lightingFS, SHADER_LIGHTING, added);
+    static char text[1 << 16];
+    int line = (int)(strchr(lightingFS, '\n') - lightingFS) + 1;
+    snprintf(text, sizeof text, "%.*s%s%s", line, lightingFS, options, lightingFS + line);
+    char *patched = shader_patch(text, SHADER_LIGHTING, added);
     assert(patched);
     const char *source[2] = {screenVS, patched};
     program = glCreateProgram();
@@ -73,6 +82,11 @@ static void compile(const char *added)
     assert(ok);
     glUseProgram(program);
     free(patched);
+    static const struct { const char *name; int unit; } images[] = {{"uTopDownProjectionTexture", 1}, {"uDepthTexture", 2},
+        {"uHookHorizon", 3}, {"uHookHorizonShade", 5}, {"uHookHorizonFog", 6}}; // without one, the fog stays the game's
+    for (unsigned i = 0; i < sizeof images / sizeof *images; i++)
+        glUniform1i(glGetUniformLocation(program, images[i].name), images[i].unit);
+    glUniform1i(glGetUniformLocation(program, "uHookHorizonValid"), 1);
 }
 
 // The direction of a pixel, from 60 blocks above the water, looking down a little along -z.
@@ -119,8 +133,7 @@ int main(int argc, char **argv)
 #define LOAD(type, name) name = (type)proc(#name); assert(name);
     ALL(LOAD)
     char *added = whole_file(argv[1]);
-    compile(added);
-    free(added);
+    compile(NOTHING, added);
 
     // The scene: the sun low in front, a blue sky that is paler at the horizon, and hardly any fog.
     float *inverse = scene + 96; // of the view and its projection: x and y from the picture, z ahead
@@ -160,15 +173,17 @@ int main(int argc, char **argv)
         for (int x = 0; x < W; x++)
             open[y][x] = 1;
     picture(2, GL_R32F, GL_RED, open);
+    static Picture clouds;
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++)
+            clouds[y][x][3] = 1;
+    picture(1, GL_RGBA32F, GL_RGBA, clouds);
     picture(3, GL_RGBA32F, GL_RGBA, surface);
     GLuint result = picture(4, GL_RGBA32F, GL_RGBA, NULL);
     glGenFramebuffers(1, &target);
     glBindFramebuffer(GL_FRAMEBUFFER, target);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, result, 0);
     glViewport(0, 0, W, H);
-    glUniform1i(glGetUniformLocation(program, "uDepthTexture"), 2);
-    glUniform1i(glGetUniformLocation(program, "uHookHorizon"), 3);
-    glUniform1i(glGetUniformLocation(program, "uHookHorizonValid"), 1);
 
     // A shadow over the farther land, up to the height of the camera: the same in both maps, near and far.
     static float shade[2 * 1024][1024];
@@ -183,8 +198,6 @@ int main(int argc, char **argv)
     glActiveTexture(GL_TEXTURE5);
     glBindTexture(GL_TEXTURE_BUFFER, view);
     glTexBuffer(GL_TEXTURE_BUFFER, GL_R32F, store);
-    glUniform1i(glGetUniformLocation(program, "uHookHorizonShade"), 5);
-    glUniform1i(glGetUniformLocation(program, "uHookHorizonFog"), 6); // without one, the fog stays the game's
 
     light(-1, 1, plain);
     light(100, 1, waves);
@@ -264,5 +277,21 @@ int main(int argc, char **argv)
     }
     printf("water: %d pixels, %d move; %.2f times brighter below the sun; %.2f far away and %.2f near\n", wet, moved, toSun / aside, shore, near);
     assert(moved > wet / 4 && toSun > aside * 1.2 && shore > near * 1.3f);
+
+    // What the options of the game do to land in the shadow of a hill: none without its own shadows, never
+    // darker than there, and clouds take half of all light. Water has none of them.
+    static const struct { const char *options; float left; } ways[] = {{NOTHING, 0.5f}, {NO_SHADOWS, 1}, {FAINT, 0.8f}, {CLOUDS, 0.25f}};
+    for (int i = 0; i < 4; i++) {
+        compile(ways[i].options, added);
+        glUniform4f(glGetUniformLocation(program, "uHookHorizonShadeAt") + 1, -4096, -4096, 2, 1);
+        light(-1, 0, both);
+        int y = 0;
+        while (surface[y][LAMP][3] < 1000)
+            y++;
+        float left = both[y][LAMP][0] / plain[y][LAMP][0], water = both[y][W - 1][0] / plain[y][W - 1][0];
+        printf("options %d: %.2f of the light is left, %.2f on water\n", i, left, water);
+        assert(fabsf(left - ways[i].left) < 0.04f && water > ways[i].left / (i == 3 ? 0.5f : 1) - 0.04f);
+    }
+    free(added);
     puts("PASS: looks");
 }
