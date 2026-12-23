@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include "core/clock.h"
 #include "horizons/atlas.h"
+#include "core/log.h"
 #include "horizons/compare.h"
 #include "horizons/native.h"
 #include "horizons/pool.h"
@@ -45,7 +46,10 @@ static void open_world(const char *known)
             memcpy(candidate[count % HW_CANDIDATES], path, sizeof path);
             count++;
         }
-    hz.log("horizons: %s %s", known ? "recognised" : "world", strrchr(path, '/') + 1);
+    unsigned mark = 5381; // tells worlds apart without the names of worlds, players and servers
+    for (const char *c = strrchr(path, '/') + 1; *c; c++)
+        mark = mark * 33 ^ (unsigned char)*c;
+    hz.log("horizons: %s %08x", known ? "recognised" : "world", mark);
     hw_start(path, 0, candidate, count < HW_CANDIDATES ? count : HW_CANDIDATES, hz.log);
 }
 

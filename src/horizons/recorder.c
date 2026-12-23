@@ -2,6 +2,7 @@
 #include <math.h>
 #include <string.h>
 #include "core/clock.h"
+#include "core/log.h"
 #include "horizons/atlas.h"
 #include "horizons/native.h"
 #include "horizons/recorder.h"
@@ -112,6 +113,8 @@ static int fits(Stage *s, int bytes)
     gl.DeleteBuffers(1, &s->buffer);
     s->mapped = gpu_read_buffer(&s->buffer, size);
     s->size = s->mapped ? size : 0;
+    if (!s->mapped)
+        hz.log(PROBLEM "horizons: no memory for a mesh of %d MB", bytes >> 20);
     return s->mapped != NULL;
 }
 
@@ -145,7 +148,7 @@ static int record(int x, int y, int z, int kind, int count, int last)
         if (!buffer[i] || buffer[i] != buffer[0] || stride != sizeof(HvVertex) || (size_t)pointer != (size_t)i * 8) {
             static int told;
             if (!told++)
-                hz.log("horizons: unknown terrain vertex layout, nothing is recorded");
+                hz.log(PROBLEM "horizons: unknown terrain vertex layout, nothing is recorded");
             return 1;
         }
     }
