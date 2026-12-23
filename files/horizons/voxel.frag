@@ -34,14 +34,9 @@ void main() {
         bool plant = detail == 0u;
         rgb *= plant ? 0.9+0.2*h : mix(1.0,0.58+0.7*h,rough)*(0.9+0.2*hash(seed));
         if (!plant) n = normalize(n+0.5*rough*(vec3(h,hash(seed+uint(leaf.x*57+leaf.y*131)),0.5)-0.5));
-    } else {
-        uint face = kind == 7u ? 3u : kind;
-        n = vec3(0);
-        n[face>>1] = (face&1u) == 1u ? 1.0 : -1.0;
-        if (kind != 7u) {
-            uint quarter = uint(uv.x >= 0.5)+2u*uint(uv.y >= 0.5);
-            rgb *= 1.0+0.15*(float((detail>>(quarter*2u))&3u)-1.0);
-        }
+    } else if (kind != 7u) {
+        uint quarter = uint(uv.x >= 0.5)+2u*uint(uv.y >= 0.5);
+        rgb *= 1.0+0.15*(float((detail>>(quarter*2u))&3u)-1.0);
     }
     uvec3 c = uvec3(clamp(rgb,0.0,1.0)*255.0+0.5);
     n /= abs(n.x)+abs(n.y)+abs(n.z);

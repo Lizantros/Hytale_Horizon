@@ -97,10 +97,10 @@ static void start(const float *eye, const float *sun)
 }
 
 // How much of its voxel something fills that stops the sun, from the bottom: ground and crowns do. 0 for the rest.
-static float filled(const HvSurfel *s)
+static float filled(const HvSurfel *s, int finest)
 {
     if (hv_kind(s) == HV_YP)
-        return 1 - (float)hv_lowered(s) / 255;
+        return 1 - (float)hv_sunk(s, finest) / 255;
     uint32_t normal = s->place >> 22, coverage = s->color >> 24;
     return normal == HV_POST || normal == HV_LOW || coverage < DENSE ? 0 : (float)coverage / 255;
 }
@@ -120,7 +120,7 @@ static void gather_node(const HwNode *n)
             break;
         const HvSurfel *s = &n->data.surfels[i];
         int x = x0 + hv_x(s) * size, z = z0 + hv_z(s) * size;
-        float part = filled(s);
+        float part = filled(s, !n->level);
         if (x < 0 || z < 0 || x + size > CELLS || z + size > CELLS || part <= 0)
             continue;
         float top = ((float)(n->y * 32 + hv_y(s)) + part) * (float)(1 << n->level);

@@ -2,6 +2,7 @@
 #include "core/clock.h"
 #include "core/log.h"
 #include "horizons/crowns.h"
+#include "horizons/falls.h"
 #include "horizons/gaps.h"
 #include "horizons/glow.h"
 #include "horizons/lakes.h"
@@ -276,7 +277,7 @@ static FILE *open_block(const char *path, uint32_t *count, int *version)
     return NULL;
 }
 
-static int read_node(FILE *f, int version, int blockX, int blockZ, Record *r, HvNode *data)
+static int read_node(FILE *f, int version, int finest, int blockX, int blockZ, Record *r, HvNode *data)
 {
     memset(data, 0, sizeof *data);
     if (fread(r, sizeof *r, 1, f) != 1 || r->x >> 3 != blockX || r->z >> 3 != blockZ)
@@ -289,7 +290,7 @@ static int read_node(FILE *f, int version, int blockX, int blockZ, Record *r, Hv
     data->surfels = malloc((size_t)data->total * sizeof *data->surfels + 1);
     if (data->surfels && fread(data->surfels, sizeof *data->surfels, (size_t)data->total, f) == (size_t)data->total) {
         if (version < VERSION)
-            hv_modernize(data, version);
+            hv_modernize(data, version, finest);
         return 1;
     }
     hv_free(data);
@@ -342,7 +343,7 @@ static void read_block(Block *b)
     Record r;
     HvNode data;
     uint32_t i = 0;
-    for (; f && i < count && read_node(f, version, b->x, b->z, &r, &data); i++) {
+    for (; f && i < count && read_node(f, version, !b->level, b->x, b->z, &r, &data); i++) {
         pthread_mutex_lock(&hw.lock);
         HwNode *n = find(b->level, r.x, r.y, r.z) ? NULL : insert(b->level, r.x, r.y, r.z);
         if (n) {
@@ -432,7 +433,7 @@ static const HvNode *guess_node(int candidate, int x, int y, int z)
         Record r;
         HvNode data;
         int capacity = 0;
-        for (uint32_t i = 0; f && i < count && read_node(f, version, g->x, g->z, &r, &data); i++) {
+        for (uint32_t i = 0; f && i < count && read_node(f, version, 1, g->x, g->z, &r, &data); i++) {
             if (!grow(&g->node, g->count, &capacity, sizeof *g->node)) {
                 hv_free(&data);
                 break;
@@ -914,6 +915,14 @@ static void fill_lakes(int x, int z, int side)
     hl_fill(x, z, side, finest, put_water);
 }
 
+static void put_falls(int x, int y, int z, const HvSurfel *sides, int count)
+{
+    HwNode *n = find(0, x, y, z);
+    HvNode merged, more = {.surfels = (HvSurfel *)sides, .total = count};
+    if (n && hv_add(&merged, &n->data, &more))
+        store(n, merged, n->childMask);
+}
+
 // ---- Ground for gaps
 
 static void put_ground(int x, int y, int z, const HvSurfel *ground, int count)
@@ -996,6 +1005,7 @@ static void renew_one(void)
     hw.renewed = hw.outdated[best];
     hw.outdated[best] = hw.outdated[--hw.outdatedCount];
     fill_lakes(hw.renewed.x * WIDE, hw.renewed.z * WIDE, WIDE);
+    hf_fill(hw.renewed.x * WIDE, hw.renewed.z * WIDE, WIDE, finest, put_falls);
     fill_gaps(hw.renewed.x, hw.renewed.z);
     hw.unlit = WIDE * WIDE;
 }

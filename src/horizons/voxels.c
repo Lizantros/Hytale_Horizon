@@ -351,75 +351,203 @@ static void accumulate(Sum *s, const float rgb[3], float sky, const float glow[G
     s->weight += weight;
 }
 
-// Roofs of tents and other slopes: seen from above and from the side they cover what they stand in front of,
-// so they become steps with both faces. Each part goes to the block where it is.
-static void add_slope(Sum *model, const Quad *q, int block, int within, int face, const float rgb[3], float share)
+// What the models of a block show in one direction: how much, where, and how deep below that face of the
+// block. The means of u, v, depth and their products are enough to lay one flat piece over it.
+typedef struct {
+    Sum sum;
+    float u, v, depth, uu, vv, uv, ud, vd;
+    int both; // there is cloth, with two sides
+} Side;
+
+typedef struct {
+    Side side[6];
+} Shape;
+
+// The shapes of the blocks that have any: most have none.
+typedef struct {
+    int *of; // for each cell, from 1
+    Shape *shape;
+    int count, capacity, failed;
+} Shapes;
+
+static Shape *shape_of(Shapes *s, int at)
 {
-    enum { MOST = 48 };
-    float way = q->cross[face / 2] * (face & 1 ? 1.f : -1.f) < 0 ? -1.f : 1.f, longest = 0;
-    for (int i = 0; i < 6; i++) {
-        const float *a = q->corner[i], *b = q->corner[i / 3 * 3 + (i + 1) % 3];
-        longest = fmaxf(longest, fabsf(a[0] - b[0]) + fabsf(a[1] - b[1]) + fabsf(a[2] - b[2]));
-    }
-    int parts = within ? 1 : (int)fminf(ceilf(longest * 3), MOST);
-    float weight = share * 0.625f / (float)(parts * parts); // half of it for a triangle, and what the edges of blocks cut off
-    for (int i = 0; i < 2 * parts * parts; i++) {
-        const float(*t)[3] = &q->corner[i & 1 ? 3 : 0];
-        float u = ((float)(i / 2 % parts) + 0.5f) / (float)parts, v = ((float)(i / 2 / parts) + 0.5f) / (float)parts;
-        if (u + v > 1)
-            u = 1 - u, v = 1 - v;
-        int p[3], at = block;
-        for (int c = 0; c < 3; c++)
-            p[c] = (int)floorf(t[0][c] + (t[1][c] - t[0][c]) * u + (t[2][c] - t[0][c]) * v + 0.05f);
-        if (!within) {
-            if ((p[0] | p[1] | p[2]) & ~31) // it lies in another chunk
-                continue;
-            at = cell(p[0], p[1], p[2]);
+    if (!s->of[at]) {
+        if (s->count == s->capacity) {
+            int capacity = s->capacity ? s->capacity * 2 : 256;
+            Shape *grown = realloc(s->shape, (size_t)capacity * sizeof *grown);
+            if (!grown) {
+                s->failed = 1;
+                return NULL;
+            }
+            s->shape = grown;
+            s->capacity = capacity;
         }
+        memset(&s->shape[s->count], 0, sizeof *s->shape);
+        s->of[at] = ++s->count;
+    }
+    return &s->shape[s->of[at] - 1];
+}
+
+// Adds a triangle that lies in one block, given from its corner. The middles of its edges have the same
+// means and products as all of it.
+static void add_piece(Side *side, int face, const float corner[3][3], const float rgb[3], float sky, const float glow[GLOW], float weight)
+{
+    int axis = face / 2, across = axis == 0 ? 2 : 0, up = axis == 1 ? 2 : 1;
+    for (int i = 0; i < 3; i++) {
+        float p[3], part = weight / 3;
         for (int c = 0; c < 3; c++)
-            if (fabsf(q->cross[c]) > 0.3f * q->area)
-                accumulate(&model[at * 6 + c * 2 + (q->cross[c] * way > 0)], rgb, q->sky, q->glow, weight * fabsf(q->cross[c]));
+            p[c] = fminf(fmaxf((corner[i][c] + corner[(i + 1) % 3][c]) / 2, 0), 1);
+        float u = p[across], v = p[up], depth = face & 1 ? 1 - p[axis] : p[axis];
+        side->u += u * part, side->v += v * part, side->depth += depth * part;
+        side->uu += u * u * part, side->vv += v * v * part, side->uv += u * v * part;
+        side->ud += u * depth * part, side->vd += v * depth * part;
+    }
+    accumulate(&side->sum, rgb, sky, glow, weight);
+}
+
+// Models lie anywhere in their block, and banners, tents and the like are larger than it: each part goes to
+// the block where it is. A slope counts for every direction it can be seen from.
+static void add_model(Shapes *shapes, const Quad *q, int block, int face, int both, const float rgb[3], float share)
+{
+    enum { MOST = 48, FINE = 5 }; // pieces along an edge; for each block
+    int own[3] = {block & 31, block >> 5 & 31, block >> 10}, within = 1;
+    for (int c = 0; c < 3; c++)
+        within &= q->min[c] > (float)own[c] - 0.3f && q->max[c] < (float)own[c] + 1.3f;
+    float way = q->cross[face / 2] * (face & 1 ? 1.f : -1.f) < 0 ? -1.f : 1.f;
+    for (int half = 0; half < 2; half++) {
+        const float(*t)[3] = &q->corner[half * 3];
+        float a[3], b[3], n[3], area = 0, longest = 0;
+        for (int c = 0; c < 3; c++) {
+            a[c] = t[1][c] - t[0][c];
+            b[c] = t[2][c] - t[0][c];
+            longest = fmaxf(longest, fmaxf(fmaxf(fabsf(a[c]), fabsf(b[c])), fabsf(a[c] - b[c])));
+        }
+        for (int c = 0; c < 3; c++) {
+            n[c] = (a[(c + 1) % 3] * b[(c + 2) % 3] - a[(c + 2) % 3] * b[(c + 1) % 3]) / 2;
+            area += n[c] * n[c];
+        }
+        area = sqrtf(area);
+        if (area < 1e-5f)
+            continue;
+        int parts = within ? 1 : (int)fminf(ceilf(longest * FINE), MOST);
+        for (int i = 0; i < parts * parts; i++) {
+            // The one with a corner toward the first of the triangle, or the one between three of these.
+            int x = i % parts, y = i / parts, turned = x + y >= parts;
+            if (turned)
+                x = parts - x, y = parts - y;
+            float piece[3][3], middle[3] = {0};
+            for (int k = 0; k < 3; k++) {
+                float u = (float)(x + (k == 1) * (turned ? -1 : 1)) / (float)parts, v = (float)(y + (k == 2) * (turned ? -1 : 1)) / (float)parts;
+                for (int c = 0; c < 3; c++) {
+                    piece[k][c] = t[0][c] + a[c] * u + b[c] * v;
+                    middle[c] += piece[k][c] / 3;
+                }
+            }
+            int p[3], at = block;
+            for (int c = 0; c < 3; c++) // a face between two blocks belongs to the one behind it
+                p[c] = within ? own[c] : (int)floorf(middle[c] - way * n[c] / area * 0.02f);
+            if (!within) {
+                if ((p[0] | p[1] | p[2]) & ~31) // it lies in another chunk
+                    continue;
+                at = cell(p[0], p[1], p[2]);
+            }
+            for (int k = 0; k < 3; k++)
+                for (int c = 0; c < 3; c++)
+                    piece[k][c] -= (float)p[c];
+            Shape *shape = shape_of(shapes, at);
+            for (int c = 0; shape && c < 3; c++) {
+                float seen = fabsf(n[c]) / area, weight = share * fabsf(n[c]) / (float)(parts * parts);
+                if (seen < 0.3f)
+                    continue;
+                int to = c * 2 + (n[c] * way > 0);
+                add_piece(&shape->side[to], to, piece, rgb, q->sky, q->glow, weight);
+                shape->side[to].both |= both;
+            }
+        }
     }
 }
 
-// Banners and the like are larger than their block: each part goes to where it is.
-static void add_model(Sum *model, const Quad *q, int block, int face, const float rgb[3], float share)
+// From, to: quarters of a block. All that there are.
+static const uint8_t span[10][2] = {{0, 1}, {0, 2}, {0, 3}, {0, 4}, {1, 2}, {1, 3}, {1, 4}, {2, 3}, {2, 4}, {3, 4}};
+
+// The quarters that something with this mean and mean square reaches over, if it is as dense everywhere.
+static int span_of(float mean, float square, float narrower)
 {
-    int own[3] = {block & 31, block >> 5 & 31, block >> 10}, first[3], count[3], within = 1;
-    for (int c = 0; c < 3; c++) {
-        within &= q->min[c] > (float)own[c] - 0.3f && q->max[c] < (float)own[c] + 1.3f;
-        int last = (int)ceilf(q->max[c] - 0.05f) - 1;
-        first[c] = (int)floorf(q->min[c] + 0.05f);
-        count[c] = last > first[c] ? last - first[c] + 1 : 1;
+    float reach = sqrtf(fmaxf(square - mean * mean, 0) * 3) * narrower;
+    int from = (int)fmaxf(floorf((mean - reach) * 4 + 0.5f), 0), to = (int)fminf(floorf((mean + reach) * 4 + 0.5f), 4);
+    if (from >= to) { // thinner than a quarter
+        from = (int)fminf(fmaxf(mean * 4, 0), 3);
+        to = from + 1;
     }
-    int parts = count[0] * count[1] * count[2];
-    float steepest = fmaxf(fmaxf(fabsf(q->cross[0]), fabsf(q->cross[1])), fabsf(q->cross[2]));
-    if (steepest < 0.95f * q->area) {
-        add_slope(model, q, block, within, face, rgb, share);
+    for (int i = 0; i < 10; i++)
+        if (span[i][0] == from && span[i][1] == to)
+            return i;
+    return 3;
+}
+
+static int quarters(float depth) { return (int)(fminf(fmaxf(depth, 0), 1) * 4 + 0.5f); }
+
+// One flat piece for what a block shows in one direction, see HV_PATCH.
+static void push_side(List *l, int at, int face, const Shape *shape)
+{
+    const Side *s = &shape->side[face], *back = &shape->side[face ^ 1];
+    Side turned;
+    if (back->both && s->sum.weight < back->sum.weight * 0.2f && face != HV_YN) { // cloth alone, seen from behind
+        turned = *back;
+        turned.depth = back->sum.weight - back->depth, turned.ud = back->u - back->ud, turned.vd = back->v - back->vd;
+        s = &turned;
+    }
+    // Less than that is lost among its neighbours, but for what shines.
+    const float least = s->sum.glow[SHINES] > s->sum.weight * HALF ? 0.02f : 0.06f;
+    float w = s->sum.weight;
+    if (w < least)
         return;
-    }
-    if (within || parts > 256) {
-        accumulate(&model[block * 6 + face], rgb, q->sky, q->glow, share * q->area);
-        return;
-    }
-    for (int i = 0; i < parts; i++) {
-        int x = first[0] + i % count[0], y = first[1] + i / count[0] % count[1], z = first[2] + i / count[0] / count[1];
-        if (!((x | y | z) & ~31)) // the rest lies in another chunk
-            accumulate(&model[cell(x, y, z) * 6 + face], rgb, q->sky, q->glow, share * q->area / (float)parts);
-    }
+    float u = s->u / w, v = s->v / w, depth = s->depth / w, uu = s->uu / w - u * u, vv = s->vv / w - v * v;
+    float wide = sqrtf(fmaxf(uu * 12, 0)), high = sqrtf(fmaxf(vv * 12, 0)), full = w / fmaxf(wide * high, 0.01f);
+    // Fences and lattices are mostly air: as large as what there is of them.
+    float narrower = full < 0.6f ? sqrtf(fmaxf(full, 0.15f) / 0.6f) : 1;
+    int across = span_of(u, s->uu / w, narrower), up = span_of(v, s->vv / w, narrower);
+    // The plane that fits best.
+    uu += 1e-3f, vv += 1e-3f;
+    float uv = s->uv / w - u * v, ud = s->ud / w - u * depth, vd = s->vd / w - v * depth, all = uu * vv - uv * uv;
+    float du = (ud * vv - vd * uv) / all, dv = (vd * uu - ud * uv) / all;
+    float u0 = span[across][0] * 0.25f - u, u1 = span[across][1] * 0.25f - u, v0 = span[up][0] * 0.25f - v, v1 = span[up][1] * 0.25f - v;
+    int plane = quarters(depth + du * u0 + dv * v0) + 5 * quarters(depth + du * u1 + dv * v0) + 25 * quarters(depth + du * u0 + dv * v1);
+    push_sum(l, at & 31, at >> 5 & 31, at >> 10, face, (HV_PATCH + across + 10 * up) << 1 | 1, &s->sum, plane);
+}
+
+static int is_patch(const HvSurfel *s) { return hv_kind(s) < HV_LEAF && s->place >> 22 & 1 && s->place >> 23 >= HV_PATCH; } // at the finest level
+
+// How much of its face it covers.
+static float patch_size(const HvSurfel *s)
+{
+    int code = (int)(s->place >> 23) - HV_PATCH;
+    return (float)((span[code % 10][1] - span[code % 10][0]) * (span[code / 10 % 10][1] - span[code / 10 % 10][0])) / 16;
+}
+
+int hv_sunk(const HvSurfel *s, int finest)
+{
+    if (!finest || !is_patch(s))
+        return hv_lowered(s);
+    if (hv_kind(s) != HV_YP)
+        return 0;
+    int plane = (int)(s->color >> 24); // the middle lies between two opposite corners
+    return (plane / 5 % 5 + plane / 25) * 255 / 8;
 }
 
 int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas, int whole)
 {
     List list = {0};
     uint8_t *solid = calloc(CELLS, 1);
-    Sum *leaf = calloc(CELLS, sizeof *leaf), *model = calloc((size_t)CELLS * 6, sizeof *model);
+    Sum *leaf = calloc(CELLS, sizeof *leaf);
+    Shapes model = {.of = calloc(CELLS, sizeof *model.of)};
     Sum *plant = calloc(CELLS, sizeof *plant);
-    if (!solid || !leaf || !model || !plant) {
+    if (!solid || !leaf || !model.of || !plant) {
         free(plant);
         free(solid);
         free(leaf);
-        free(model);
+        free(model.of);
         return 0;
     }
     int looked = 0, blank = 0; // surfaces, and those without a visible texel
@@ -474,16 +602,14 @@ int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas, in
             if (kind == HV_MESH_MODELS && effect <= 15) // bending in the wind: plants, as one, or leaves
                 accumulate(v->flags & 2 ? &plant[c] : &leaf[c], rgb, q.sky, q.glow, share * fminf(q.area, 1));
             else if (kind == HV_MESH_MODELS)
-                add_model(model, &q, c, face, rgb, share);
+                add_model(&model, &q, c, face, v->block < 0, rgb, share);
         }
     }
-    // Other models become a cube with the faces that carry enough of their surface.
-    for (int i = 0; mesh[HV_MESH_MODELS].indices && i < CELLS; i++)
-        for (int k = 0; k < 6; k++) {
-            const Sum *s = &model[i * 6 + k];
-            if (s->weight >= 0.4f)
-                push_sum(&list, i & 31, i >> 5 & 31, i >> 10, k, 1, s, 0x55);
-        }
+    // Other models become up to six flat pieces, one for each direction.
+    for (int i = 0; model.count && i < CELLS; i++)
+        for (int k = 0; model.of[i] && k < 6; k++)
+            push_side(&list, i, k, &model.shape[model.of[i] - 1]);
+    list.failed |= model.failed;
     // Plants are small tufts, that fade away with the distance.
     for (int i = 0; mesh[HV_MESH_MODELS].indices && i < CELLS; i++) {
         Sum *s = &plant[i];
@@ -497,7 +623,8 @@ int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas, in
         add_leaves(&list, leaf, solid, NULL);
     free(solid);
     free(leaf);
-    free(model);
+    free(model.of);
+    free(model.shape);
     if (whole && blank * 4 > looked) { // the textures of these blocks have not come yet
         free(list.list);
         return 0;
@@ -514,11 +641,14 @@ static void drop_trace(HvSurfel *s)
         s->color &= ~HV_LIT;
 }
 
-void hv_modernize(HvNode *node, int version)
+void hv_modernize(HvNode *node, int version, int finest)
 {
     for (int i = 0; i < node->total; i++) {
         HvSurfel *s = &node->surfels[i];
         if (version == 7) {
+            // Whole faces for the models, some of them a little lower because they lie in water.
+            if (finest && hv_kind(s) < HV_LEAF && s->place >> 22 & 1 && !hv_falls(s, 1))
+                s->place &= (1u << 23) - 1;
             drop_trace(s);
             continue;
         }
@@ -531,6 +661,8 @@ void hv_modernize(HvNode *node, int version)
             s->place &= ~(1u << 31);
             s->color = (s->color & 0xf8f8f8) | (light & 7) | (light >> 3 & 7) << 8 | light >> 6 << 17 | HV_LIT | 0x55u << 24;
         }
+        if (finest && hv_kind(s) < HV_LEAF && s->place >> 22 & 1)
+            s->place &= (1u << 23) - 1;
     }
 }
 
@@ -622,6 +754,22 @@ int hv_crown(HvNode *out, const HvNode *node, const uint32_t leaves[CELLS])
 }
 
 // Meshes of plants do not tell the ground, nor those of objects the water: each comes in another one.
+// Below the surface of the water in the same block, which is a little lower than that.
+static void sink(HvSurfel *s)
+{
+    if (hv_kind(s) == HV_YP) {
+        uint32_t plane = s->color >> 24, low = 0;
+        for (uint32_t i = 0, by = 1; i < 3; i++, by *= 5)
+            low += (plane / by % 5 ? plane / by % 5 : 1) * by;
+        s->color = (s->color & 0xffffff) | low << 24;
+    } else if (hv_kind(s) != HV_YN) {
+        int code = (int)(s->place >> 23) - HV_PATCH, up = code / 10;
+        // From n to 4 becomes n to 3, but for the last quarter.
+        if (span[up][1] == 4 && span[up][0] < 3)
+            s->place = (s->place & ((1u << 23) - 1)) | (uint32_t)(code - 10 + HV_PATCH) << 23;
+    }
+}
+
 void hv_bushes(HvNode *node)
 {
     uint32_t ground[32][32] = {{0}}, leaves[32][32] = {{0}}, water[32][32] = {{0}}; // a bit for each y
@@ -637,8 +785,8 @@ void hv_bushes(HvNode *node)
     for (int i = 0; i < node->total; i++) {
         HvSurfel *s = &node->surfels[i];
         int x = hv_x(s), y = hv_y(s), z = hv_z(s);
-        if (is_object(s)) // below the surface, which is a little lower than its block
-            s->place = (s->place & ((1u << 23) - 1)) | (water[z][x] >> y & 1 ? 60u << 23 : 0);
+        if (is_patch(s) && water[z][x] >> y & 1)
+            sink(s);
         if (hv_kind(s) != HV_LEAF || s->place >> 22 >= HV_LOW || !y || !(ground[z][x] >> (y - 1) & 1))
             continue;
         if (y == 31 || !(leaves[z][x] >> (y + 1) & 1))
@@ -799,8 +947,12 @@ int hv_parent(HvNode *out, const HvNode *const part[8], int finest)
                 waterTop[coarse] = top > waterTop[coarse] ? top : waterTop[coarse];
                 continue;
             }
+            // Of something small only what fills much of its block goes on.
+            if (finest && is_patch(s) && patch_size(s) < 0.35f)
+                continue;
             state[at] = SOLID;
-            fine[at] = (uint8_t)hv_lowered(s);
+            if (kind == HV_YP || !finest)
+                fine[at] = (uint8_t)hv_sunk(s, finest);
             int fall = hv_falls(s, finest);
             falls[coarse] += fall && !fallen[at];
             fallen[at] |= (uint8_t)fall;
