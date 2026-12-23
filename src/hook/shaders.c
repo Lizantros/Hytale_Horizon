@@ -106,7 +106,7 @@ char *shader_patch(const char *source, int kind, const char *extra)
     static const char fogOld[] = "FogBackColor.rgb, FogParams, FogMoodParamsA,", sky[] = "discard;",
                       ready[] = "#if ALPHA_BLEND && USE_OIT";
     const char *entry = last(source, "void main()"), *open = entry ? strchr(entry, '{') : NULL;
-    if (!extra || !open || kind < SHADER_TERRAIN || kind == SHADER_INTERFACE) return NULL;
+    if (!extra || !open || kind < SHADER_TERRAIN || kind >= SHADER_GUEST || kind == SHADER_INTERFACE) return NULL;
     // Blocks shown in menus have neither a scene nor its fog.
     if ((kind == SHADER_TERRAIN || kind == SHADER_FLUID) && strstr(source, "#define USE_SCENE_DATA_OVERRIDE 1")) return NULL;
     char *before = malloc(strlen(extra) + 256);
@@ -161,4 +161,38 @@ int shader_cascades(const char *source)
     const char *at = strstr(source, "SunShadowCascadeStats[CASCADE_COUNT") ? strstr(source, name) : NULL;
     int count = at ? atoi(at + sizeof name - 1) : 0;
     return count >= 1 && count <= 4 ? count : 0;
+}
+
+// The line that asks for the interface, and not one in a comment: only blanks stand before it.
+static const char *request(const char *source, int *version)
+{
+    static const char wanted[] = "#pragma horizon ";
+    for (const char *found = source; (found = strstr(found, wanted)); found++) {
+        const char *line = found;
+        while (line > source && (line[-1] == ' ' || line[-1] == '\t')) line--;
+        *version = atoi(found + sizeof wanted - 1);
+        if ((line == source || line[-1] == '\n') && *version > 0) return line;
+    }
+    return NULL;
+}
+
+int shader_asks(const char *source)
+{
+    int version = 0;
+    return request(source, &version) ? version : 0;
+}
+
+char *shader_guest(const char *source, int vertex, const char *extra)
+{
+    static const char fragment[] = "#define HORIZON_GUEST\n#define HORIZON_FOG\n#define HORIZON_SURFACE\n",
+                      corner[] = "#define HORIZON_GUEST\n#define HORIZON_FOG\n#define HORIZON_VERTEX\n";
+    int version, skip;
+    const char *line = request(source, &version);
+    char *text = line && extra ? malloc(strlen(extra) + sizeof fragment) : NULL;
+    if (!text) return NULL;
+    strcat(strcpy(text, vertex ? corner : fragment), extra);
+    skip = (int)strcspn(line, "\n");
+    char *result = apply(source, &(Edit){(int)(line - source), skip, text}, 1);
+    free(text);
+    return result;
 }
