@@ -148,6 +148,21 @@ static void APIENTRY my_glAttachShader(GLuint id, GLuint shader)
     r_glAttachShader(id, shader);
 }
 
+// Whether the lights are listed as numbers of those in a block.
+static int lists_numbers(GLuint program)
+{
+    GLint count = 0;
+    r_glGetProgramiv(program, GL_ACTIVE_UNIFORMS, &count);
+    for (GLint i = 0; i < count; i++) {
+        char name[64];
+        GLint size;
+        GLenum type;
+        r_glGetActiveUniform(program, (GLuint)i, sizeof name, NULL, &size, &type, name);
+        if (!strcmp(name, "uLightIndicesOrDataBufferTexture")) return type == GL_INT_SAMPLER_BUFFER;
+    }
+    return 0;
+}
+
 static void APIENTRY my_glLinkProgram(GLuint id)
 {
     if (!gl_ready() || id >= IDS) {
@@ -199,7 +214,8 @@ static void APIENTRY my_glLinkProgram(GLuint id)
             found.lights = found.kind == SHADER_LIGHTS ? r_glGetUniformLocation(id, "uLightIndicesOrDataBufferTexture") : -1;
             GLuint block = r_glGetUniformBlockIndex(id, "uboSceneDataBlock"), lights = r_glGetUniformBlockIndex(id, "uboPointLightBlock");
             if (block != GL_INVALID_INDEX) found.block = (int)block;
-            if (lights != GL_INVALID_INDEX) found.lightBlock = (int)lights;
+            // The block is declared even where the lights themselves are in the texture.
+            if (lights != GL_INVALID_INDEX && found.lights >= 0 && lists_numbers(id)) found.lightBlock = (int)lights;
             // Never the unit of another kind of texture, not even while there is no terrain.
             if (found.horizon >= 0) r_glProgramUniform1i(id, found.horizon, HORIZON_UNIT);
             if (found.shade >= 0) r_glProgramUniform1i(id, found.shade, SHADE_UNIT);

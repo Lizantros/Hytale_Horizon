@@ -4,6 +4,7 @@
 #include "core/clock.h"
 #include "core/files.h"
 #include "core/settings.h"
+#include "gl/gl41.h"
 #include "hook/frame.h"
 #include "hook/lamps.h"
 #include "hook/lights.h"
@@ -23,6 +24,7 @@ typedef struct {
 } Light;
 
 static int state; // 0 not tried, 1 works, -1 not
+static int parts; // whether a texture may show a part of a buffer, from OpenGL 4.3 on
 static GLuint copied;
 static GLsync fence;
 static int copiedAt, bytes, placed; // frame of the copy, its size, and whether its camera is known
@@ -32,9 +34,10 @@ static int setup(void)
 {
     if (state) return state > 0;
     state = -1;
-#define LOAD(name, type) if (!(l_##name = (type)gl_function("gl" #name))) return 0;
+#define LOAD(name, type) if (!(l_##name = (type)gl_function("gl" #name))) { log_line("lights of objects: OpenGL has no gl" #name); return 0; }
     LIGHTS_USED(LOAD)
 #undef LOAD
+    parts = gl_function("glTexBufferRange") && !gl41_needed(gl_function);
     l_GenBuffers(1, &copied);
     GLint bound;
     r_glGetIntegerv(GL_COPY_WRITE_BUFFER_BINDING, &bound);
@@ -46,14 +49,17 @@ static int setup(void)
 }
 
 // The game either lists the lights themselves for each part of the picture, in a texture, or numbers of
-// those in a block. Returns the buffer they are in.
-static GLuint find_list(const Program *p)
+// those in a block. Returns the buffer they are in, from `start` on.
+static GLuint find_list(const Program *p, GLint *start)
 {
+    static int told;
     GLint found = 0;
     if (p->lightBlock >= 0) {
         GLint binding = 0;
         r_glGetActiveUniformBlockiv(programs_current_id(), (GLuint)p->lightBlock, GL_UNIFORM_BLOCK_BINDING, &binding);
         r_glGetIntegeri_v(GL_UNIFORM_BUFFER_BINDING, (GLuint)binding, &found);
+        r_glGetIntegeri_v(GL_UNIFORM_BUFFER_START, (GLuint)binding, start);
+        if (!told++) log_line("lights of objects: in a block, %s", found ? "read" : "which is empty");
         return (GLuint)found;
     }
     GLint active, format = 0;
@@ -61,8 +67,8 @@ static GLuint find_list(const Program *p)
     r_glActiveTexture((GLenum)(GL_TEXTURE0 + p->lightUnit));
     l_GetTexLevelParameteriv(GL_TEXTURE_BUFFER, 0, GL_TEXTURE_INTERNAL_FORMAT, &format);
     l_GetTexLevelParameteriv(GL_TEXTURE_BUFFER, 0, GL_TEXTURE_BUFFER_DATA_STORE_BINDING, &found);
+    if (parts) l_GetTexLevelParameteriv(GL_TEXTURE_BUFFER, 0, GL_TEXTURE_BUFFER_OFFSET, start);
     r_glActiveTexture((GLenum)active);
-    static int told;
     if (!told++) log_line("lights of objects: format %x, %s", (unsigned)format, found && format == GL_RGBA32F ? "read" : "left out");
     return format == GL_RGBA32F ? (GLuint)found : 0;
 }
@@ -71,17 +77,18 @@ void lights_drawn(const Program *p)
 {
     if (!setting[SET_LIGHTS] || !setting[SET_TERRAIN] || fence || frame - copiedAt < EVERY || !setup()) return;
     copiedAt = frame;
-    GLuint list = find_list(p);
+    GLint from, to, size = 0, start = 0;
+    GLuint list = find_list(p, &start);
     if (!list) return;
-    GLint from, to, size = 0;
     r_glGetIntegerv(GL_COPY_READ_BUFFER_BINDING, &from);
     r_glGetIntegerv(GL_COPY_WRITE_BUFFER_BINDING, &to);
     r_glBindBuffer(GL_COPY_READ_BUFFER, list);
     r_glBindBuffer(GL_COPY_WRITE_BUFFER, copied);
     l_GetBufferParameteriv(GL_COPY_READ_BUFFER, GL_BUFFER_SIZE, &size);
+    size -= start;
     bytes = size < ROOM ? size - size % (int)sizeof(Light) : ROOM;
     if (bytes > 0) {
-        l_CopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, 0, bytes);
+        l_CopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, start, 0, bytes);
         fence = l_FenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
         placed = 0;
     }
@@ -134,8 +141,11 @@ static void read_list(void)
     r_glBindBuffer(GL_COPY_READ_BUFFER, (GLuint)bound);
     if (!mapped) return;
     static HzLamp seen[MOST], steady[LAMPS];
-    static int most, kept;
+    static int most, kept, told;
     int count = each_once(list, bytes / (int)sizeof(Light), seen);
+    if (!count && !told++)
+        log_line("lights of objects: none in %d bytes, which begin with %g %g %g %g, %g %g %g %g", bytes, (double)list->at[0], (double)list->at[1],
+                 (double)list->at[2], (double)list->reach, (double)list->color[0], (double)list->color[1], (double)list->color[2], (double)list->unused);
     lamps_see(seen, count, eye, way, seconds());
     int still = lamps_steady(steady);
     if (count > most || still > kept) log_line("lights of objects: %d in the picture, %d stand still", count, still);

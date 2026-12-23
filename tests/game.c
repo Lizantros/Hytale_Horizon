@@ -34,6 +34,7 @@ static const char *terrainFS = "#version 410 core\nuniform sampler2DArray uTextu
     "color = texture(uTexture, vec3(fragTexCoords, fragAtlasPages.x)) * vec4(0.5, 0.0, 0.0, 1.0);\ndepth = view / 1000.0 + fragStaticLight.x * 1e-12; }\n";
 // The pass that adds the lights of objects, one of them here.
 static const char *lightsFS = "#version 410 core\nuniform vec3 uLightGridResolution;\nuniform samplerBuffer uLightIndicesOrDataBufferTexture;\n"
+    "layout(std140) uniform uboPointLightBlock { vec4 PointLights[1024]; };\n" // there, but not used
     "out vec4 outColor;\nvoid main() { // fetchClusterData(texCoords, depthVS, lightIndex, pointLightCount);\noutColor = texelFetch(uLightIndicesOrDataBufferTexture, 1) * 0.001 + uLightGridResolution.xyzz * 1e-9; }\n";
 static const char *interfaceFS = "#version 410 core\nuniform sampler2DArray uMaskTextureAtlas;\nconst vec4 fragScissor = vec4(1.0);\n"
     "out vec4 outColor;\nvoid main() { outColor = fragScissor + texture(uMaskTextureAtlas, vec3(0.0)) * 1e-9; }\n";

@@ -16,7 +16,7 @@
     X(DrawArrays, PFNGLDRAWARRAYSPROC) X(DrawArraysInstanced, PFNGLDRAWARRAYSINSTANCEDPROC)                        \
     X(DrawElements, PFNGLDRAWELEMENTSPROC) X(DrawElementsInstanced, PFNGLDRAWELEMENTSINSTANCEDPROC)                \
     X(Enable, PFNGLENABLEPROC) X(GenTextures, PFNGLGENTEXTURESPROC) X(GenVertexArrays, PFNGLGENVERTEXARRAYSPROC)   \
-    X(GetActiveUniformBlockiv, PFNGLGETACTIVEUNIFORMBLOCKIVPROC) X(GetAttachedShaders, PFNGLGETATTACHEDSHADERSPROC) \
+    X(GetActiveUniform, PFNGLGETACTIVEUNIFORMPROC) X(GetActiveUniformBlockiv, PFNGLGETACTIVEUNIFORMBLOCKIVPROC) X(GetAttachedShaders, PFNGLGETATTACHEDSHADERSPROC) \
     X(GetBooleanv, PFNGLGETBOOLEANVPROC) X(GetBufferSubData, PFNGLGETBUFFERSUBDATAPROC)                            \
     X(GetIntegeri_v, PFNGLGETINTEGERI_VPROC) X(GetIntegerv, PFNGLGETINTEGERVPROC)                                  \
     X(GetProgramiv, PFNGLGETPROGRAMIVPROC) X(GetShaderInfoLog, PFNGLGETSHADERINFOLOGPROC)                          \
