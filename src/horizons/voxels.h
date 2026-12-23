@@ -19,9 +19,11 @@ enum { HV_WATER_FIRST = 18, HV_WATER_LAST = 21 };
 typedef struct {
     uint32_t place; // x 5, y 5, z 5, kind 3, sky light 4, then 10 bits: the octahedral normal of
                     // leaves, or for faces 1 when they come from a model rather than a block and
-                    // 8 bits: how far the ground lies below the top of its voxel, in 1/255 of it
-    uint32_t color; // r 8, g 8, b 8, detail 8 (faces: 4 x 2 bits of brightness; leaves: coverage;
-                    // water: how high in its voxel the surface is)
+                    // 8 bits: how far the ground lies below the top of its voxel, in 1/255 of it,
+                    // and 1 when lamps shine on it
+    uint32_t color; // r 8, g 8, b 8, detail 8 (faces: 4 x 2 bits of brightness, or the light of lamps,
+                    // r 3, g 3, b 2, each the square root; leaves: coverage; water: how high in its
+                    // voxel the surface is)
 } HvSurfel;
 
 typedef struct {
@@ -61,6 +63,7 @@ int hv_parent(HvNode *out, const HvNode *const part[8]);
 int hv_water_top(int y, int top);
 void hv_free(HvNode *node);
 
+static inline int hv_lit(const HvSurfel *s) { return s->place >> 31; } // faces
 static inline int hv_lowered(const HvSurfel *s) { return s->place >> 23 & 255; } // faces
 static inline int hv_x(const HvSurfel *s) { return s->place & 31; }
 static inline int hv_y(const HvSurfel *s) { return s->place >> 5 & 31; }

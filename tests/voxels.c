@@ -6,9 +6,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-static HvVertex vertex[4096];
-static uint32_t indices[6144];
+static HvVertex vertex[16384];
+static uint32_t indices[24576];
 static int vertices, count;
+static uint32_t lamp; // its light on the next cubes
 
 static void cube(int x, int y, int z) // six faces of one block
 {
@@ -21,7 +22,7 @@ static void cube(int x, int y, int z) // six faces of one block
             p[axis] += f & 1;
             p[u] += k == 1 || k == 2;
             p[v] += k >= 2;
-            *o = (HvVertex){.uv = {(uint16_t)((k == 1 || k == 2) * 32), (uint16_t)((k >= 2) * 32), 0, 0}, .tint = 0xffffff, .light = 0xff000000u};
+            *o = (HvVertex){.uv = {(uint16_t)((k == 1 || k == 2) * 32), (uint16_t)((k >= 2) * 32), 0, 0}, .tint = 0xffffff, .light = 0xff000000u | lamp};
             for (int c = 0; c < 3; c++) {
                 o->position[c] = (int16_t)(p[c] * 512);
                 o->normal |= (uint32_t)(n[f][c] * 127 + 128) << (c * 8);
@@ -120,6 +121,38 @@ int main(void)
     HvNode up;
     assert(hv_parent(&up, part) && !up.count[HV_LEAF] && up.total > 0);
     hv_free(&up);
+
+    // The light of a lamp stays where it is, on every level, and in its color. It makes no model out of
+    // a block: when the blocks come again, they take the place of these.
+    vertices = count = 0;
+    for (int z = 0; z < 16; z++)
+        for (int x = 0; x < 32; x++) {
+            lamp = x < 16 ? 0x2080ff : 0; // orange
+            cube(x, 7, z);
+        }
+    lamp = 0;
+    mesh[0].vertexCount = vertices;
+    mesh[0].indexCount = count;
+    hv_free(&node);
+    assert(hv_chunk(&node, mesh, &atlas, 1));
+    assert(hv_merge(&up, &node, &node, HV_MESH_BLOCKS) && up.total == node.total);
+    hv_free(&up);
+    for (int level = 0; level <= 3; level++) {
+        const HvNode *below[8] = {&node};
+        int lit = 0, dark = 0;
+        for (int i = 0; i < node.total; i++) {
+            const HvSurfel *s = &node.surfels[i];
+            if (hv_kind(s) != HV_YP)
+                continue;
+            assert(hv_lit(s) == (hv_x(s) << level < 16));
+            assert(!hv_lit(s) || (s->color >> 24 & 7) > (s->color >> 27 & 7)); // more red than green
+            *(hv_lit(s) ? &lit : &dark) += 1;
+        }
+        assert(lit && lit == dark && hv_parent(&up, below));
+        hv_free(&node);
+        node = up;
+    }
+    hv_free(&node);
 
     // The surface of a lake stays at the same height, whatever the size of the voxels.
     HvSurfel lake[32 * 32];

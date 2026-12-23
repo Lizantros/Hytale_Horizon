@@ -6,7 +6,7 @@ flat in vec3 normal;
 flat in float share;
 in vec2 uv;
 in float viewDepth;
-layout(location=0) out vec4 result; // albedo, surface (24 bits each, see game.glsl), share, view depth
+layout(location=0) out vec4 result; // albedo, surface (24 bits each, see horizonNormal in game.glsl), share, view depth
 
 float hash(uint n) {
     n = (n^61u)^(n>>16); n *= 9u; n ^= n>>4; n *= 0x27d4eb2du; n ^= n>>15;
@@ -35,7 +35,7 @@ void main() {
         uint face = kind == 7u ? 3u : kind;
         n = vec3(0);
         n[face>>1] = (face&1u) == 1u ? 1.0 : -1.0;
-        if (kind != 7u) {
+        if (kind != 7u && (info&8u) == 0u) {
             uint quarter = uint(uv.x >= 0.5)+2u*uint(uv.y >= 0.5);
             rgb *= 1.0+0.15*(float((detail>>(quarter*2u))&3u)-1.0);
         }
@@ -44,5 +44,7 @@ void main() {
     n /= abs(n.x)+abs(n.y)+abs(n.z);
     vec2 o = n.y >= 0.0 ? n.xz : (1.0-abs(n.zx))*vec2(n.x < 0.0 ? -1.0 : 1.0,n.z < 0.0 ? -1.0 : 1.0);
     uvec2 e = uvec2(clamp(o*0.5+0.5,0.0,1.0)*254.0+0.5); // exact for the faces
-    result = vec4(float(c.r|c.g<<8|c.b<<16), float(e.x|e.y<<8|((info>>4)&15u)<<17|(kind == 7u ? 1u<<16 : 0u)|(kind == 6u ? 1u<<21 : 0u)|((info&131072u) != 0u ? 1u<<22 : 0u)), share, viewDepth);
+    // Where lamps shine, their light and the number of the face take the place of the normal.
+    uint facing = (info&8u) != 0u ? kind|detail<<8|1u<<23 : e.x|e.y<<8;
+    result = vec4(float(c.r|c.g<<8|c.b<<16), float(facing|((info>>4)&15u)<<17|(kind == 7u ? 1u<<16 : 0u)|(kind == 6u ? 1u<<21 : 0u)|((info&131072u) != 0u ? 1u<<22 : 0u)), share, viewDepth);
 }

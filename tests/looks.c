@@ -9,14 +9,14 @@
 #include "context.h"
 #include "scene.h"
 
-enum { W = 960, H = 540, SCENE = 256, SHORE = W / 4, UP = 127 | 127 << 8 | 15 << 17, WATER = 1 << 16 };
+enum { W = 960, H = 540, SCENE = 256, SHORE = W / 4, LAMP = W / 8, UP = 127 | 127 << 8 | 15 << 17, WATER = 1 << 16 };
 #define GL(type, name) static type name;
 #define ALL(X)                                                                                                                     \
     X(PFNGLCREATESHADERPROC, glCreateShader) X(PFNGLSHADERSOURCEPROC, glShaderSource) X(PFNGLCOMPILESHADERPROC, glCompileShader)    \
     X(PFNGLCREATEPROGRAMPROC, glCreateProgram) X(PFNGLATTACHSHADERPROC, glAttachShader) X(PFNGLLINKPROGRAMPROC, glLinkProgram)      \
     X(PFNGLGETPROGRAMIVPROC, glGetProgramiv) X(PFNGLGETPROGRAMINFOLOGPROC, glGetProgramInfoLog) X(PFNGLUSEPROGRAMPROC, glUseProgram) \
     X(PFNGLGETSHADERINFOLOGPROC, glGetShaderInfoLog) X(PFNGLGETUNIFORMLOCATIONPROC, glGetUniformLocation) X(PFNGLUNIFORM1IPROC, glUniform1i) \
-    X(PFNGLUNIFORM1FPROC, glUniform1f) X(PFNGLUNIFORM1FVPROC, glUniform1fv) X(PFNGLGENBUFFERSPROC, glGenBuffers)                    \
+    X(PFNGLUNIFORM2FPROC, glUniform2f) X(PFNGLUNIFORM1FVPROC, glUniform1fv) X(PFNGLGENBUFFERSPROC, glGenBuffers)                    \
     X(PFNGLBINDBUFFERBASEPROC, glBindBufferBase) X(PFNGLBUFFERDATAPROC, glBufferData) X(PFNGLGENVERTEXARRAYSPROC, glGenVertexArrays) \
     X(PFNGLBINDVERTEXARRAYPROC, glBindVertexArray) X(PFNGLGENTEXTURESPROC, glGenTextures) X(PFNGLBINDTEXTUREPROC, glBindTexture)    \
     X(PFNGLACTIVETEXTUREPROC, glActiveTexture) X(PFNGLTEXIMAGE2DPROC, glTexImage2D) X(PFNGLTEXPARAMETERIPROC, glTexParameteri)     \
@@ -26,7 +26,7 @@ enum { W = 960, H = 540, SCENE = 256, SHORE = W / 4, UP = 127 | 127 << 8 | 15 <<
 ALL(GL)
 
 typedef float Picture[H][W][4];
-static Picture surface, plain, waves, later;
+static Picture surface, plain, waves, later, dark;
 static float scene[SCENE];
 static GLuint program;
 
@@ -83,9 +83,9 @@ static void direction(int x, int y, float out[3])
     out[2] = -1;
 }
 
-static void light(float seconds, Picture to)
+static void light(float seconds, float lamps, Picture to)
 {
-    glUniform1f(glGetUniformLocation(program, "uHookHorizonWaves"), seconds);
+    glUniform2f(glGetUniformLocation(program, "uHookHorizonLooks"), seconds, lamps);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glReadPixels(0, 0, W, H, GL_RGBA, GL_FLOAT, to);
     assert(!glGetError());
@@ -142,6 +142,8 @@ int main(int argc, char **argv)
             int land = x < SHORE;
             surface[y][x][0] = (float)(land ? 70 | 110 << 8 | 50 << 16 : 30 | 80 << 8 | 130 << 16);
             surface[y][x][1] = (float)(UP | (land ? 0 : WATER));
+            if (x < LAMP && y < H / 4) // an orange lamp shines on the ground
+                surface[y][x][1] = (float)(3 | (7 | 4 << 3 | 1 << 6) << 8 | 15 << 17 | 1 << 23);
             surface[y][x][3] = -60 / way[1];
         }
     static float open[H][W];
@@ -159,9 +161,10 @@ int main(int argc, char **argv)
     glUniform1i(glGetUniformLocation(program, "uHookHorizon"), 3);
     glUniform1i(glGetUniformLocation(program, "uHookHorizonValid"), 1);
 
-    light(-1, plain);
-    light(100, waves);
-    light(101, later);
+    light(-1, 1, plain);
+    light(100, 1, waves);
+    light(101, 1, later);
+    light(100, 0, dark);
     if (argc > 2)
         save(argv[2], waves);
 
@@ -174,6 +177,12 @@ int main(int argc, char **argv)
                 continue;
             if (x < SHORE) {
                 assert(!memcmp(plain[y][x], waves[y][x], sizeof plain[y][x]));
+                // Without their light the ground there is like the rest of it.
+                const float *lit = plain[y][x], *ground = dark[y][LAMP];
+                for (int i = 0; i < 3; i++)
+                    assert(fabsf(dark[y][x][i] - ground[i]) < 0.02f);
+                if (x < LAMP && y < H / 4)
+                    assert(lit[0] > ground[0] * 1.5f && lit[0] / ground[0] > lit[2] / ground[2] * 1.2f);
                 continue;
             }
             for (int i = 0; i < 3; i++)

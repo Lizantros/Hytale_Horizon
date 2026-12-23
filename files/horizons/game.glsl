@@ -2,7 +2,7 @@
 uniform sampler2D uHookHorizon;
 uniform int uHookHorizonValid;
 uniform float uHookHorizonReach[32];
-uniform float uHookHorizonWaves; // seconds of the waves on distant water, negative for water without any
+uniform vec2 uHookHorizonLooks; // seconds of the waves on distant water, negative for water without any; light of the lamps
 
 #ifndef HORIZON_VERTEX
 bool horizonCovers()
@@ -86,7 +86,7 @@ vec3 horizonReflect(vec3 color, vec3 ray, float sky)
     float width = 23.0, blur = 0.004;
     for (int i = 0; i < 3; i++) {
         float shown = 1.0 / (1.0 + 4.0 * pixel * pixel / (width * width));
-        slope += 0.05 * shown * horizonBumps(at / width + uHookHorizonWaves * vec2(0.9, 0.5) / sqrt(width));
+        slope += 0.05 * shown * horizonBumps(at / width + uHookHorizonLooks.x * vec2(0.9, 0.5) / sqrt(width));
         blur += 0.003 * (1.0 - shown * shown);
         at = mat2(0.8, 0.6, -0.6, 0.8) * at;
         width *= 0.37;
@@ -104,26 +104,42 @@ vec3 horizonReflect(vec3 color, vec3 ray, float sky)
     sun = sun / (2.0 + sun) * smoothstep(0.0, 0.1, SunPositionWS.y); // never a plain white
     return mix(color, above, mirror * sky) + SunLightColor.rgb * SunLightColor.a * sun * sky;
 }
+vec3 horizonNormal(uint info)
+{
+    if ((info & (1u << 23)) != 0u) { // lit by lamps: a face of a cube
+        vec3 normal = vec3(0.0);
+        normal[(info & 7u) >> 1] = (info & 1u) != 0u ? 1.0 : -1.0;
+        return normal;
+    }
+    vec2 p = vec2(info & 255u, (info >> 8) & 255u) / 127.0 - 1.0;
+    vec3 normal = vec3(p.x, 1.0 - abs(p.x) - abs(p.y), p.y);
+    if (normal.y < 0.0) normal.xz = (1.0 - abs(normal.zx)) * vec2(normal.x < 0.0 ? -1.0 : 1.0, normal.z < 0.0 ? -1.0 : 1.0);
+    return normalize(normal);
+}
+// The light of lamps, as in horizons/voxels.h.
+vec3 horizonLamps(uint info)
+{
+    if ((info & (1u << 23)) == 0u) return vec3(0.0);
+    vec3 level = vec3((info >> 8) & 7u, (info >> 11) & 7u, (info >> 14) & 3u) / vec3(7.0, 7.0, 3.0);
+    return 2.0 * level * level * uHookHorizonLooks.y;
+}
 // See horizons/voxel.frag for the format, and the game's MapChunkVS.glsl for the light.
 void horizonShade(vec2 uv, out vec4 result, out vec3 ray)
 {
     vec4 surface = texelFetch(uHookHorizon, ivec2(gl_FragCoord.xy), 0);
     uint color = uint(surface.r), info = uint(surface.g);
     vec3 albedo = vec3(color & 255u, (color >> 8) & 255u, color >> 16) / 255.0;
-    vec2 p = vec2(info & 255u, (info >> 8) & 255u) / 127.0 - 1.0;
-    vec3 normal = vec3(p.x, 1.0 - abs(p.x) - abs(p.y), p.y);
-    if (normal.y < 0.0) normal.xz = (1.0 - abs(normal.zx)) * vec2(normal.x < 0.0 ? -1.0 : 1.0, normal.z < 0.0 ? -1.0 : 1.0);
-    normal = normalize(normal);
+    vec3 normal = horizonNormal(info);
     float sky = float((info >> 17) & 15u) / 15.0;
     vec4 point = InvViewProjectionMatrix * vec4(uv * 2.0 - 1.0, 0.5, 1.0);
     ray = point.xyz / point.w;
     ray *= surface.a / max(dot(ray, normalize(CameraDirection.xyz)), 0.0001);
-    vec3 light = SunLightColor.rgb * SunLightColor.a * sky * (0.6 + max(0.4 * clamp(normal.y, 0.0, 1.0), 0.2 * abs(normal.z)));
+    vec3 light = max(SunLightColor.rgb * SunLightColor.a * sky, horizonLamps(info)) * (0.6 + max(0.4 * clamp(normal.y, 0.0, 1.0), 0.2 * abs(normal.z)));
 #ifdef HORIZON_HAS_AMBIENT
     light += computeSkyAmbient(normal, SunPositionWS, AmbientBackColor, AmbientFrontColor, AmbientIntensity, sky);
 #endif
     result.rgb = albedo * light;
-    if (uHookHorizonWaves >= 0.0 && (info & 65536u) != 0u && ray.y < 0.0) result.rgb = horizonReflect(result.rgb, ray, sky);
+    if (uHookHorizonLooks.x >= 0.0 && (info & 65536u) != 0u && ray.y < 0.0) result.rgb = horizonReflect(result.rgb, ray, sky);
 #ifdef HORIZON_HAS_FOG
     vec4 fog = computeFog(ray, CameraPosition, SunPositionWS, FogTopColor.rgb, FogFrontColor.rgb, FogBackColor.rgb,
                           horizonFog(ray), horizonMood(ray), FogHeightDensityAtViewer, uFogNoiseTexture, SceneBrightness.r);

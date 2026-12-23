@@ -27,7 +27,7 @@
     X(LinkProgram, PFNGLLINKPROGRAMPROC) X(MapBufferRange, PFNGLMAPBUFFERRANGEPROC)                                \
     X(PixelStorei, PFNGLPIXELSTOREIPROC) X(ProgramUniform1fv, PFNGLPROGRAMUNIFORM1FVPROC)                          \
     X(ProgramUniform1i, PFNGLPROGRAMUNIFORM1IPROC) \
-    X(ProgramUniform1f, PFNGLPROGRAMUNIFORM1FPROC)                                                                 \
+    X(ProgramUniform1f, PFNGLPROGRAMUNIFORM1FPROC) X(ProgramUniform2f, PFNGLPROGRAMUNIFORM2FPROC)                  \
     X(ProgramUniformMatrix4fv, PFNGLPROGRAMUNIFORMMATRIX4FVPROC) X(ShaderSource, PFNGLSHADERSOURCEPROC)            \
     X(TexImage2D, PFNGLTEXIMAGE2DPROC) X(TexParameteri, PFNGLTEXPARAMETERIPROC) X(Uniform1i, PFNGLUNIFORM1IPROC)   \
     X(UniformMatrix4fv, PFNGLUNIFORMMATRIX4FVPROC) X(UnmapBuffer, PFNGLUNMAPBUFFERPROC)                            \

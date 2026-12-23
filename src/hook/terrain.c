@@ -108,8 +108,9 @@ static void before_draw(GLsizei count, GLenum type, const void *indices, int ele
         r_glProgramUniform1i(programs_current_id(), p->valid, valid);
         if (!valid) return;
         // Starts again each hour, or the numbers get too large for smooth waves.
-        if (p->waves >= 0)
-            r_glProgramUniform1f(programs_current_id(), p->waves, setting[SET_WATER] ? (float)fmod(seconds(), 3600) : -1);
+        if (p->looks >= 0)
+            r_glProgramUniform2f(programs_current_id(), p->looks, setting[SET_WATER] ? (float)fmod(seconds(), 3600) : -1,
+                                 (float)setting[SET_LIGHTS]);
         // The game uses fewer than 32 units: nothing to put back but the active one.
         GLint unit;
         r_glGetIntegerv(GL_ACTIVE_TEXTURE, &unit);
