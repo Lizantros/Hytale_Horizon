@@ -36,7 +36,7 @@ int hw_refused(HwJob *out); // a mesh whose textures were missing, to be sent ag
 const char *hw_path(void);
 void hw_stop(int discard); // saves everything, or deletes the folder
 void hw_focus(float x, float z, int nativeRadius, int farRadius, int base);
-void hw_submit(const HwJob *job);
+int hw_submit(const HwJob *job); // 0: the worker holds the nodes, try again later
 void hw_atlas(HvAtlas atlas); // takes the texels
 int hw_busy(void);
 int hw_flush(double seconds); // waits for the queue; for tests

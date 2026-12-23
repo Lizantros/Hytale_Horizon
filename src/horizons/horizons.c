@@ -8,6 +8,13 @@
 
 struct HzShared hz;
 
+HzHealth hz_health(void)
+{
+    HzHealth now = hz.health;
+    hz.health = (HzHealth){0};
+    return now;
+}
+
 void hz_setup(HzProc (*get)(const char *), char *(*read)(const char *, size_t *), void (*log)(const char *, ...),
               const char *directory)
 {

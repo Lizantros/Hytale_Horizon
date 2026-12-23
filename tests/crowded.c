@@ -2,6 +2,7 @@
 // Usage: crowded <new folder>
 #include "../src/horizons/world.h"
 #include <assert.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -34,7 +35,7 @@ static void say(const char *format, ...)
 static void *game(void *unused)
 {
     (void)unused;
-    for (volatile unsigned i = 0; !over;) i++;
+    while (!over) continue;
     return NULL;
 }
 
@@ -67,7 +68,7 @@ int main(int argc, char **argv)
     static uint8_t green[32 * 32 * 4];
     HvAtlas atlas;
     pthread_t busy[256];
-    int pending[BATCHES] = {0}, next = 0, crowd = cores() * 2, frames = 0, missed = 0, sent = 0;
+    int pending[BATCHES] = {0}, next = 0, crowd = cores() * 2, frames = 0, missed = 0, given = EACH, batch = 0;
     if (argc != 2) return 2;
     for (int i = 0; i < 32 * 32; i++) green[i * 4 + 1] = green[i * 4 + 3] = 255;
     assert(hv_atlas(&atlas, green, 32, 32, 1));
@@ -80,18 +81,17 @@ int main(int argc, char **argv)
     while (seconds() - start < 15) {
         frames++;
         hw_focus(SIDE * 16, SIDE * 16, 192, 2048, 200);
-        for (int b = 0; b < BATCHES; b++) {
-            if (__atomic_load_n(&pending[b], __ATOMIC_ACQUIRE)) continue;
-            pending[b] = EACH;
-            for (int i = 0; i < EACH; i++, next++) {
-                HwJob job = {.x = next % SIDE, .y = 3, .z = next / SIDE % SIDE, .mesh = {vertex, indices, 32 * 32 * 4, 32 * 32 * 6}, .pending = &pending[b]};
-                double before = seconds();
-                hw_submit(&job);
-                double took = seconds() - before;
-                if (took > longestSubmit) longestSubmit = took;
-                sent++;
-            }
-            break;
+        // As recorder.c does: a mesh that is not taken now is offered again in the next frame.
+        if (given == EACH && !__atomic_load_n(&pending[batch = (batch + 1) % BATCHES], __ATOMIC_ACQUIRE)) {
+            __atomic_store_n(&pending[batch], EACH, __ATOMIC_RELEASE);
+            given = 0;
+        }
+        for (; given < EACH; given++, next++) {
+            HwJob job = {.x = next % SIDE, .y = 3, .z = next / SIDE % SIDE, .mesh = {vertex, indices, 32 * 32 * 4, 32 * 32 * 6}, .pending = &pending[batch]};
+            double before = seconds();
+            int taken = hw_submit(&job);
+            longestSubmit = fmax(longestSubmit, seconds() - before);
+            if (!taken) break;
         }
         double now = seconds();
         if (hw_try_lock()) {
@@ -105,7 +105,7 @@ int main(int argc, char **argv)
     over = 1;
     for (int i = 0; i < crowd; i++) pthread_join(busy[i], NULL);
     printf("%d busy threads, %d frames, %d meshes: %d frames without the nodes, for %.0f ms at most; %.0f ms at most to hand over one mesh\n",
-           crowd, frames, sent, missed, longestView * 1000, longestSubmit * 1000);
+           crowd, frames, next, missed, longestView * 1000, longestSubmit * 1000);
     hw_stop(1);
     return 0;
 }

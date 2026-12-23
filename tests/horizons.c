@@ -449,7 +449,7 @@ int main(int argc, char **argv)
         usleep(1000);
     }
     assert(recorder.recorded == before + 1 && recorder.large == 1 && !error());
-    for (int i = 0; i < 100 && (recorder.stage[STAGES].fence || recorder.stage[STAGES].submitted); i++)
+    for (int i = 0; i < 100 && (recorder.stage[STAGES].fence || recorder.stage[STAGES].copied); i++)
         render(), usleep(2000);
     assert(hw_flush(60));
     hw_lock();

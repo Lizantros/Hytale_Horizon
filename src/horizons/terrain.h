@@ -22,6 +22,8 @@ extern struct HzShared {
     GLuint buffer[BUFFERS], vao;
     GLuint color; // the picture: see horizons/voxel.frag
     int width, height;
+    double spent;  // in this frame, by the game's thread, in seconds
+    HzHealth health;
     void (*log)(const char *, ...);
     char *(*read)(const char *, size_t *);
 } hz;

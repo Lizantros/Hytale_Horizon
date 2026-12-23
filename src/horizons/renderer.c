@@ -1,6 +1,7 @@
 // See renderer.h.
 #include <math.h>
 #include <string.h>
+#include "core/clock.h"
 #include "horizons/compare.h"
 #include "horizons/native.h"
 #include "horizons/pool.h"
@@ -129,6 +130,21 @@ void renderer_draw(const float *scene, int depthUnit)
 void hz_detail(int percent) { renderer.detail = percent; }
 void hz_water(const float tint[3]) { memcpy(renderer.waterTint, tint, sizeof renderer.waterTint); }
 
+static void note_health(double spent)
+{
+    HzHealth *h = &hz.health;
+    const float *reach = hz_reach();
+    h->pictures++;
+    h->spent += spent;
+    h->spentMost = fmax(h->spentMost, spent);
+    h->kept += view.kept > 0;
+    h->keptMost = view.kept > h->keptMost ? view.kept : h->keptMost;
+    for (int i = 0; i < HZ_SECTORS; i++) {
+        h->reachLeast = h->reachLeast ? fminf(h->reachLeast, reach[i]) : reach[i];
+        h->reachMost = fmaxf(h->reachMost, reach[i]);
+    }
+}
+
 unsigned hz_render(int frame, const float *scene, int depthUnit, int nearRadius, int farRadius)
 {
     if (!hz.mode || hz.away || hz.available != 1 || !scene || depthUnit < 0 || depthUnit >= 32)
@@ -154,6 +170,7 @@ unsigned hz_render(int frame, const float *scene, int depthUnit, int nearRadius,
     if (hz.frame != frame) { // the game has drawn no terrain at all
         recorder_idle(frame);
     }
+    double from = seconds();
     State state;
     gpu_save(&state);
     native_update_edge((float)nearRadius);
@@ -161,5 +178,7 @@ unsigned hz_render(int frame, const float *scene, int depthUnit, int nearRadius,
     hw_focus(scene[132], scene[134], nearRadius, farRadius, view.base);
     renderer_draw(scene, depthUnit);
     gpu_restore(&state);
+    note_health(hz.spent + seconds() - from);
+    hz.spent = 0;
     return hz.color;
 }

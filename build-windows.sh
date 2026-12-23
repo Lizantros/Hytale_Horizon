@@ -8,6 +8,7 @@ out=$root/build/windows
 compiler=${CC:-x86_64-w64-mingw32-gcc}
 command -v "$compiler" > /dev/null || { echo 'Install MinGW-w64 first.' >&2; exit 1; }
 mkdir -p "$out"
+version=$(git -C "$root" describe --tags --always --dirty 2>/dev/null || echo unknown)
 flags=(-std=gnu11 -O2 -fno-math-errno -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wno-cast-function-type
        "-I$root/src" "-I$root/src/windows" "-I$root/src/canvas" "-I$root/src/khronos" -include "$root/src/windows/port.h")
 build() { # what, sources and options
@@ -23,7 +24,7 @@ if [[ ${1:-} == tests ]]; then # programs for tests/windows.ps1
     exit
 fi
 sources=("$root"/src/{core,gl,hook,horizons,menu}/*.c "$root"/src/windows/port.c "$root"/src/canvas/canvas.c)
-build SDL3.dll -shared "${sources[@]}" "$root/src/windows/exports.def"
+build SDL3.dll -shared "-DHORIZON_VERSION=\"$version\"" "${sources[@]}" "$root/src/windows/exports.def"
 
 # NVIDIA's own library is not among these files: the installer gets it from NVIDIA for those who want it.
 python3 "$root/tools/fetch.py"

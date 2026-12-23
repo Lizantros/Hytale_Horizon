@@ -7,6 +7,8 @@
 #include "horizons/view.h"
 
 View view;
+// The same nodes may have to serve for a few more pictures, while the camera turns and moves on.
+static const float TURN = 0.15f, STEP = 3;
 static int bare, bareNear; // chunks the game draws without the leaves known there, and the nearest
 
 // Draws the surfels of a node from that kind on.
@@ -23,7 +25,7 @@ static void emit(const HwNode *n, const float lo[3], float side, int first)
     for (int k = 0; k <= HV_KINDS; at += k < HV_KINDS ? n->gpuCount[k] : 0, k++) {
         // Faces that all turn their back to the camera are left out.
         int show = k >= first && k < HV_KINDS && n->gpuCount[k] &&
-                   (k >= 6 || (k & 1 ? view.eye[k / 2] > lo[k / 2] : view.eye[k / 2] < lo[k / 2] + side));
+                   (k >= 6 || (k & 1 ? view.eye[k / 2] > lo[k / 2] - STEP : view.eye[k / 2] < lo[k / 2] + side + STEP));
         if (show && open < 0)
             open = at;
         if (!show && open >= 0 && (k == HV_KINDS || n->gpuCount[k])) {
@@ -47,9 +49,12 @@ static int visible(const float lo[3], float side)
         e[i] = 0;
         for (int a = 0; a < 3; a++) {
             c[i] += m[a * 4] * (lo[a] + side / 2 - view.eye[a]);
-            e[i] += fabsf(m[a * 4]) * (side / 2 + 1);
+            e[i] += fabsf(m[a * 4]) * (side / 2 + STEP);
         }
     }
+    float turn = fmaxf(c[3], 0) * TURN;
+    e[0] += turn;
+    e[1] += turn;
     return c[3] + e[3] > 0 && fabsf(c[0]) - e[0] < c[3] + e[3] && fabsf(c[1]) - e[1] < c[3] + e[3];
 }
 
@@ -91,8 +96,12 @@ static void visit(HwNode *n)
 
 void view_choose(const float *scene, int height, int nativeRadius, int farRadius, int detail, int all)
 {
-    if (!hw_try_lock())
+    native_upload();
+    if (!hw_try_lock()) {
+        view.kept++;
         return;
+    }
+    view.kept = 0;
     pool_reclaim();
     view.vp = scene + 64;
     memcpy(view.eye, scene + 132, sizeof view.eye);
@@ -105,7 +114,6 @@ void view_choose(const float *scene, int height, int nativeRadius, int farRadius
     view.x = (int)floorf(view.eye[0] / 32) * 32 - WINDOW * 16;
     view.z = (int)floorf(view.eye[2] / 32) * 32 - WINDOW * 16;
     pool_begin();
-    native_upload();
     for (HwNode *n = hw_nodes(HW_TOP); n; n = n->next)
         visit(n);
     pool_evict();

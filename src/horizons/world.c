@@ -77,6 +77,23 @@ static double seconds(void)
     return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
 }
 
+// For the worker. Windows lets a thread of low priority wait for seconds while the game keeps every
+// core busy. With the lock in its hands the render thread would wait too, so it is not low meanwhile.
+static void worker_lock(void)
+{
+#ifdef _WIN32
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+#endif
+    pthread_mutex_lock(&hw.lock);
+}
+static void worker_unlock(void)
+{
+    pthread_mutex_unlock(&hw.lock);
+#ifdef _WIN32
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#endif
+}
+
 static int grow(void *array, int count, int *capacity, size_t size)
 {
     if (count < *capacity)
@@ -255,14 +272,14 @@ static void read_block(const Block *b)
     Record r;
     HvNode data;
     for (uint32_t i = 0; f && i < count && read_node(f, b->x, b->z, &r, &data); i++) {
-        pthread_mutex_lock(&hw.lock);
+        worker_lock();
         HwNode *n = find(b->level, r.x, r.y, r.z) ? NULL : insert(b->level, r.x, r.y, r.z);
         if (n) {
             n->data = data;
             n->childMask = (uint8_t)r.childMask;
             memcpy(n->columns, r.columns, sizeof n->columns);
         }
-        pthread_mutex_unlock(&hw.lock);
+        worker_unlock();
         if (!n)
             hv_free(&data);
     }
@@ -415,9 +432,9 @@ static void mark(HwNode *n)
     block_of(n->level + 1, x, z);
     HwNode *parent = find(n->level + 1, x, y, z);
     if (!parent) {
-        pthread_mutex_lock(&hw.lock);
+        worker_lock();
         parent = insert(n->level + 1, x, y, z);
-        pthread_mutex_unlock(&hw.lock);
+        worker_unlock();
     }
     if (parent)
         queue_rebuild(parent);
@@ -425,7 +442,7 @@ static void mark(HwNode *n)
 
 static void replace(HwNode *n, HvNode data, const uint32_t columns[HV_SIDE], uint8_t childMask)
 {
-    pthread_mutex_lock(&hw.lock);
+    worker_lock();
     HvNode old = n->data;
     n->data = data;
     n->childMask = childMask;
@@ -433,7 +450,7 @@ static void replace(HwNode *n, HvNode data, const uint32_t columns[HV_SIDE], uin
     n->gpuStale = 1;
     if (!data.total)
         release(n);
-    pthread_mutex_unlock(&hw.lock);
+    worker_unlock();
     hv_free(&old);
 }
 
@@ -460,10 +477,10 @@ static void take(HwJob *job)
     int ok = hv_chunk(&fresh, mesh, &hw.atlas, !job->last);
     __atomic_fetch_sub(job->pending, 1, __ATOMIC_ACQ_REL);
     if (!ok) {
-        pthread_mutex_lock(&hw.lock);
+        worker_lock();
         if (hw.refusedCount < HW_REFUSED)
             hw.refused[hw.refusedCount++] = *job;
-        pthread_mutex_unlock(&hw.lock);
+        worker_unlock();
         return;
     }
     if (job->last && !fresh.total && n && n->data.total) // nothing to see: keep what is known
@@ -476,9 +493,9 @@ static void take(HwJob *job)
     if (!n) {
         if (!fresh.total)
             return;
-        pthread_mutex_lock(&hw.lock);
+        worker_lock();
         n = insert(0, job->x, job->y, job->z);
-        pthread_mutex_unlock(&hw.lock);
+        worker_unlock();
     }
     ok = n && hv_merge(&merged, &n->data, &fresh, job->kind);
     hv_free(&fresh);
@@ -573,13 +590,13 @@ static void unload_far(void)
             save_block(b);
         if (b->unsaved)
             continue;
-        pthread_mutex_lock(&hw.lock);
+        worker_lock();
         for (HwNode *n = hw.list[b->level], *next; n; n = next) {
             next = n->next;
             if (in_block(n, b))
                 drop(n);
         }
-        pthread_mutex_unlock(&hw.lock);
+        worker_unlock();
         *b = hw.blocks[--hw.blockCount];
         i--;
     }
@@ -704,7 +721,7 @@ static void *work(void *unused)
     for (;;) {
         HwJob batch[8];
         int count = 0;
-        pthread_mutex_lock(&hw.lock);
+        worker_lock();
         if (!hw.quit && !hw.jobCount && !more) {
             hw.busy = 0;
             struct timespec until;
@@ -717,7 +734,7 @@ static void *work(void *unused)
         hw.busy = 1;
         int quit = hw.quit, focused = hw.focused;
         if (quit && hw.discard) {
-            pthread_mutex_unlock(&hw.lock);
+            worker_unlock();
             break;
         }
         if (hw.nextAtlas.texels) {
@@ -728,7 +745,7 @@ static void *work(void *unused)
         while (hw.atlas.texels && hw.jobCount && count < 8 && !quit)
             batch[count++] = hw.jobs[--hw.jobCount];
         int waiting = hw.jobCount;
-        pthread_mutex_unlock(&hw.lock);
+        worker_unlock();
         for (int i = 0; i < count; i++)
             take(&batch[i]);
         double now = seconds();
@@ -863,15 +880,17 @@ void hw_focus(float x, float z, int nativeRadius, int farRadius, int base)
     pthread_mutex_unlock(&hw.lock);
 }
 
-void hw_submit(const HwJob *job)
+int hw_submit(const HwJob *job)
 {
-    pthread_mutex_lock(&hw.lock);
+    if (!hw_try_lock())
+        return 0;
     if (hw.running && grow(&hw.jobs, hw.jobCount, &hw.jobCapacity, sizeof *hw.jobs)) {
         hw.jobs[hw.jobCount++] = *job;
         pthread_cond_signal(&hw.wake);
     } else
         __atomic_fetch_sub(job->pending, 1, __ATOMIC_ACQ_REL);
-    pthread_mutex_unlock(&hw.lock);
+    hw_unlock();
+    return 1;
 }
 
 void hw_atlas(HvAtlas atlas)
