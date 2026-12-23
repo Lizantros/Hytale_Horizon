@@ -14,7 +14,9 @@
 #include "hook/gl.h"
 
 enum { FAILED = -1, UNTRIED, READY };
+enum { SWAPS_BEFORE_LEAVING = 3 };
 static int state, running;
+static int leaving; // swaps of the game's own window since the last picture shown over it, 0 for none
 static void *window;
 static int swapInterval = 1, outputWidth, outputHeight, renderWidth, renderHeight;
 static int resized;     // in this frame; the game's window takes its new size only when the game swaps it
@@ -87,12 +89,24 @@ static unsigned frame_interval(int generated)
     return rate > 20 ? (unsigned)((float)(generated + 1) * 1e6f / rate) : 0;
 }
 
+// The game's window still holds what it showed long ago. The last picture stays over it until the
+// game has swapped new ones, or the old one would flash.
+static void leave(int atOnce)
+{
+    if (running) leaving = 1;
+    running = 0;
+    if (leaving && (atOnce || leaving++ > SWAPS_BEFORE_LEAVING)) {
+        part->stop();
+        leaving = 0;
+    }
+}
+
 static void give_up(void)
 {
     log_line("framegen: %s", part->status());
     part->shutdown();
     state = FAILED;
-    running = 0;
+    running = leaving = 0;
 }
 
 static int prepare(int width, int height)
@@ -114,6 +128,7 @@ static int prepare(int width, int height)
     int generated = wants_generation() < part->max_generated() ? wants_generation() : part->max_generated();
     if (part->configure(width, height, outputWidth, outputHeight, generated, setting[SET_REFLEX], frame_interval(generated))) {
         running = 1;
+        leaving = 0;
         return 1;
     }
     give_up();
@@ -172,8 +187,7 @@ void generator_scene_ends(void)
 int generator_present(int scene, int allowed)
 {
     if (!generator_wanted() || !onScreen || resized || !allowed) {
-        if (running) part->stop();
-        running = 0;
+        leave(!onScreen || resized);
         return 0;
     }
     if (!renderWidth || !wants_generation()) renderWidth = outputWidth, renderHeight = outputHeight;

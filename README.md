@@ -127,6 +127,7 @@ that and runs `tests/windows.ps1` and `tests/macos.sh` for each push. On Linux:
 ```bash
 tests/horizons.sh
 tests/menu.sh
+tests/generator.sh
 tests/game.sh
 python3 tests/test_place.py
 python3 tests/test_install.py
