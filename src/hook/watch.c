@@ -321,9 +321,9 @@ void watch_texture(int unit)
     GLfloat bias = 0, most = 0, lod[2] = {0};
     static const GLenum names[] = {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER, GL_TEXTURE_WRAP_S, GL_TEXTURE_BASE_LEVEL, GL_TEXTURE_MAX_LEVEL};
     static const GLenum span[] = {GL_TEXTURE_MIN_LOD, GL_TEXTURE_MAX_LOD};
-    w_GetIndexed(GL_SAMPLER_BINDING, (GLuint)unit, &sampler);
     r_glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
     r_glActiveTexture((GLenum)(GL_TEXTURE0 + unit));
+    r_glGetIntegerv(GL_SAMPLER_BINDING, &sampler); // not by its number, which OpenGL 4.1 does not know
     for (int i = 0; i < 5; i++) w_GetTexParameteriv(GL_TEXTURE_2D_ARRAY, names[i], &value[i]);
     w_GetTexParameterfv(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_LOD_BIAS, &bias);
     if (anisotropic) w_GetTexParameterfv(GL_TEXTURE_2D_ARRAY, 0x84FE, &most); // GL_TEXTURE_MAX_ANISOTROPY
