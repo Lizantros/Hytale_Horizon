@@ -1,6 +1,7 @@
 // See terrain.h.
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "core/clock.h"
 #include "core/files.h"
@@ -60,6 +61,11 @@ static void lighting(Program *p)
         strcpy(fogWorld, worldName);
         log_line("fog of the game: from %.0f to %.0f, depth %.0f ^ %.1f, eye at %.0f", scene[204], scene[205], scene[206], scene[207],
                  scene[133]);
+    }
+    static int toldRadius;
+    if (frame % 512 == 0 && abs(nearRadius - toldRadius) >= 24) { // the setting of the game, which costs it the most
+        if (toldRadius) log_line("the game now draws its terrain up to %d blocks away, before that %d", nearRadius, toldRadius);
+        toldRadius = nearRadius;
     }
     horizonImage = setting[SET_TERRAIN] ? hz_render(frame, scene, p->depthUnit, nearRadius, setting[SET_DISTANCE]) : 0;
     static int had;
