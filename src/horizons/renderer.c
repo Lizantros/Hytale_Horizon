@@ -130,8 +130,12 @@ void renderer_draw(const float *scene, int depthUnit)
 void hz_detail(int percent) { renderer.detail = percent; }
 void hz_water(const float tint[3]) { memcpy(renderer.waterTint, tint, sizeof renderer.waterTint); }
 
+static double spentInAll;
+double hz_spent(void) { return spentInAll; }
+
 static void note_health(double spent)
 {
+    spentInAll += spent;
     HzHealth *h = &hz.health;
     const float *reach = hz_reach();
     h->pictures++;

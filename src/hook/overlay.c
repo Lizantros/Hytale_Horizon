@@ -34,11 +34,11 @@ void overlay_show(const MenuPicture *picture, int width, int height)
         if (!ok) { failed = 1; log_line("the menu cannot be drawn"); return; }
     }
     static const GLenum switches[] = {GL_DEPTH_TEST, GL_SCISSOR_TEST, GL_CULL_FACE, GL_STENCIL_TEST, GL_FRAMEBUFFER_SRGB,
-                                      GL_RASTERIZER_DISCARD, GL_BLEND};
+                                      GL_RASTERIZER_DISCARD};
     enum { SWITCHES = sizeof switches / sizeof *switches };
     static const GLenum unpack[] = {GL_UNPACK_ROW_LENGTH, GL_UNPACK_ALIGNMENT, GL_UNPACK_SKIP_ROWS, GL_UNPACK_SKIP_PIXELS};
     GLint used, vertexArray, target, unit, bound, sampler, viewport[4], factor[4], equation[2], packed[4], unpackBuffer;
-    GLboolean on[SWITCHES], mask[4];
+    GLboolean on[SWITCHES], mask[4], blends;
     r_glGetIntegerv(GL_CURRENT_PROGRAM, &used);
     r_glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vertexArray);
     r_glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &target);
@@ -56,8 +56,12 @@ void overlay_show(const MenuPicture *picture, int width, int height)
     r_glGetBooleanv(GL_COLOR_WRITEMASK, mask);
     for (int i = 0; i < SWITCHES; i++) {
         on[i] = r_glIsEnabled(switches[i]);
-        (switches[i] == GL_BLEND ? r_glEnable : r_glDisable)(switches[i]);
+        r_glDisable(switches[i]);
     }
+    // Only for the first target: the game blends into several, each in its own way, and does not
+    // expect to find them all alike.
+    blends = r_glIsEnabledi(GL_BLEND, 0);
+    r_glEnablei(GL_BLEND, 0);
     r_glBindTexture(GL_TEXTURE_2D, texture);
     if (picture->changed || textureWidth != picture->width || textureHeight != picture->height) {
         for (int i = 0; i < 4; i++) {
@@ -79,9 +83,9 @@ void overlay_show(const MenuPicture *picture, int width, int height)
     r_glBindSampler(0, 0);
     r_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
     r_glViewport(0, 0, width, height);
-    r_glColorMask(1, 1, 1, 0);
-    r_glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
-    r_glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    r_glColorMaski(0, 1, 1, 1, 0);
+    r_glBlendEquationSeparatei(0, GL_FUNC_ADD, GL_FUNC_ADD);
+    r_glBlendFuncSeparatei(0, GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     r_glUseProgram(program);
     static PFNGLPROGRAMUNIFORM4FPROC uniform4f;
     if (!uniform4f) uniform4f = (PFNGLPROGRAMUNIFORM4FPROC)gl_function("glProgramUniform4f");
@@ -95,11 +99,12 @@ void overlay_show(const MenuPicture *picture, int width, int height)
     r_glUseProgram((GLuint)used);
     r_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)target);
     r_glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
-    r_glColorMask(mask[0], mask[1], mask[2], mask[3]);
-    r_glBlendEquationSeparate((GLenum)equation[0], (GLenum)equation[1]);
-    r_glBlendFuncSeparate((GLenum)factor[0], (GLenum)factor[1], (GLenum)factor[2], (GLenum)factor[3]);
+    r_glColorMaski(0, mask[0], mask[1], mask[2], mask[3]);
+    r_glBlendEquationSeparatei(0, (GLenum)equation[0], (GLenum)equation[1]);
+    r_glBlendFuncSeparatei(0, (GLenum)factor[0], (GLenum)factor[1], (GLenum)factor[2], (GLenum)factor[3]);
     r_glBindTexture(GL_TEXTURE_2D, (GLuint)bound);
     r_glBindSampler(0, (GLuint)sampler);
     r_glActiveTexture((GLenum)unit);
+    if (!blends) r_glDisablei(GL_BLEND, 0);
     for (int i = 0; i < SWITCHES; i++) (on[i] ? r_glEnable : r_glDisable)(switches[i]);
 }

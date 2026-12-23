@@ -1,0 +1,10 @@
+// Finds out what a player means by a flicker: whether a picture was already black when it was handed
+// over, or was lost on its way to the screen. Everything goes to the log. `check = 0` turns it off.
+#pragma once
+
+void watch_game(int width, int height);  // the frame as the game leaves it
+void watch_final(int width, int height); // and with the menu over it
+void watch_state_before(void);           // around what the mod does at a swap
+void watch_state_after(void);
+void watch_swapped(void *window, int ok, double began, double handed, double done, int scene, int terrain, int menu);
+void watch_report(void);                 // every few seconds

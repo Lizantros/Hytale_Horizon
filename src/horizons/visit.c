@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "core/clock.h"
 #include "horizons/atlas.h"
 #include "horizons/compare.h"
 #include "horizons/native.h"
@@ -43,13 +44,19 @@ static void open_world(const char *known)
             memcpy(candidate[count % HW_CANDIDATES], path, sizeof path);
             count++;
         }
-    hz.log("horizons: %s %s", known ? "recognised" : "world", strrchr(path, '/') + 1);
+    unsigned mark = 5381; // tells worlds apart without the names of worlds, players and servers
+    for (const char *c = strrchr(path, '/') + 1; *c; c++)
+        mark = mark * 33 ^ (unsigned char)*c;
+    hz.log("horizons: %s %08x", known ? "recognised" : "world", mark);
     hw_start(path, 0, candidate, count < HW_CANDIDATES ? count : HW_CANDIDATES, hz.log);
 }
 
 static void restart(const char *known)
 {
+    double from = seconds();
     hw_stop(known != NULL);
+    if (seconds() - from > 0.02)
+        hz.log("horizons: the game waited %.0f ms for the terrain of the last world to be saved", (seconds() - from) * 1000);
     pool_reclaim();
     recorder_reset();
     native_reset();

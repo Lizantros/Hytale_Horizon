@@ -26,7 +26,7 @@ static void follow_world(void)
     followed = frame;
     hidden = menu_hides(); // for the whole frame
     static int ready;
-    if (!ready) {
+    if (!ready && setting[SET_TERRAIN]) { // without it nothing is taken from the graphics card
         char directory[4200];
         snprintf(directory, sizeof directory, "%s/files", mod_directory());
         hz_setup(gl_function, read_file, log_line, directory);
@@ -141,6 +141,7 @@ int terrain_dropped(void)
     dropped = 0;
     return count;
 }
+int terrain_drawn(void) { return litFrame == frame && horizonImage; }
 int terrain_lit(void) { return litFrame == frame; }
 const char *terrain_world(void) { return worldName; }
 

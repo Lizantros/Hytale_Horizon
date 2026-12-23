@@ -74,6 +74,7 @@ try {
             $old = Join-Path (Get-ChildItem .horizon\horizons -Directory)[0].FullName 'v1.900.900.bin'
             [IO.File]::WriteAllBytes($old, [byte[]](@(0x56485541, 1, $record, 0) | ForEach-Object { [BitConverter]::GetBytes([int]$_) }))
         }
+        $env:BLACK = '1'
         $env:HORIZON_GL41 = if ($way -eq 'gl41') { '1' } else { $null }
         $game = Start-Process .\HytaleClient.exe -PassThru -NoNewWindow -RedirectStandardOutput "$Out\$way.txt" -RedirectStandardError "$Out\$way-errors.txt" `
             -ArgumentList 'SDL3.dll', '20', '--user-dir', "`"$(Join-Path $stage 'UserData')`""
@@ -86,7 +87,27 @@ try {
         Check ($game.ExitCode -eq 0) "game, $way"
         Check ((Get-Content "$Out\$way.log" -Raw) -match 'framegen: not for this graphics card') "no frame generation without an NVIDIA card, $way"
     }
-    $env:HORIZON_GL41 = $null
+    $env:HORIZON_GL41 = $env:BLACK = $null
+    $text = Get-Content "$Out\normal.log" -Raw
+    Check ($text -match "the game's picture turns black" -and $text -match "the game's picture is back after 1 black frames" -and $text -match "the game's picture is back after 10 black frames") 'black pictures are in the log'
+    Check ($text -notmatch 'check: .*OpenGL error') 'no OpenGL errors'
+    Check ($text -notmatch 'the mod left OpenGL value') 'the state of the game is left as it was'
+    Check ($text -notmatch [regex]::Escape($stage) -and $text -notmatch 'solo-Test') 'no names in the log'
+    # Each part turned off on its own.
+    $env:NO_MENU = '1'
+    foreach ($switch in 'hook', 'shaders', 'overlay', 'check') {
+        [IO.File]::WriteAllText("$client\.horizon\settings.txt", "$switch = 0`n")
+        $game = Start-Process .\HytaleClient.exe -PassThru -NoNewWindow -RedirectStandardOutput "$Out\$switch.txt" -ArgumentList 'SDL3.dll', '6', '--user-dir', "`"$(Join-Path $stage 'UserData')`""
+        $null = $game.Handle
+        if (-not $game.WaitForExit(120000)) { $game.Kill(); throw "FAIL: $switch hangs" }
+        Copy-Item .horizon\horizon.log "$Out\$switch.log"
+        Get-Content "$Out\$switch.txt", "$Out\$switch.log"
+        # The stand-in wants the menu and distant terrain, and says FAIL without them. It must get to its end.
+        Check ((Get-Content "$Out\$switch.txt" -Raw) -match '\d+ frames, .* GL error 0\b') "$switch = 0"
+        Check ((Get-Content "$Out\$switch.log" -Raw) -match "setting: $switch = 0") "$switch = 0 is in the log"
+    }
+    $env:NO_MENU = $null
+    Remove-Item .horizon\settings.txt
     Check ([IO.File]::ReadAllBytes($old)[4] -eq 5) 'older terrain is brought up to date'
     $folders = @(Get-ChildItem .horizon\horizons -Directory -Filter 'solo-Test-default-*')
     Check ($folders.Count -eq 1) 'terrain has a folder for the world'

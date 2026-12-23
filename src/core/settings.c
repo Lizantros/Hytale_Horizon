@@ -14,8 +14,12 @@ const Setting settingInfo[SETTINGS] = {
     [SET_COUNTER] = {"counter", 0, 2, {0, 1}},
     [SET_KEY] = {"menu_key", 74, 4, {74, 73, 65, 67}},     // scancodes: Home, Insert, F8, F10
     [SET_LANGUAGE] = {"language", 1, 2, {1, 2}},           // English, French
+    [SET_HOOK] = {"hook", 1, 2, {0, 1}},       // 0: the game's OpenGL is left alone, only the checks run
+    [SET_SHADERS] = {"shaders", 1, 2, {0, 1}}, // 0: the game's shaders stay as they are, without distant terrain
+    [SET_OVERLAY] = {"overlay", 1, 2, {0, 1}}, // 0: neither menu nor counter
+    [SET_CHECK] = {"check", 1, 2, {0, 1}},     // 1: pictures and swaps are watched, see src/hook/watch.c
 };
-int setting[SETTINGS] = {2, 2048, 100, 0, 0, 0, 74, 1};
+int setting[SETTINGS] = {2, 2048, 100, 0, 0, 0, 74, 1, 1, 1, 1, 1};
 
 static int allowed(const Setting *info, int value)
 {

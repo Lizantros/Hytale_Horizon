@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "core/files.h"
+#include "core/settings.h"
 #include "hook/programs.h"
 #include "hook/shaders.h"
 #include "horizons/voxels.h"
@@ -48,7 +49,7 @@ static void APIENTRY my_glShaderSource(GLuint id, GLsizei count, const GLchar *c
     if (shader->kind == SHADER_TERRAIN) shader->mesh = shader_mesh(source);
     static char *extra;
     if (!extra && !(extra = read_file("horizons/game.glsl", NULL))) log_line("missing files/horizons/game.glsl");
-    char *patched = shader->kind && type != GL_GEOMETRY_SHADER ? shader_patch(source, shader->kind, extra) : NULL;
+    char *patched = setting[SET_SHADERS] && shader->kind && type != GL_GEOMETRY_SHADER ? shader_patch(source, shader->kind, extra) : NULL;
     if (patched) {
         const char *text = patched;
         GLint ok = 0;

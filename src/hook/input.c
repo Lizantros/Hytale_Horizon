@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+#include "core/settings.h"
 #include "hook/sdl.h"
 #include "menu/menu.h"
 
@@ -49,7 +50,7 @@ EXPORT bool SDL_PollEvent(void *event)
     SDL(bool, "SDL_PollEvent", void *);
     if (!event) return real(event);
     bool got;
-    while ((got = real(event)) && menu_event(event)) settle_input();
+    while ((got = real(event)) && setting[SET_HOOK] && setting[SET_OVERLAY] && menu_event(event)) settle_input();
     settle_input();
     return got;
 }
