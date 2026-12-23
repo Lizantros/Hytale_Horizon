@@ -254,10 +254,24 @@ int main(void)
     HvSurfel past[4] = {{HV_YP << 15, 0x55ffffffu}, {HV_YP << 15 | 1u << 31, (7u | 4 << 3 | 1 << 6) << 24 | 0x806040u},
                         {HV_WATER << 15 | (uint32_t)HV_LAVA << 22, 0xe02069f9u}, {HV_WATER << 15 | 18u << 22, 0xe0ff0000u}};
     HvNode file = {.surfels = past, .total = 4};
-    hv_modernize(&file);
+    hv_modernize(&file, 6);
     assert(!hv_lit(&past[0]) && past[0].color == 0x55feffffu);
     assert(hv_lit(&past[1]) && !hv_shines(&past[1]) && !(past[1].place >> 31) && past[1].color == (0x55000000u | 0x806040u | 7 | 4 << 8 | 1 << 17 | HV_LIT));
     assert(hv_shines(&past[2]) && past[2].color >> 24 == 0xe0 && !hv_lit(&past[3]) && past[3].color >> 24 == 0xe0);
+
+    // A trace of light, as there is nearly everywhere, stays one: it is not brighter than it is, in no color.
+    for (int i = 0; i <= 86; i++) {
+        HvSurfel faint = {HV_YP << 15, 0x55808080u};
+        float light = (float)i / 100;
+        hv_light(&faint, (float[3]){light, light, light});
+        float red = (float)(faint.color & 7) / 7, blue = (float)(faint.color >> 17 & 3) / 3;
+        assert(fabsf(red * red - light) < 0.14f && fabsf(blue * blue - light) < 0.29f && (i > 5 || blue == 0) && (i != 0 || !hv_lit(&faint)));
+    }
+    const uint32_t blue = 0x55808080u | HV_LIT | 1u << 17; // a trace alone, beside a lamp, and with some of the others
+    HvSurfel tinted[3] = {{HV_YP << 15, blue}, {HV_YP << 15, blue | 5}, {HV_YP << 15, blue | 1 | 1 << 8}};
+    file = (HvNode){.surfels = tinted, .total = 3};
+    hv_modernize(&file, 7);
+    assert(!hv_lit(&tinted[0]) && tinted[1].color == (blue | 5) && hv_lit(&tinted[2]) && !(tinted[2].color >> 17 & 3));
     hv_free(&node);
 
     // The surface of a lake stays at the same height, whatever the size of the voxels.

@@ -19,18 +19,27 @@ typedef struct {
 } List;
 
 // The light of lamps in the low bits of a color, see HvSurfel.
+// The step of light nearest to it, as they lie far apart at the end: rounding their square root instead gives
+// a trace of light, which there is nearly everywhere, many times its strength.
+static uint32_t nearest_step(float light, uint32_t top)
+{
+    light = fminf(fmaxf(light, 0), 1);
+    float low = floorf(sqrtf(light) * (float)top), high = fminf(low + 1, (float)top), squares = (float)(top * top);
+    return (uint32_t)(light - low * low / squares <= high * high / squares - light ? low : high);
+}
+
 static uint32_t with_glow(uint32_t color, const float glow[GLOW])
 {
     static const uint32_t top[3] = {7, 7, 3};
     uint32_t level[3] = {0}, all = 0;
     for (int i = 0; i < 3; i++) {
-        level[i] = (uint32_t)(sqrtf(fminf(fmaxf(glow[i], 0), 1)) * (float)top[i] + 0.5f);
+        level[i] = nearest_step(glow[i], top[i]);
         all |= level[i];
     }
     if (glow[SHINES] >= HALF)
         memcpy(level, top, sizeof level);
     else if (level[0] + level[1] + level[2] == 17)
-        level[2] = 2; // all of them are kept for what shines
+        level[0] = 6; // all of them are kept for what shines, and this is as bright: see horizonLamps
     if (!all && glow[SHINES] < HALF)
         return color & ~HV_LIT;
     return (color & 0xfff8f8f8) | level[0] | level[1] << 8 | level[2] << 17 | HV_LIT;
@@ -496,10 +505,23 @@ int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas, in
     return finish(out, &list);
 }
 
-void hv_modernize(HvNode *node)
+// Version 7 took the lowest step of blue for hardly any light: at night such land was brighter than the game's.
+static void drop_trace(HvSurfel *s)
+{
+    if (hv_lit(s) && (s->color >> 17 & 3) == 1 && (s->color & 7) <= 2 && (s->color >> 8 & 7) <= 2)
+        s->color &= ~(1u << 17);
+    if (!(s->color & 0x060707))
+        s->color &= ~HV_LIT;
+}
+
+void hv_modernize(HvNode *node, int version)
 {
     for (int i = 0; i < node->total; i++) {
         HvSurfel *s = &node->surfels[i];
+        if (version == 7) {
+            drop_trace(s);
+            continue;
+        }
         float glow[GLOW] = {0};
         if (hv_kind(s) == HV_WATER && s->place >> 22 == HV_LAVA)
             glow[SHINES] = 1;
