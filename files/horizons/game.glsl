@@ -38,7 +38,10 @@ float horizonWater()
 // The game's fog hides the end of its terrain. Move it to where the known terrain ends.
 float horizonScale(vec3 ray)
 {
-    float sector = atan(ray.z, ray.x) * (32.0 / 6.28318531) + 31.5;
+    // Straight up or down there is no direction, and the result would be no number: black, and spread
+    // over the whole picture by the glow.
+    vec2 way = dot(ray.xz, ray.xz) > 1e-8 ? ray.xz : vec2(1.0, 0.0);
+    float sector = atan(way.y, way.x) * (32.0 / 6.28318531) + 31.5;
     int first = int(floor(sector));
     float end = mix(uHookHorizonReach[first & 31], uHookHorizonReach[(first + 1) & 31], fract(sector));
     return max(end / max(FogParams.y, 1.0), 1.0);

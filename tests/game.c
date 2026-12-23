@@ -78,6 +78,7 @@ int main(int argc, char **argv)
     GL(PFNGLENABLEPROC, glEnable); GL(PFNGLDISABLEPROC, glDisable); GL(PFNGLVIEWPORTPROC, glViewport); GL(PFNGLDRAWELEMENTSPROC, glDrawElements); GL(PFNGLDRAWARRAYSPROC, glDrawArrays);
     GL(PFNGLREADPIXELSPROC, glReadPixels); GL(PFNGLGETERRORPROC, glGetError); GL(PFNGLSCISSORPROC, glScissor); GL(PFNGLGETUNIFORMBLOCKINDEXPROC, glGetUniformBlockIndex);
     GL(PFNGLUNIFORMBLOCKBINDINGPROC, glUniformBlockBinding); GL(PFNGLPIXELSTOREIPROC, glPixelStorei);
+    GL(PFNGLBLENDFUNCIPROC, glBlendFunci); GL(PFNGLGETINTEGERI_VPROC, glGetIntegeri_v); GL(PFNGLISENABLEDIPROC, glIsEnabledi);
 
     const char *source[3][2] = {{terrainVS, terrainFS}, {screenVS, lightingFS}, {screenVS, interfaceFS}};
     GLuint program[3];
@@ -290,11 +291,21 @@ int main(int argc, char **argv)
         glScissor(W - 80 - frames % 200, 30, 60, 20);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         glDisable(GL_SCISSOR_TEST);
+        glBlendFunci(0, GL_ONE, GL_ONE); // each target blends in its own way, and must be found like that
+        glBlendFunci(1, GL_ZERO, GL_ONE_MINUS_SRC_COLOR);
         GLenum error = glGetError();
         if (error && !worst) worst = error;
         GL_SwapWindow(window);
         error = glGetError();
         if (error && !worst) worst = error | 0x10000;
+        GLint factor[3];
+        glGetIntegeri_v(GL_BLEND_SRC_RGB, 1, &factor[0]);
+        glGetIntegeri_v(GL_BLEND_DST_RGB, 1, &factor[1]);
+        glGetIntegeri_v(GL_BLEND_DST_RGB, 0, &factor[2]);
+        if (factor[0] != GL_ZERO || factor[1] != GL_ONE_MINUS_SRC_COLOR || factor[2] != GL_ONE || glIsEnabledi(GL_BLEND, 1)) {
+            puts("FAIL: the blending of the game was changed");
+            return 1;
+        }
         frames++;
         usleep(8000); // gentle on whatever else uses the graphics card
     }
