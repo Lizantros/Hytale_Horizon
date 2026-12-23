@@ -53,6 +53,37 @@ static void hide(void)
     hides("/home/", "/home/");
 }
 
+// A copy to paste: whole lines, no names, and not too long.
+static void copy(const char *folder)
+{
+    char path[PATH_MAX];
+    snprintf(path, sizeof path, "%s/horizon.log", folder);
+    char *all = log_copy();
+    assert(!all); // there is none yet
+    FILE *file = fopen(path, "wb");
+    assert(file && fputs("one C:\\Users\\Zoe\\x\ntwo\nnot finis", file) >= 0 && !fclose(file));
+    assert((all = log_copy()) && !strcmp(all, "== horizon.log\none ~\\x\ntwo\n"));
+    free(all);
+    file = fopen(path, "wb");
+    assert(file && fprintf(file, "10:00:00.000 %sby a crash\n", CUT) > 0);
+    for (int i = 0; i < 20000; i++) fprintf(file, "line %d of /home/someone/x\n", i);
+    assert(!fclose(file));
+    snprintf(path, sizeof path, "%s/horizon.crashed.log", folder);
+    file = fopen(path, "wb");
+    assert(file && fputs("before /home/someone/y\n", file) >= 0);
+    for (int i = 0; i < 5000; i++) fprintf(file, "old %d\n", i);
+    assert(!fclose(file));
+    all = log_copy();
+    assert(all && strlen(all) > 40000 && strlen(all) < 65000 && !strstr(all, "someone"));
+    assert(strstr(all, "\nline 0 of /home/?/x\n") && strstr(all, "\n[...]\nline 1") && strstr(all, "\nline 19999 of /home/?/x\n== horizon.crashed.log\nbefore /home/?/y\n"));
+    assert(strstr(all, "\nold 4999\n") && all[strlen(all) - 1] == '\n');
+    free(all);
+    snprintf(path, sizeof path, "%s/horizon.log", folder);
+    assert(!unlink(path));
+    snprintf(path, sizeof path, "%s/horizon.crashed.log", folder);
+    assert(!unlink(path));
+}
+
 static void *talk(void *unused)
 {
     for (int i = 0; i < 2000; i++) {
@@ -113,6 +144,7 @@ int main(int argc, char **argv)
     putenv(variable);
     if (argc > 2) return run(argv[2]);
     hide();
+    copy(argv[1]);
     static const char *const part[] = {"end", "crash", "end", "long", "flood"};
     for (int i = 0; i < 5; i++) {
 #ifdef _WIN32

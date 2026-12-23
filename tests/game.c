@@ -53,7 +53,7 @@ int main(int argc, char **argv)
     SDL(bool, GL_SetSwapInterval, int); SDL(bool, PollEvent, void *); SDL(bool, PushEvent, void *);
     SDL(const bool *, GetKeyboardState, int *); SDL(bool, SetWindowRelativeMouseMode, void *, bool);
     SDL(bool, GetWindowRelativeMouseMode, void *); SDL(const char *, GetCurrentVideoDriver, void); SDL(bool, ShowWindow, void *);
-    SDL(void, Quit, void);
+    SDL(void, Quit, void); SDL(char *, GetClipboardText, void);
     proc = (void *(*)(const char *))dlsym(library, "SDL_GL_GetProcAddress");
     if (!Init(0x20)) { printf("no video: %s\n", GetError()); return 77; }
     GL_SetAttribute(17, 4); GL_SetAttribute(18, 1); GL_SetAttribute(20, 1); // 4.1 core, as Hytale asks for
@@ -186,6 +186,23 @@ int main(int argc, char **argv)
         }
         if (frames == 45 && GetWindowRelativeMouseMode(window)) { puts("FAIL: the menu did not get the mouse"); return 1; }
 
+        // Last, the page of the data in the menu: copies the log, then clears the terrain, with CLEAR.
+        static int cleared;
+        if (!cleared && now > length * 0.96) {
+            static const int keys[] = {75, 81, 40, 82, 40, 80, 40}; // Page up, Down, Enter; Up, Enter, Left, Enter
+            cleared = 1;
+            for (int i = 0; i < (getenv("CLEAR") ? 14 : 6); i++) {
+                memset(&event, 0, sizeof event);
+                event.type = i % 2 ? 0x301 : 0x300;
+                *(uint32_t *)(event.room + 24) = (uint32_t)keys[i / 2];
+                event.room[36] = i % 2 == 0;
+                PushEvent(&event);
+            }
+            while (PollEvent(&event)) {}
+            const char *copied = GetClipboardText();
+            if (!copied || !strstr(copied, "== horizon.log") || !strstr(copied, " started")) { puts("FAIL: the log was not copied"); return 1; }
+        }
+
         // F9 shows the game alone for a while, then distant terrain is back at once.
         if ((!hidden && now > length * 0.7) || (hidden == 1 && now > length * 0.8)) {
             for (int down = 1; down >= 0; down--) {
@@ -244,7 +261,7 @@ int main(int argc, char **argv)
         glUseProgram(program[1]);
         glBindVertexArray(array[1]);
         glDrawArrays(GL_TRIANGLES, 0, 3);
-        if (hidden && frames % 4 == 0) { // the ground 250 blocks away, where only the near chunks (112) are drawn
+        if (hidden && !cleared && frames % 4 == 0) { // the ground 250 blocks away, where only the near chunks (112) are drawn
             static unsigned char pixel[W * 4];
             glReadPixels(0, H / 2 - 92, W, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
             for (int x = W * 3 / 4; x < W; x++) {
@@ -267,7 +284,7 @@ int main(int argc, char **argv)
             free(all);
         }
         // The game's ground is darker here than the distant one: no edge may show between them.
-        if (hidden == 2 && now > length * 0.9 && frames % 8 == 0) {
+        if (hidden == 2 && !cleared && now > length * 0.9 && frames % 8 == 0) {
             static unsigned char column[H * 4];
             glReadPixels(W / 2, 0, 1, H, GL_RGBA, GL_UNSIGNED_BYTE, column);
             for (int y = 8; y < H && column[y * 4 + 2] < 100; y++) {

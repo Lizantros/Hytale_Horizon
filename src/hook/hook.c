@@ -136,7 +136,12 @@ EXPORT bool SDL_GL_SwapWindow(void *target)
     generator_window(target, width, height, now);
 
     MenuFacts facts = {.shown = generator_shown(), .generated = generator_most(), .reflex = generator_reflex(), .status = generator_status(),
-                       .world = terrain_world(), .hidden = menu_hides(), .cost = hz_cost()};
+                       .world = terrain_world(), .hidden = menu_hides(), .cost = hz_cost(), .here = -1, .all = -1, .visit = hz_visit()};
+    if (menu_measures()) {
+        HzDisk disk = hz_disk();
+        facts.here = disk.here;
+        facts.all = disk.all;
+    }
     static int detail = 100;
     if (terrain_lit()) detail = pace_detail(setting[SET_TERRAIN] ? setting[SET_TARGET] : 0, setting[SET_DETAIL], facts.cost, now);
     terrain_detail(facts.detail = detail);
@@ -156,6 +161,8 @@ EXPORT bool SDL_GL_SwapWindow(void *target)
                  generator_wanted() ? generator_status() : "shown by the game");
         log_health(facts.detail);
     }
+    unsigned clears = menu_clears(); // last, when nothing of this frame needs the terrain any more
+    if (clears) menu_did(ACT_CLEAR, clears == hz_visit() && hz_clear());
     frame++;
     return shown ? true : real(target);
 }

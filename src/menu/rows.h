@@ -7,14 +7,14 @@ typedef const char *Text[2]; // English, French
 #define SAY(text) ((text)[french()])
 static inline int french(void) { return setting[SET_LANGUAGE] == 2; }
 
-enum { CHOICE, SWITCH, FACT };
-enum { FACT_WORLD, FACT_HIDE, FACT_VIEW, FACT_FRAMES, FACT_STATUS };
+enum { CHOICE, SWITCH, FACT, ACTION }; // only the first two have a setting
+enum { FACT_WORLD, FACT_HIDE, FACT_VIEW, FACT_FRAMES, FACT_STATUS, FACT_HERE, FACT_ALL };
 typedef struct {
-    int page, kind, which; // SET_* or FACT_*
+    int page, kind, which; // SET_*, FACT_* or ACT_* of menu.h; the first value of an ACT_* is on its button
     Text name, help;
     Text value[6];
 } Row;
-enum { PAGE_TERRAIN, PAGE_LOOKS, PAGE_SMOOTHNESS, PAGE_INTERFACE, PAGES };
-enum { ROWS_COUNT = 18 };
+enum { PAGE_TERRAIN, PAGE_LOOKS, PAGE_SMOOTHNESS, PAGE_INTERFACE, PAGE_DATA, PAGES };
+enum { ROWS_COUNT = 23 };
 extern const Text pageName[PAGES], pageTitle[PAGES];
 extern const Row rows[ROWS_COUNT];

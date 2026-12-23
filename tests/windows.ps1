@@ -79,7 +79,15 @@ try {
         & .\crowded.exe ..\crowded # its arguments only take letters of the code page
         Check ($LASTEXITCODE -eq 0) 'the game does not wait for the worker'
     }
-    foreach ($way in 'normal', 'gl41') {
+    foreach ($way in 'normal', 'gl41', 'clear') {
+        if ($way -eq 'clear') {
+            Check ([IO.File]::ReadAllBytes($old)[4] -eq $version) 'older terrain is brought up to date'
+            $folders = @(Get-ChildItem .horizon\horizons -Directory -Filter 'solo-Test-default-*')
+            Check ($folders.Count -eq 1) 'terrain has a folder for the world'
+            [void](New-Item -ItemType Directory .horizon\horizons\solo-other)
+            Set-Content .horizon\horizons\solo-other\v0.0.0.bin 'another world'
+        }
+        $env:CLEAR = if ($way -eq 'clear') { '1' } else { $null }
         if ($way -eq 'gl41') { # an empty file of an older version, which the start brings up to date
             $old = Join-Path (Get-ChildItem .horizon\horizons -Directory)[0].FullName 'v1.900.900.bin'
             [IO.File]::WriteAllBytes($old, [byte[]](@(0x56485541, 1, $record, 0) | ForEach-Object { [BitConverter]::GetBytes([int]$_) }))
@@ -101,10 +109,9 @@ try {
         Check ((Get-Content "$Out\$way.log" -Tail 1) -match 'ended, problems: ') "the log has its end, $way"
         Check ((Get-Content "$Out\$way.log" -Raw) -notmatch "$([regex]::Escape($stage))|solo-Test") "no names in the log, $way"
     }
-    $env:HORIZON_GL41 = $null
-    Check ([IO.File]::ReadAllBytes($old)[4] -eq $version) 'older terrain is brought up to date'
-    $folders = @(Get-ChildItem .horizon\horizons -Directory -Filter 'solo-Test-default-*')
-    Check ($folders.Count -eq 1) 'terrain has a folder for the world'
+    $env:HORIZON_GL41 = $env:CLEAR = $null
+    Check (-not (Test-Path -LiteralPath $old)) 'the terrain is cleared from the menu'
+    Check (Test-Path .horizon\horizons\solo-other\v0.0.0.bin) 'other worlds are not'
 } finally { Pop-Location }
 
 # An update of the game puts a new SDL3.dll there.

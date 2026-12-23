@@ -1,8 +1,10 @@
 // See rows.h.
 #include "menu/rows.h"
+#include "menu/menu.h"
 
-const Text pageName[PAGES] = {{"Horizon", "Horizon"}, {"Looks", "Aspect"}, {"Smoothness", "Fluidité"}, {"Interface", "Interface"}};
-const Text pageTitle[PAGES] = {{"Distant terrain", "Terrain lointain"}, {"Distant looks", "Aspect du lointain"}, {"Smooth motion", "Fluidité"}, {"Interface", "Interface"}};
+const Text pageName[PAGES] = {{"Horizon", "Horizon"}, {"Looks", "Aspect"}, {"Smoothness", "Fluidité"}, {"Interface", "Interface"}, {"Data", "Données"}};
+const Text pageTitle[PAGES] = {{"Distant terrain", "Terrain lointain"}, {"Distant looks", "Aspect du lointain"}, {"Smooth motion", "Fluidité"}, {"Interface", "Interface"},
+                               {"Data on this computer", "Données sur cet ordinateur"}};
 const Row rows[ROWS_COUNT] = {
     {PAGE_TERRAIN, CHOICE, SET_TERRAIN, {"Distant terrain", "Terrain lointain"},
      {"Shows the terrain you have already seen beyond the game's view distance. Kept: saved on disk, apart for each world, "
@@ -69,4 +71,19 @@ const Row rows[ROWS_COUNT] = {
     {PAGE_INTERFACE, CHOICE, SET_LANGUAGE, {"Language", "Langue"},
      {"The language of this menu.", "La langue de ce menu."},
      {SAME("English"), SAME("Français")}},
+    {PAGE_DATA, FACT, FACT_WORLD, {"World", "Monde"}, SAME(""), {SAME("")}},
+    {PAGE_DATA, FACT, FACT_HERE, {"Terrain of this world", "Terrain de ce monde"}, SAME(""), {SAME("")}},
+    {PAGE_DATA, FACT, FACT_ALL, {"Terrain of all worlds", "Terrain de tous les mondes"}, SAME(""), {SAME("")}},
+    {PAGE_DATA, ACTION, ACT_CLEAR, {"Clear this world", "Effacer ce monde"},
+     {"Deletes the distant terrain recorded in this world, to free disk space or to start again. Asks first. Your Hytale save "
+      "and the other worlds are not touched.",
+      "Supprime le terrain lointain enregistré dans ce monde, pour libérer de la place ou repartir de zéro. Demande confirmation. "
+      "Votre sauvegarde Hytale et les autres mondes ne sont pas touchés."},
+     {{"Clear", "Effacer"}}},
+    {PAGE_DATA, ACTION, ACT_COPY, {"Copy the log", "Copier le journal"},
+     {"Puts Horizon's log on the clipboard, to paste into a message or a bug report. It leaves out your name, your folders, and "
+      "the names of worlds and servers.",
+      "Met le journal d'Horizon dans le presse-papiers, à coller dans un message ou un rapport de bug. Il ne contient ni votre nom, "
+      "ni vos dossiers, ni les noms des mondes et des serveurs."},
+     {{"Copy", "Copier"}}},
 };

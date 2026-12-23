@@ -54,4 +54,11 @@ typedef struct {
 } HzHealth;
 HzHealth hz_health(void);
 float hz_cost(void); // milliseconds of the graphics card for each picture, negative when it is not known
+// Room on the disk in bytes, negative while it is not known. Counts in the background as long as it is asked for.
+typedef struct {
+    long long here, all; // of the open world; of all worlds
+} HzDisk;
+HzDisk hz_disk(void);
+unsigned hz_visit(void); // tells one stay in a world from the next; 0 while no world is open
+int hz_clear(void);      // deletes the terrain of the open world, which then starts anew; 0 when none is open
 void hz_leave(void); // the game ends: waits until the terrain is saved

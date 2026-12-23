@@ -1,5 +1,6 @@
 #include "dirent.h"
 #include "dlfcn.h"
+#include "sys/stat.h"
 #include "pthread.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -33,6 +34,15 @@ int port_mkdir(const char *path, int mode) { Wide w; (void)mode; return _wmkdir(
 int port_rmdir(const char *path) { Wide w; return _wrmdir(wide(path, &w)); }
 int port_unlink(const char *path) { Wide w; return _wunlink(wide(path, &w)); }
 int port_exists(const char *path) { Wide w; return GetFileAttributesW(wide(path, &w)) != INVALID_FILE_ATTRIBUTES; }
+
+int port_stat(const char *path, struct port_stat *info)
+{
+    Wide w;
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    if (!GetFileAttributesExW(wide(path, &w), GetFileExInfoStandard, &data)) return -1;
+    info->st_size = (long long)data.nFileSizeHigh << 32 | data.nFileSizeLow;
+    return 0;
+}
 
 int port_rename(const char *from, const char *to)
 {

@@ -1,7 +1,9 @@
 // Mouse and keyboard: while the menu is open they are its own, and the game sees neither.
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
+#include "core/log.h"
 #include "hook/sdl.h"
 #include "menu/menu.h"
 
@@ -44,6 +46,18 @@ static void settle_input(void)
     refresh_keys();
 }
 
+// On the thread of the events, the only one from which the clipboard may be used.
+static void copy_log(void)
+{
+    static bool (*set)(const char *);
+    if (!set) set = (bool (*)(const char *))sdl_function("SDL_SetClipboardText");
+    char *text = log_copy();
+    int well = text && set && set(text);
+    free(text);
+    if (!well) log_line(PROBLEM "the log cannot be copied");
+    menu_did(ACT_COPY, well);
+}
+
 EXPORT bool SDL_PollEvent(void *event)
 {
     SDL(bool, "SDL_PollEvent", void *);
@@ -51,6 +65,7 @@ EXPORT bool SDL_PollEvent(void *event)
     bool got;
     while ((got = real(event)) && menu_event(event)) settle_input();
     settle_input();
+    if (menu_copies()) copy_log();
     return got;
 }
 

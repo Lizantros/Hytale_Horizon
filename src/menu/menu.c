@@ -32,6 +32,11 @@ MenuPicture menu_draw(int width, int height, const MenuFacts *facts, double now)
         menu.dirty = 1;
         menu_settle();
     }
+    if (menu.visit != facts->visit) { // the question was about another world
+        menu.visit = facts->visit;
+        menu.asking = 0;
+        menu.dirty = 1;
+    }
     int changed = show && (menu.dirty || show != showing || now - drawn > 0.5);
     showing = show;
     if (changed) {
