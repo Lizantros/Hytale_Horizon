@@ -14,9 +14,18 @@ void hz_mesh(int frame, int kind, const float *scene, const float *model, unsign
 typedef struct {
     int detail; // how far each level of detail reaches, 100 for the usual
     int smooth; // levels of detail melt into each other
+    int shadows; // of hills, see hz_shade
 } HzLooks;
 void hz_looks(const HzLooks *looks);
 void hz_water(const float tint[3]); // what the game now gives to water without a color of its own
+// Where the sun does not get. `texture` is a buffer of 1,024 rows of 1,024 floats, one for each 8 blocks from
+// x and z on: the height up to which it is dark there. Rows are of x, or of z when `turned`.
+typedef struct {
+    unsigned texture;
+    float x, z, strength; // strength 0: there is none
+    int turned;
+} HzShade;
+HzShade hz_shade(void); // for the last picture
 unsigned hz_render(int frame, const float *scene, int depthUnit, int nearRadius, int farRadius);
 int hz_compare(unsigned target, int frame, const float *scene, int w, int h, int nearRadius, int farRadius);
 const float *hz_reach(void);

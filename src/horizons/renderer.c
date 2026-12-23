@@ -7,6 +7,7 @@
 #include "horizons/pool.h"
 #include "horizons/recorder.h"
 #include "horizons/renderer.h"
+#include "horizons/shade.h"
 #include "horizons/timer.h"
 #include "horizons/view.h"
 #include "horizons/visit.h"
@@ -200,6 +201,7 @@ unsigned hz_render(int frame, const float *scene, int depthUnit, int nearRadius,
     native_update_edge((float)nearRadius);
     view_choose(scene, h, nearRadius, farRadius, &renderer.looks, compare_active(frame));
     hw_focus(scene[132], scene[134], nearRadius, farRadius, view.base);
+    shade_update(scene, renderer.looks.shadows);
     timer_begin();
     renderer_draw(scene, depthUnit);
     timer_end();

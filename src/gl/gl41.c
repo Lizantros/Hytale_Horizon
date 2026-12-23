@@ -207,7 +207,10 @@ static void APIENTRY e_glBindTextureUnit(GLuint index, GLuint texture)
 
 // ---- Textures and framebuffers
 
-static GLenum binding(GLenum target) { return target == GL_TEXTURE_2D ? GL_TEXTURE_BINDING_2D : GL_TEXTURE_BINDING_2D_ARRAY; }
+static GLenum binding(GLenum target)
+{
+    return target == GL_TEXTURE_2D ? GL_TEXTURE_BINDING_2D : target == GL_TEXTURE_BUFFER ? GL_TEXTURE_BINDING_BUFFER : GL_TEXTURE_BINDING_2D_ARRAY;
+}
 static GLenum target_of(GLuint texture)
 {
     for (int i = 0; i < 8; i++)
@@ -229,6 +232,13 @@ static void APIENTRY e_glCreateTextures(GLenum target, GLsizei count, GLuint *na
         remember(names[i], target);
     }
     r_glBindTexture(target, (GLuint)before);
+}
+static void APIENTRY e_glTextureBuffer(GLuint texture, GLenum format, GLuint buffer)
+{
+    GLint before = integer(GL_TEXTURE_BINDING_BUFFER);
+    r_glBindTexture(GL_TEXTURE_BUFFER, texture);
+    r_glTexBuffer(GL_TEXTURE_BUFFER, format, buffer);
+    r_glBindTexture(GL_TEXTURE_BUFFER, (GLuint)before);
 }
 static void APIENTRY e_glDeleteTextures(GLsizei count, const GLuint *names)
 {
@@ -558,7 +568,7 @@ GlProc gl41_proc(const char *name)
     static const struct { const char *name; GlProc function; } stands[] = {
         E(glCreateBuffers), E(glNamedBufferStorage), E(glNamedBufferSubData), E(glClearNamedBufferData), E(glGetNamedBufferParameteriv), E(glCopyNamedBufferSubData),
         E(glMapNamedBufferRange), E(glDeleteBuffers), E(glBindBuffer), E(glBindBufferBase), E(glBindBufferRange), E(glGetIntegerv),
-        E(glGetIntegeri_v), E(glGetInteger64i_v), E(glBindTextureUnit), E(glCreateTextures), E(glDeleteTextures), E(glTextureStorage2D),
+        E(glGetIntegeri_v), E(glGetInteger64i_v), E(glBindTextureUnit), E(glCreateTextures), E(glDeleteTextures), E(glTextureBuffer), E(glTextureStorage2D),
         E(glGetTextureLevelParameteriv), E(glGetTextureSubImage), E(glNamedFramebufferTexture), E(glCheckNamedFramebufferStatus),
         E(glBlitNamedFramebuffer), E(glEnableVertexArrayAttrib), E(glVertexArrayVertexBuffer), E(glVertexArrayAttribIFormat),
         E(glVertexArrayAttribBinding), E(glVertexArrayBindingDivisor), E(glMultiDrawElementsIndirect), E(glVertexArrayElementBuffer), E(glMemoryBarrier), E(glShaderSource),

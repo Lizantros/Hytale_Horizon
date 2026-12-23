@@ -42,6 +42,10 @@ const Row rows[ROWS_COUNT] = {
       "there again.",
       "Les lampes et les torches éclairent les lieux au loin la nuit. Les lieux vus avant cette version les montrent une fois "
       "que vous y êtes retourné."}, {SAME("")}},
+    {PAGE_LOOKS, SWITCH, SET_SHADOWS, {"Distant shadows", "Ombres au loin"},
+     {"Mountains and hills cast shadows on the distant land, longer in the morning and in the evening. Costs very little.",
+      "Les montagnes et les collines projettent leur ombre sur le terrain lointain, plus longue le matin et le soir. Coûte très peu."},
+     {SAME("")}},
     {PAGE_SMOOTHNESS, CHOICE, SET_FRAMEGEN, {"Frame generation", "Génération d'images"},
      {"NVIDIA DLSS draws pictures between those of the game. Motion looks smoother, but the game does not react faster. "
       "Needs a GeForce RTX 40 or newer, 3x and more an RTX 50.",

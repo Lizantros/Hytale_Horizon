@@ -1,7 +1,7 @@
 // The choices of the player, kept in .horizon/settings.txt.
 #pragma once
 
-enum { SET_TERRAIN, SET_DISTANCE, SET_DETAIL, SET_FRAMEGEN, SET_REFLEX, SET_COUNTER, SET_KEY, SET_LANGUAGE, SET_SMOOTH, SET_WATER, SET_TARGET, SET_LIGHTS, SETTINGS };
+enum { SET_TERRAIN, SET_DISTANCE, SET_DETAIL, SET_FRAMEGEN, SET_REFLEX, SET_COUNTER, SET_KEY, SET_LANGUAGE, SET_SMOOTH, SET_WATER, SET_TARGET, SET_LIGHTS, SET_SHADOWS, SETTINGS };
 typedef struct {
     const char *name;
     int standard, count, value[6];

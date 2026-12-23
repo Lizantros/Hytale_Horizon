@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# How distant terrain is lit, without a window, and the automatic detail. Argument: a file for a picture of it.
+# How distant terrain is lit, without a window, and the automatic detail. Arguments: files for pictures of it, without a shadow and with one.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 stage=$(mktemp -d)

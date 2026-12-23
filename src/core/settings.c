@@ -18,8 +18,9 @@ const Setting settingInfo[SETTINGS] = {
     [SET_WATER] = {"water_reflections", 1, 2, {0, 1}},
     [SET_TARGET] = {"fps_target", 0, 6, {0, 30, 60, 90, 120, 144}}, // of the game; 0: the detail stays as chosen
     [SET_LIGHTS] = {"distant_lights", 1, 2, {0, 1}},
+    [SET_SHADOWS] = {"distant_shadows", 1, 2, {0, 1}},
 };
-int setting[SETTINGS] = {2, 2048, 100, 0, 0, 0, 74, 1, 1, 1, 0, 1};
+int setting[SETTINGS] = {2, 2048, 100, 0, 0, 0, 74, 1, 1, 1, 0, 1, 1};
 
 static int allowed(const Setting *info, int value)
 {

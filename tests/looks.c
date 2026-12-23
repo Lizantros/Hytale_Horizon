@@ -1,5 +1,5 @@
 // How distant terrain is lit: the lines added to a stand-in for the game's lighting, on a made-up lake
-// with a shore. Usage: looks <game.glsl> [picture.ppm]
+// with a shore. Usage: looks <game.glsl> [picture.ppm] [another with a shadow]
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -16,7 +16,7 @@ enum { W = 960, H = 540, SCENE = 256, SHORE = W / 4, LAMP = W / 8, UP = 127 | 12
     X(PFNGLCREATEPROGRAMPROC, glCreateProgram) X(PFNGLATTACHSHADERPROC, glAttachShader) X(PFNGLLINKPROGRAMPROC, glLinkProgram)      \
     X(PFNGLGETPROGRAMIVPROC, glGetProgramiv) X(PFNGLGETPROGRAMINFOLOGPROC, glGetProgramInfoLog) X(PFNGLUSEPROGRAMPROC, glUseProgram) \
     X(PFNGLGETSHADERINFOLOGPROC, glGetShaderInfoLog) X(PFNGLGETUNIFORMLOCATIONPROC, glGetUniformLocation) X(PFNGLUNIFORM1IPROC, glUniform1i) \
-    X(PFNGLUNIFORM2FPROC, glUniform2f) X(PFNGLUNIFORM1FVPROC, glUniform1fv) X(PFNGLGENBUFFERSPROC, glGenBuffers)                    \
+    X(PFNGLUNIFORM2FPROC, glUniform2f) X(PFNGLUNIFORM4FPROC, glUniform4f) X(PFNGLTEXBUFFERPROC, glTexBuffer) X(PFNGLBINDBUFFERPROC, glBindBuffer) X(PFNGLUNIFORM1FVPROC, glUniform1fv) X(PFNGLGENBUFFERSPROC, glGenBuffers)                    \
     X(PFNGLBINDBUFFERBASEPROC, glBindBufferBase) X(PFNGLBUFFERDATAPROC, glBufferData) X(PFNGLGENVERTEXARRAYSPROC, glGenVertexArrays) \
     X(PFNGLBINDVERTEXARRAYPROC, glBindVertexArray) X(PFNGLGENTEXTURESPROC, glGenTextures) X(PFNGLBINDTEXTUREPROC, glBindTexture)    \
     X(PFNGLACTIVETEXTUREPROC, glActiveTexture) X(PFNGLTEXIMAGE2DPROC, glTexImage2D) X(PFNGLTEXPARAMETERIPROC, glTexParameteri)     \
@@ -26,7 +26,7 @@ enum { W = 960, H = 540, SCENE = 256, SHORE = W / 4, LAMP = W / 8, UP = 127 | 12
 ALL(GL)
 
 typedef float Picture[H][W][4];
-static Picture surface, plain, waves, later, dark;
+static Picture surface, plain, waves, later, dark, shaded;
 static float scene[SCENE];
 static GLuint program;
 
@@ -161,10 +161,40 @@ int main(int argc, char **argv)
     glUniform1i(glGetUniformLocation(program, "uHookHorizon"), 3);
     glUniform1i(glGetUniformLocation(program, "uHookHorizonValid"), 1);
 
+    // A shadow over the farther land, up to the height of the camera.
+    static float shade[1024][1024];
+    for (int row = 0; row < 1024; row++) // of z, from -4096 on
+        for (int x = 0; x < 1024; x++)
+            shade[row][x] = row < 512 - 200 / 8 ? 100 : -1e6f;
+    GLuint store, view;
+    glGenBuffers(1, &store);
+    glBindBuffer(GL_TEXTURE_BUFFER, store);
+    glBufferData(GL_TEXTURE_BUFFER, sizeof shade, shade, GL_STATIC_DRAW);
+    glGenTextures(1, &view);
+    glActiveTexture(GL_TEXTURE5);
+    glBindTexture(GL_TEXTURE_BUFFER, view);
+    glTexBuffer(GL_TEXTURE_BUFFER, GL_R32F, store);
+    glUniform1i(glGetUniformLocation(program, "uHookHorizonShade"), 5);
+
     light(-1, 1, plain);
     light(100, 1, waves);
     light(101, 1, later);
     light(100, 0, dark);
+    glUniform4f(glGetUniformLocation(program, "uHookHorizonShadeAt"), -4096, -4096, 0, 1);
+    light(100, 1, shaded);
+    int behind = 0;
+    for (int y = 0; y < H; y++)
+        for (int x = LAMP; x < SHORE; x++) {
+            float share = waves[y][x][0] > 0 ? shaded[y][x][0] / waves[y][x][0] : 1;
+            float z = surface[y][x][3];
+            if (!(z > 0) || fabsf(z - 200) < 16)
+                continue; // the sky, and the edge
+            behind += z > 200;
+            assert(z > 200 && z < 4000 ? share > 0.3f && share < 0.8f : share > (z > 3500 ? 0.3f : 0.999f));
+        }
+    assert(behind > 1000);
+    if (argc > 3)
+        save(argv[3], shaded);
     if (argc > 2)
         save(argv[2], waves);
 

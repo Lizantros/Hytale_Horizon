@@ -9,6 +9,7 @@
 #include "../src/horizons/atlas.c"
 #include "../src/horizons/compare.c"
 #include "../src/horizons/recorder.c"
+#include "../src/horizons/shade.c"
 
 enum { W = 161, H = 97, TILES = 40, MESHES = 4 };
 static PFNGLGETERRORPROC error;
@@ -591,6 +592,45 @@ int main(int argc, char **argv)
         printf("visit %d of dimension %d: folder %s of %d\n", v + 1, visits[v].folder, used + 1, folders);
         assert(atoi(used + 1) == visits[v].folder && folders == (v < 1 ? 1 : v < 4 ? 2 : 3));
     }
+
+    // A long wall between the sun and the plain: behind it, it is dark up to a height that falls with
+    // the distance, and in front of it is no shadow. The same with everything turned by a quarter.
+    ground(0, 8, 32);
+    for (int turned = 0; turned < 2; turned++) {
+        here = (HpPlace){.known = 1, .ready = 1, .visit = 60 + (unsigned)turned, .name = "solo-wall-z"};
+        here.name[10] = turned ? 'x' : 'z';
+        hz_place(&here);
+        const float low[3] = {0.05f, 0.3f, -0.95f};
+        scene[168] = low[turned ? 2 : 0], scene[169] = low[1], scene[170] = low[turned ? 0 : 2];
+        hz_looks(&(HzLooks){.detail = 100, .shadows = 1});
+        for (int i = 0; i < 600; i++) {
+            for (int along = -16; along < 16; along++)
+                for (int across = -16; across < 16; across++) {
+                    int x = turned ? along : across, z = turned ? across : along, wall = along == -5 || along == -6;
+                    chunk(0, x, wall ? 5 : 1, z, 0);
+                }
+            render();
+            usleep(1000);
+        }
+        settle();
+        for (int i = 0; i < 300; i++) // the next one has seen it all
+            render();
+        HzShade cast = hz_shade();
+        assert(cast.texture == shade.texture[0] && cast.strength == 1 && cast.turned == turned && !error());
+        static float dark[CELLS][CELLS];
+        gl.BindBuffer(GL_ARRAY_BUFFER, shade.buffer[0]);
+        ((PFNGLGETBUFFERSUBDATAPROC)proc("glGetBufferSubData"))(GL_ARRAY_BUFFER, 0, sizeof dark, dark);
+        int column = (int)(0 - (turned ? cast.z : cast.x)) / CELL;
+        float origin = turned ? cast.x : cast.z, wall = 5 * 32 + 9, plain = 32 + 9;
+        float close = dark[(int)(-64 - origin) / CELL][column], far = dark[(int)(128 - origin) / CELL][column];
+        float beyond = dark[(int)(400 - origin) / CELL][column], front = dark[(int)(-300 - origin) / CELL][column];
+        printf("behind a wall up to %.0f it is dark up to %.0f, then %.0f, %.0f and in front %.0f\n", wall, close, far, beyond, front);
+        assert(close < wall && close > wall - 40 && close - far > 50 && close - far < 70 && far > plain + 14 && beyond < plain && front < plain);
+    }
+    scene[169] = -0.3f; // night
+    render();
+    assert(hz_shade().strength == 0);
+    hz_looks(&(HzLooks){.detail = 100});
 
     // A lake: where the game draws its own water, this one still hides the sky behind it.
     here = (HpPlace){.known = 1, .ready = 1, .visit = 50, .name = "solo-lake"};

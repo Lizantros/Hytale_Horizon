@@ -10,6 +10,7 @@
 #include "horizons/pool.h"
 #include "horizons/reach.h"
 #include "horizons/recorder.h"
+#include "horizons/shade.h"
 #include "horizons/visit.h"
 
 static HpPlace place;
@@ -82,6 +83,7 @@ void visit_continue(void)
     native_reset();
     reach_reset();
     compare_forget();
+    shade_forget();
     hz.rendered = -1;
     hz.started = 0;
     if (!hz.mode || hz.away)

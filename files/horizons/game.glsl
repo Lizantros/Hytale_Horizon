@@ -3,6 +3,8 @@ uniform sampler2D uHookHorizon;
 uniform int uHookHorizonValid;
 uniform float uHookHorizonReach[32];
 uniform vec2 uHookHorizonLooks; // seconds of the waves on distant water, negative for water without any; light of the lamps
+uniform samplerBuffer uHookHorizonShade; // see src/horizons/horizons.h
+uniform vec4 uHookHorizonShadeAt; // origin x and z, 1 when turned, strength
 
 #ifndef HORIZON_VERTEX
 bool horizonCovers()
@@ -76,7 +78,7 @@ vec2 horizonBumps(vec2 p)
     return 6.0 * f * (1.0 - f) * (height.yz - height.x + (height.x - height.y - height.z + height.w) * s.yx) * 0.67;
 }
 // Distant water reflects the sky, the more the flatter one looks at it, and the sun on its waves.
-vec3 horizonReflect(vec3 color, vec3 ray, float sky)
+vec3 horizonReflect(vec3 color, vec3 ray, float sky, float lit)
 {
     vec3 way = normalize(ray);
     float height = max(-way.y, 0.02);
@@ -102,7 +104,7 @@ vec3 horizonReflect(vec3 color, vec3 ray, float sky)
     vec2 off = between.xz / max(between.y, 0.05) + slope;
     float sun = exp(-dot(off, off) / blur) / (12.6 * blur * height) * (0.02 + 0.98 * pow(1.0 - clamp(dot(between, -way), 0.0, 1.0), 5.0));
     sun = sun / (2.0 + sun) * smoothstep(0.0, 0.1, SunPositionWS.y); // never a plain white
-    return mix(color, above, mirror * sky) + SunLightColor.rgb * SunLightColor.a * sun * sky;
+    return mix(color, above, mirror * sky) + SunLightColor.rgb * SunLightColor.a * sun * sky * lit;
 }
 vec3 horizonNormal(uint info)
 {
@@ -123,6 +125,24 @@ vec3 horizonLamps(uint info)
     vec3 level = vec3((info >> 8) & 7u, (info >> 11) & 7u, (info >> 14) & 3u) / vec3(7.0, 7.0, 3.0);
     return 2.0 * level * level * uHookHorizonLooks.y;
 }
+// How much of the sun gets there, past the hills around.
+float horizonSun(vec3 ray)
+{
+    if (uHookHorizonShadeAt.w <= 0.0) return 1.0;
+    vec3 place = CameraPosition + ray;
+    vec2 at = (place.xz - uHookHorizonShadeAt.xy) / 8.0 - 0.5;
+    if (uHookHorizonShadeAt.z != 0.0) at = at.yx;
+    float inside = clamp((510.0 - max(abs(at.x - 511.5), abs(at.y - 511.5))) / 48.0, 0.0, 1.0);
+    if (inside <= 0.0) return 1.0;
+    ivec2 cell = ivec2(floor(at));
+    int first = cell.y * 1024 + cell.x;
+    vec2 low = vec2(texelFetch(uHookHorizonShade, first).r, texelFetch(uHookHorizonShade, first + 1).r);
+    vec2 high = vec2(texelFetch(uHookHorizonShade, first + 1024).r, texelFetch(uHookHorizonShade, first + 1025).r);
+    vec2 part = fract(at), dark = mix(low, high, part.y);
+    // Ground that is only a little uneven stays bright.
+    float lit = smoothstep(-14.0, -4.0, place.y - mix(dark.x, dark.y, part.x));
+    return 1.0 - 0.5 * (1.0 - lit) * inside * uHookHorizonShadeAt.w;
+}
 // See horizons/voxel.frag for the format, and the game's MapChunkVS.glsl for the light.
 void horizonShade(vec2 uv, out vec4 result, out vec3 ray)
 {
@@ -134,12 +154,13 @@ void horizonShade(vec2 uv, out vec4 result, out vec3 ray)
     vec4 point = InvViewProjectionMatrix * vec4(uv * 2.0 - 1.0, 0.5, 1.0);
     ray = point.xyz / point.w;
     ray *= surface.a / max(dot(ray, normalize(CameraDirection.xyz)), 0.0001);
-    vec3 light = max(SunLightColor.rgb * SunLightColor.a * sky, horizonLamps(info)) * (0.6 + max(0.4 * clamp(normal.y, 0.0, 1.0), 0.2 * abs(normal.z)));
+    float sun = horizonSun(ray);
+    vec3 light = max(SunLightColor.rgb * SunLightColor.a * sky * sun, horizonLamps(info)) * (0.6 + max(0.4 * clamp(normal.y, 0.0, 1.0), 0.2 * abs(normal.z)));
 #ifdef HORIZON_HAS_AMBIENT
     light += computeSkyAmbient(normal, SunPositionWS, AmbientBackColor, AmbientFrontColor, AmbientIntensity, sky);
 #endif
     result.rgb = albedo * light;
-    if (uHookHorizonLooks.x >= 0.0 && (info & 65536u) != 0u && ray.y < 0.0) result.rgb = horizonReflect(result.rgb, ray, sky);
+    if (uHookHorizonLooks.x >= 0.0 && (info & 65536u) != 0u && ray.y < 0.0) result.rgb = horizonReflect(result.rgb, ray, sky, sun);
 #ifdef HORIZON_HAS_FOG
     vec4 fog = computeFog(ray, CameraPosition, SunPositionWS, FogTopColor.rgb, FogFrontColor.rgb, FogBackColor.rgb,
                           horizonFog(ray), horizonMood(ray), FogHeightDensityAtViewer, uFogNoiseTexture, SceneBrightness.r);

@@ -38,7 +38,7 @@ static void follow_world(void)
     const HpPlace *place = hp_poll();
     if (strcmp(worldName, place->ready ? place->name : "")) snprintf(worldName, sizeof worldName, "%s", place->ready ? place->name : "");
     hz_select(setting[SET_TERRAIN]);
-    hz_looks(&(HzLooks){.detail = detail, .smooth = setting[SET_SMOOTH]});
+    hz_looks(&(HzLooks){.detail = detail, .smooth = setting[SET_SMOOTH], .shadows = setting[SET_SHADOWS]});
     hz_place(place);
 }
 
@@ -117,6 +117,12 @@ static void before_draw(GLsizei count, GLenum type, const void *indices, int ele
         r_glActiveTexture(GL_TEXTURE0 + HORIZON_UNIT);
         r_glBindTexture(GL_TEXTURE_2D, horizonImage);
         r_glBindSampler(HORIZON_UNIT, 0);
+        if (p->shadeAt >= 0) {
+            HzShade shade = hz_shade();
+            r_glProgramUniform4f(programs_current_id(), p->shadeAt, shade.x, shade.z, (float)shade.turned, shade.strength);
+            r_glActiveTexture(GL_TEXTURE0 + SHADE_UNIT);
+            if (shade.strength > 0) r_glBindTexture(GL_TEXTURE_BUFFER, shade.texture);
+        }
         r_glActiveTexture((GLenum)unit);
     }
 }
