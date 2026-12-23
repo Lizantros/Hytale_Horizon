@@ -262,7 +262,7 @@ int main(void)
     assert(!hc_grow(&up, near)); // nothing is known yet
     int learned = 0;
     for (int i = 0; i < 8; i++)
-        learned += hc_learn(&oak) + hc_learn(&dead);
+        learned = hc_learn(&oak), learned = hc_learn(&dead);
     assert(learned == 2 && hc_grow(&up, near));
     printf("crowns: %d leaves for %d, %d below them\n", leaves_of(&up, 7, 14), leaves_of(&oak, 7, 14), leaves_of(&up, 1, 6));
     assert(up.total - up.count[HV_LEAF] == bare.total && leaves_of(&up, 1, 6) == 0);
@@ -274,7 +274,7 @@ int main(void)
     assert(!hc_grow(&up, near));
     // They stand 4 blocks from the chunks to the east, south and below, and further from all others.
     const int beside = 1 << 13 | 1 << 14 | 1 << 22 | 1 << 23;
-    assert(hc_reaches(&bare) == (beside | beside >> 3));
+    assert(hc_reaches(&bare, 0) == (beside | beside >> 3) && !hc_reaches(&bare, 2) && !hc_reaches(&dead, 0) && !hc_reaches(&other, 0));
     hv_free(&oak), hv_free(&bare), hv_free(&dead), hv_free(&other);
     puts("PASS: voxels");
 }
