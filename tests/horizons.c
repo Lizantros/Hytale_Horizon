@@ -635,8 +635,14 @@ int main(int argc, char **argv)
     for (HwNode *n = hw_nodes(0); n; n = n->next)
         if (n->x == 0 && n->y == 1 && n->z == -9)
             edited = n;
-    printf("edited chunk: %d surfels, height %d\n", edited ? edited->data.total : -1, edited && edited->data.total ? hv_y(edited->data.surfels) : -1);
-    assert(edited && edited->data.total == 16 * 32 && hv_y(edited->data.surfels) == 3);
+    int real = 0, elsewhere = 0; // the other half may be filled with a guess by now
+    for (int i = 0; edited && i < edited->data.total; i++)
+        if (!hv_guessed(&edited->data.surfels[i])) {
+            real++;
+            elsewhere += hv_y(&edited->data.surfels[i]) != 3;
+        }
+    printf("edited chunk: %d surfels, %d not at height 3\n", real, elsewhere);
+    assert(real == 16 * 32 && !elsewhere);
     hw_unlock();
 
     // The Ctrl+F9 view: the frame on the left, the cache alone on the right although nearer
