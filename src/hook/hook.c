@@ -14,8 +14,10 @@
 #include "hook/frame.h"
 #include "hook/generator.h"
 #include "hook/overlay.h"
+#include "hook/pace.h"
 #include "hook/programs.h"
 #include "hook/terrain.h"
+#include "hook/watch.h"
 #include "horizons/horizons.h"
 #include "menu/menu.h"
 
@@ -105,14 +107,16 @@ static void log_changes(void *target, int width, int height)
     wasFocused = focused;
 }
 
-static void log_health(void)
+static void log_health(int detail)
 {
     HzHealth h = hz_health();
     int dropped = terrain_dropped();
     if (h.pictures)
         log_line("terrain: %.1f ms of the game's time for each frame, %.1f at most; %d of %d frames with earlier nodes, %d in a row; "
-                 "missing %d times; fog from %.0f to %.0f",
-                 h.spent * 1000 / h.pictures, h.spentMost * 1000, h.kept, h.pictures, h.keptMost, dropped, h.reachLeast, h.reachMost);
+                 "missing %d times; %d chunks known; detail %d",
+                 h.spent * 1000 / h.pictures, h.spentMost * 1000, h.kept, h.pictures, h.keptMost, dropped, h.known, detail);
+    if (h.timed)
+        log_line("terrain: %.2f ms of the graphics card for each frame, %.2f at most", h.card / h.timed, h.cardMost);
     if (h.pictures)
         log_line("terrain on the card: %d of %d MB, no room in %d frames; saved %d files, %d MB, %.0f ms at most for one", h.used, h.room,
                  h.crowded, h.files, h.written, h.fileMost * 1000);
@@ -126,32 +130,70 @@ EXPORT bool SDL_GL_SwapWindow(void *target)
     if (!gl_ready()) return real(target);
     static int started;
     if (!started++) log_start();
+    static double told;
     int width = 0, height = 0;
     double now = seconds();
     window_size(target, &width, &height);
     log_changes(target, width, height);
+    if (!setting[SET_HOOK]) { // the game as it is, but watched
+        watch_game(width, height);
+        watch_final(width, height);
+        double handed = seconds();
+        bool ok = real(target);
+        watch_swapped(target, ok, now, handed, seconds(), 0, 0, 0);
+        if (now - told > 5) told = now, watch_report();
+        frame++;
+        return ok;
+    }
+    int scene = terrain_lit();
+    watch_game(width, height);
+    watch_state_before();
     generator_window(target, width, height, now);
 
     MenuFacts facts = {.shown = generator_shown(), .generated = generator_most(), .reflex = generator_reflex(), .status = generator_status(),
-                       .world = terrain_world(), .hidden = menu_hides()};
+                       .world = terrain_world(), .hidden = menu_hides(), .cost = hz_cost(), .here = -1, .all = -1, .visit = hz_visit()};
+    if (menu_measures()) {
+        HzDisk disk = hz_disk();
+        facts.here = disk.here;
+        facts.all = disk.all;
+    }
+    static int detail = 100;
+    if (terrain_lit()) detail = pace_detail(setting[SET_TERRAIN] ? setting[SET_TARGET] : 0, setting[SET_DETAIL], facts.cost, now);
+    terrain_detail(facts.detail = detail);
     measure(&facts, now);
     if (terrain_lit()) generator_scene_ends();
     int compares = terrain_compare(width, height);
-    if (width > 0 && height > 0) {
+    int menu = 0;
+    if (width > 0 && height > 0 && setting[SET_OVERLAY]) {
         MenuPicture picture = menu_draw(width, height, &facts, now);
+        menu = picture.pixels != NULL;
         overlay_show(&picture, width, height);
     }
+    watch_state_after();
+    watch_final(width, height);
     // The view of the recorded terrain covers the game: nothing to generate pictures between.
     int shown = generator_present(terrain_lit(), !compares);
-    static double told;
     if (now - told > 5) {
         told = now;
         log_line("%.0f fps, slowest hundredth %.0f, %d shown for each, %s", facts.fps, facts.low, generator_shown(),
                  generator_wanted() ? generator_status() : "shown by the game");
-        log_health();
+        log_health(facts.detail);
+        watch_report();
     }
+    unsigned clears = menu_clears(); // last, when nothing of this frame needs the terrain any more
+    if (clears) menu_did(ACT_CLEAR, clears == hz_visit() && hz_clear());
+    double handed = seconds();
+    bool ok = shown ? true : real(target);
+    watch_swapped(target, ok, now, handed, seconds(), scene, terrain_drawn(), menu);
     frame++;
-    return shown ? true : real(target);
+    return ok;
+}
+
+EXPORT bool SDL_GL_SetAttribute(int attribute, int value)
+{
+    SDL(bool, "SDL_GL_SetAttribute", int, int);
+    watch_asked(attribute, value);
+    return real(attribute, value);
 }
 
 EXPORT bool SDL_GL_SetSwapInterval(int interval)
@@ -173,7 +215,7 @@ EXPORT Proc SDL_GL_GetProcAddress(const char *name)
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     pthread_once(&once, settings_load);
     Proc found = gl_function(name), ours = NULL;
-    if (found && !strncmp(name, "gl", 2) && !(ours = programs_hook(name, found)) && !(ours = camera_hook(name, found)))
+    if (setting[SET_HOOK] && found && !strncmp(name, "gl", 2) && !(ours = programs_hook(name, found)) && !(ours = camera_hook(name, found)))
         ours = terrain_hook(name, found);
     return ours ? ours : found;
 }

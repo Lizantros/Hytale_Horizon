@@ -11,8 +11,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SHADERS = Path(os.environ.get('HYTALE_SHADERS', '/nonexistent'))
-KINDS = {'MapChunkVS': 1, 'DeferredFS': 2, 'SkyFS': 3, 'CloudsFS': 4, 'BasicFS': 5, 'Batcher2DFS': 6, 'MapChunkFS': 7}
-VARIANTS = {'DeferredFS': ('USE_SKY_AMBIENT', 'USE_MOOD_FOG', 'USE_LINEAR_Z', 'USE_SSAO', 'USE_CLOUDS_SHADOWS'),
+KINDS = {'MapChunkVS': 1, 'DeferredFS': 2, 'SkyFS': 3, 'CloudsFS': 4, 'BasicFS': 5, 'Batcher2DFS': 6, 'MapChunkFS': 7, 'LightClusteredFS': 8}
+VARIANTS = {'DeferredFS': ('USE_SKY_AMBIENT', 'USE_MOOD_FOG', 'USE_LINEAR_Z', 'USE_SSAO', 'USE_CLOUDS_SHADOWS', 'USE_DEFERRED_SHADOW'),
             'MapChunkVS': ('ALPHA_BLEND', 'ALPHA_TEST', 'USE_MOOD_FOG', 'NEAR', 'USE_FOG', 'USE_SCENE_DATA_OVERRIDE'),
             'MapChunkFS': ('ALPHA_BLEND', 'USE_FOG', 'USE_OIT', 'USE_SKY_AMBIENT', 'USE_CLUSTERED_LIGHTING', 'USE_SCENE_DATA_OVERRIDE'),
             'BasicFS': ('WRITE_ALPHA', 'USE_DISCARD', 'USE_COLOR_AND_OPACITY')}
@@ -28,7 +28,7 @@ int main(int c, char **v) {
     FILE *f = fopen(v[1], "r");
     fread(extra, 1, sizeof extra - 1, f);
     int vertex = atoi(v[2]), kind = shader_kind(text, vertex);
-    char *out = shader_patch(text, kind, extra);
+    char *out = getenv("SEAMS") ? shader_seams(text) : shader_patch(text, kind, extra);
     fprintf(stderr, "%d %d %d", kind, vertex ? shader_mesh(text) : -1, out != NULL);
     fputs(out ? out : text, stdout);
     return c != 3;
@@ -38,6 +38,16 @@ int main(int c, char **v) {
 def source(name):
     text = (SHADERS / name).read_text()
     return re.sub(r'^\s*#include "([^"]+)"', lambda m: source(m[1]), text, flags=re.M)
+
+
+class Pieces(unittest.TestCase):
+    def test_the_same_quarters_on_both_sides(self):
+        """What the worker writes for a piece of a model is what the shader reads."""
+        table = [re.search(r'span\[10\].*?;', (ROOT / name).read_text())[0].split('=', 1)[1]
+                 for name in ('src/horizons/voxels.c', 'files/horizons/voxel.vert')]
+        mine, shader = (re.findall(r'(\d), ?(\d)', text) for text in table)
+        self.assertEqual(len(mine), 10)
+        self.assertEqual(mine, shader)
 
 
 @unittest.skipUnless(shutil.which('glslangValidator') and SHADERS.is_dir(), 'needs glslangValidator and HYTALE_SHADERS')
@@ -66,7 +76,7 @@ class Shaders(unittest.TestCase):
 
     def test_every_variant_compiles(self):
         for name in KINDS:
-            if name == 'Batcher2DFS':
+            if name in ('Batcher2DFS', 'LightClusteredFS'):
                 continue
             vertex, compiled, meshes = name.endswith('VS'), 0, set()
             for values in itertools.product((0, 1), repeat=len(VARIANTS.get(name, ('USE_MOOD_FOG',)))):
@@ -84,10 +94,29 @@ class Shaders(unittest.TestCase):
                 meshes.add(mesh)
                 answer = self.compiles(result, vertex)
                 self.assertEqual(answer.returncode, 0, (name, flags, answer.stdout))
+                if name == 'DeferredFS':
+                    self.assertIn('hasBloom ? 0.0 : sunOcclusion', result)
+                    self.assertIn('HORIZON_HAS_CASCADES', result.split('// Hytale Horizon adds')[0])
                 compiled += 1
             self.assertGreater(compiled, 0, name)
             if vertex:
                 self.assertEqual(meshes, {-1, 0, 1, 2})
+
+
+    def test_block_textures_without_anisotropic_filtering(self):
+        os.environ['SEAMS'] = '1'
+        self.addCleanup(os.environ.pop, 'SEAMS')
+        for path in SHADERS.glob('*[FV]S.glsl'):
+            (_, _, patched), _ = self.patch(source(path.name), path.stem.endswith('VS'))
+            self.assertEqual(patched, int(path.stem == 'MapChunkFS'), path.stem)
+        for animated, tested, near in itertools.product((0, 1), repeat=3):
+            flags = {**COMMON, 'DEFERRED': 1, 'ALPHA_BLEND': 0, 'ANIMATED': animated, 'ALPHA_TEST': tested, 'NEAR': near}
+            text = source('MapChunkFS.glsl').replace('#version 410 core', '#version 410 core\n' + ''.join(
+                f'#define {k} {v}\n' for k, v in flags.items()), 1)
+            if self.compiles(text, 0).returncode:
+                continue
+            answer = self.compiles(self.patch(text, 0)[1], 0)
+            self.assertEqual(answer.returncode, 0, (flags, answer.stdout))
 
 
 if __name__ == '__main__':

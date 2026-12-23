@@ -8,41 +8,64 @@
 #include "horizons/recorder.h"
 
 enum { BIG = 96 << 20, TRIES_BLANK = 4,                        // the largest mesh, in bytes; tries for one without textures
-       STAGES = 6, STAGE_BYTES = 4 << 20, STAGE_MESHES = 64 }; // batches in flight; the size of one
+       STAGES = 6, STAGE_BYTES = 4 << 20, STAGE_MESHES = 80 }; // batches in flight; the size of one
 
 // Meshes on their way from the game's buffers to the worker, one batch a frame.
 typedef struct {
     GLuint buffer;
     char *mapped;
     int size, used, count, pending, submitted; // submitted: how many of them, once the GPU is done
-    int copied;
+    int copied, age; // age: they are handed over in the order they were filled
     GLsync fence;
     struct {
-        int x, y, z, kind, vertices, indices, vertexAt, indexAt, last;
+        int x, y, z, kind, vertices, indices, vertexAt, indexAt, last, part;
     } mesh[STAGE_MESHES];
 } Stage;
 
 // What was last recorded of each chunk mesh, to notice changes.
 typedef struct {
-    int x, y, z, kind, count, frame, used, blank; // used: last drawn, 0 = free; blank: tries without textures
+    int x, y, z, kind, count, frame, used, blank, taken; // used: last drawn, 0 = free; blank: tries without textures
+    int watched;                                         // pictures in a row with all of the chunk in view, see gone()
 } Seen;
+
+// The transparent meshes of a chunk: water, lava and crystals may each have their own. They are known by
+// what all of them together were in the last picture, and recorded as one.
+typedef struct {
+    int x, y, z, used, frame; // frame: when they were recorded
+    int count, parts;         // in this picture and the one before
+    int blank, taken;         // as in Seen
+    unsigned sum, whole, recorded; // of the sizes: so far in this picture, of the one before, when recorded
+} Liquids;
 
 static struct {
     Stage stage[STAGES + 1]; // the last one for a single mesh too large for the others
-    int filling;             // the stage of this frame, -1 none
+    int filling, age;        // the stage of this frame, -1 none; how many so far
+    int before;              // the frame before this one
     Seen seen[1 << 15];
-    int recorded;                // since the start
+    Liquids liquids[1 << 13];
+    int recorded;                // since the start, without those looked at again
     int large, refused, largest; // so far in this world
 } recorder = {.filling = -1};
 
-static Seen *seen(int x, int y, int z, int kind)
+static unsigned mix(unsigned h)
 {
-    enum { COUNT = sizeof recorder.seen / sizeof *recorder.seen, TRIES = 16 };
-    unsigned h = (unsigned)x * 73856093u ^ (unsigned)y * 19349663u ^ (unsigned)z * 83492791u ^ (unsigned)kind * 2654435761u;
-    // Neighbouring chunks must not end up in neighbouring places, or some areas fill up.
     h = (h ^ h >> 16) * 0x85ebca6bu;
     h = (h ^ h >> 13) * 0xc2b2ae35u;
-    h ^= h >> 16;
+    return h ^ h >> 16;
+}
+
+// Neighbouring chunks must not end up in neighbouring places, or some areas fill up.
+static unsigned place_of(int x, int y, int z, int kind)
+{
+    return mix((unsigned)x * 73856093u ^ (unsigned)y * 19349663u ^ (unsigned)z * 83492791u ^ (unsigned)kind * 2654435761u);
+}
+
+enum { TRIES = 16 };
+
+static Seen *seen(int x, int y, int z, int kind)
+{
+    enum { COUNT = sizeof recorder.seen / sizeof *recorder.seen };
+    unsigned h = place_of(x, y, z, kind);
     Seen *oldest = NULL;
     for (unsigned i = 0; i < TRIES; i++) {
         Seen *s = &recorder.seen[(h + i) % COUNT];
@@ -61,15 +84,45 @@ static Seen *seen(int x, int y, int z, int kind)
     return oldest;
 }
 
-// Hands the batches the GPU has copied to the worker, and frees those it is done with.
-static void poll_stages(void)
+static Liquids *liquids(int x, int y, int z)
 {
+    enum { COUNT = sizeof recorder.liquids / sizeof *recorder.liquids };
+    unsigned h = place_of(x, y, z, HV_MESH_FLUIDS);
+    Liquids *oldest = NULL;
+    for (unsigned i = 0; i < TRIES; i++) {
+        Liquids *l = &recorder.liquids[(h + i) % COUNT];
+        if (l->used && l->x == x && l->y == y && l->z == z)
+            return l;
+        if (!oldest || l->used < oldest->used)
+            oldest = l;
+    }
+    if (oldest->used == hz.frame)
+        return NULL;
+    *oldest = (Liquids){.x = x, .y = y, .z = z};
+    return oldest;
+}
+
+static Stage *next_stage(int age)
+{
+    Stage *next = NULL;
     for (int i = 0; i <= STAGES; i++) {
         Stage *s = &recorder.stage[i];
+        if ((s->fence || s->copied) && s->age > age && (!next || s->age < next->age))
+            next = s;
+    }
+    return next;
+}
+
+// Hands the batches the GPU has copied to the worker, and frees those it is done with. A chunk that changes
+// all the time is in several of them: the oldest goes first, and the others wait for it.
+static void poll_stages(void)
+{
+    int blocked = 0;
+    for (Stage *s = next_stage(0); s; s = next_stage(s->age)) {
         if (s->fence) {
             GLenum state = gl.ClientWaitSync(s->fence, 0, 0);
             if (state == GL_TIMEOUT_EXPIRED)
-                continue;
+                break;
             gl.DeleteSync(s->fence);
             s->fence = NULL;
             gl41_fetch(s->buffer, s->used);
@@ -79,16 +132,17 @@ static void poll_stages(void)
             s->copied = 1;
         }
         // The rest in the next frame, when the worker holds the nodes: the game must not wait for it.
-        for (; s->copied && s->submitted < s->count; s->submitted++) {
+        for (; !blocked && s->submitted < s->count; s->submitted++) {
             int k = s->submitted;
             HwJob job = {.x = s->mesh[k].x, .y = s->mesh[k].y, .z = s->mesh[k].z, .kind = s->mesh[k].kind, .last = s->mesh[k].last,
-                         .pending = &s->pending};
+                         .part = s->mesh[k].part, .pending = &s->pending};
             job.mesh = (HvMesh){(const HvVertex *)(s->mapped + s->mesh[k].vertexAt),
                                 (const uint32_t *)(s->mapped + s->mesh[k].indexAt), s->mesh[k].vertices, s->mesh[k].indices};
             if (!hw_submit(&job))
                 break;
         }
-        if (s->copied && !__atomic_load_n(&s->pending, __ATOMIC_ACQUIRE))
+        blocked |= s->submitted < s->count;
+        if (!__atomic_load_n(&s->pending, __ATOMIC_ACQUIRE))
             s->copied = s->submitted = s->count = s->used = 0;
     }
 }
@@ -98,8 +152,10 @@ static void close_stage(void)
     if (recorder.filling < 0)
         return;
     Stage *s = &recorder.stage[recorder.filling];
-    if (s->count)
+    if (s->count) {
         s->fence = gl.FenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        s->age = ++recorder.age;
+    }
     recorder.filling = -1;
 }
 
@@ -119,7 +175,7 @@ static int fits(Stage *s, int bytes)
 }
 
 // Copies the mesh of the current vertex array. Returns 0 to try again in a later frame.
-static int record(int x, int y, int z, int kind, int count, int last)
+static int record(int x, int y, int z, int kind, int count, int last, int part)
 {
     if (recorder.filling < 0)
         for (int i = 0; i < STAGES && recorder.filling < 0; i++)
@@ -128,10 +184,13 @@ static int record(int x, int y, int z, int kind, int count, int last)
     if (recorder.filling < 0)
         return 0;
     Stage *s = &recorder.stage[recorder.filling];
-    // The game draws its water last. On a fast journey the ground alone would fill every batch, and
-    // rivers would stay dry: some room is kept.
-    int fluid = kind == HV_MESH_FLUIDS;
-    if (s->count >= (fluid ? STAGE_MESHES : STAGE_MESHES * 3 / 4) || s->used > (fluid ? STAGE_BYTES / 2 : STAGE_BYTES / 4))
+    // The game draws its ground first, then models with the leaves of trees, and its water last. On a fast
+    // journey the ground alone would fill every batch: some room is kept for each of the others.
+    static const struct { int meshes, bytes; } room[HV_MESHES] = {
+        [HV_MESH_BLOCKS] = {STAGE_MESHES - 32, STAGE_BYTES / 4},
+        [HV_MESH_MODELS] = {STAGE_MESHES - 16, STAGE_BYTES * 3 / 8},
+        [HV_MESH_FLUIDS] = {STAGE_MESHES, STAGE_BYTES / 2}};
+    if (s->count >= room[kind].meshes || s->used > room[kind].bytes)
         return 0;
     static const char *names[3] = {"vertPositionAndDoubleSidedAndBlockId", "vertTexCoords", "vertDataPacked"};
     GLint current = 0, elements = 0, buffer[3], bytes = 0, indexBytes = 0;
@@ -181,10 +240,12 @@ static int record(int x, int y, int z, int kind, int count, int last)
     s->mesh[s->count].vertexAt = vertexAt;
     s->mesh[s->count].indexAt = indexAt;
     s->mesh[s->count].last = last;
+    s->mesh[s->count].part = part;
     s->count++;
-    if (s == &recorder.stage[STAGES])
+    if (s == &recorder.stage[STAGES]) {
         s->fence = gl.FenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-    recorder.recorded++;
+        s->age = ++recorder.age;
+    }
     return 1;
 }
 
@@ -192,6 +253,7 @@ void recorder_idle(int frame)
 {
     double from = seconds();
     close_stage();
+    recorder.before = hz.frame;
     hz.frame = frame;
     native_begin();
     poll_stages();
@@ -201,11 +263,23 @@ void recorder_idle(int frame)
 static void begin(int frame, GLuint atlas)
 {
     recorder_idle(frame);
-    if (atlas_read(atlas))
+    if (atlas_read(atlas)) {
         memset(recorder.seen, 0, sizeof recorder.seen);
+        memset(recorder.liquids, 0, sizeof recorder.liquids);
+    }
     // Meshes whose textures had not come: again a little later, the last time as they are.
     for (HwJob job; hw_refused(&job);) {
-        Seen *s = seen(job.x, job.y, job.z, job.kind == HV_MESH_FLUIDS ? job.kind + job.mesh.indexCount * 4 : job.kind);
+        if (job.kind == HV_MESH_FLUIDS) {
+            Liquids *l = liquids(job.x, job.y, job.z);
+            if (l && l->recorded) {
+                l->recorded = 0;
+                l->frame = frame + 100 * ++l->blank;
+                recorder.refused++;
+                atlas_hurry();
+            }
+            continue;
+        }
+        Seen *s = seen(job.x, job.y, job.z, job.kind);
         if (!s)
             continue;
         recorder.refused++;
@@ -234,6 +308,7 @@ void recorder_reset(void)
                recorder.refused);
     recorder.large = recorder.refused = recorder.largest = 0;
     memset(recorder.seen, 0, sizeof recorder.seen);
+    memset(recorder.liquids, 0, sizeof recorder.liquids);
     for (int i = 0; i <= STAGES; i++) {
         Stage *s = &recorder.stage[i];
         if (s->fence)
@@ -242,6 +317,98 @@ void recorder_reset(void)
         s->count = s->used = s->submitted = s->copied = s->pending = 0;
     }
     recorder.filling = -1;
+}
+
+// Edits nearly always change the number of indices, but light does not, and it often comes after the mesh.
+// So a new one is looked at again soon, and any of them now and then. Without a change that costs little.
+static int rest(int taken, const int chunk[3])
+{
+    static const int again[] = {120, 600, 1800};
+    enum { AGAIN = sizeof again / sizeof *again };
+    int frames = again[taken < AGAIN ? taken : AGAIN - 1];
+    return frames + native_bit(chunk[0], chunk[1], chunk[2]) % (frames / 3); // not all at once
+}
+
+// One of the transparent meshes of a chunk.
+static void liquid(const int at[3], int frame, int count)
+{
+    Liquids *l = liquids(at[0], at[1], at[2]);
+    if (!l)
+        return;
+    if (l->used != frame) {
+        l->whole = l->used == recorder.before ? l->sum : 0; // else it was out of view: wait for the next picture
+        l->parts = l->count;
+        l->count = 0;
+        l->sum = 0;
+        l->used = frame;
+    }
+    int part = l->count++;
+    l->sum += mix((unsigned)count);
+    if (!l->whole || (l->blank && frame < l->frame) ||
+        (l->whole == l->recorded && frame - l->frame < rest(l->taken, at)))
+        return;
+    if (!record(at[0], at[1], at[2], HV_MESH_FLUIDS, count, l->blank >= TRIES_BLANK, part)) {
+        l->whole = 0; // no room: all of them again in the next picture
+        return;
+    }
+    recorder.recorded += l->whole != l->recorded;
+    if (l->count == l->parts && l->sum == l->whole) {
+        l->taken = l->whole == l->recorded ? l->taken + 1 : 0;
+        l->recorded = l->whole;
+        l->frame = frame;
+    }
+}
+
+static int all_in_view(const float *scene, const int chunk[3])
+{
+    for (int k = 0; k < 8; k++) {
+        float p[3], clip[4];
+        for (int i = 0; i < 3; i++)
+            p[i] = (float)(chunk[i] + (k >> i & 1)) * 32 - scene[132 + i];
+        for (int i = 0; i < 4; i++)
+            clip[i] = scene[64 + i] * p[0] + scene[68 + i] * p[1] + scene[72 + i] * p[2] + scene[76 + i];
+        if (clip[3] <= 0 || fabsf(clip[0]) > clip[3] || fabsf(clip[1]) > clip[3])
+            return 0;
+    }
+    return 1;
+}
+
+// The game says nothing of a mesh that is gone, such as water that was removed, or the only torch of a chunk.
+// It is gone when the ground of the chunk is drawn for a while, close by and all of it in view, and it is not.
+static void gone(Seen *ground, const float *scene, const float *corner, int frame)
+{
+    enum { WHILE = 60 };
+    const int at[3] = {ground->x, ground->y, ground->z};
+    if (hypotf(corner[0] + 16, corner[2] + 16) > 80 || fabsf(corner[1] + 16) > 80 || !all_in_view(scene, at)) {
+        ground->watched = 0;
+        return;
+    }
+    if (++ground->watched % WHILE)
+        return;
+    for (int kind = HV_MESH_MODELS; kind <= HV_MESH_FLUIDS; kind++) {
+        int drawn = 0;
+        Seen *s = NULL;
+        Liquids *l = NULL;
+        unsigned h = place_of(at[0], at[1], at[2], kind);
+        for (unsigned i = 0; i < TRIES; i++) {
+            Seen *a = &recorder.seen[(h + i) % (sizeof recorder.seen / sizeof *recorder.seen)];
+            Liquids *b = &recorder.liquids[(h + i) % (sizeof recorder.liquids / sizeof *recorder.liquids)];
+            if (kind == HV_MESH_MODELS && a->used && a->x == at[0] && a->y == at[1] && a->z == at[2] && a->kind == kind)
+                s = a, drawn = a->used;
+            if (kind == HV_MESH_FLUIDS && b->used && b->x == at[0] && b->y == at[1] && b->z == at[2])
+                l = b, drawn = b->used;
+        }
+        // Once without having seen it at all: it may be from an earlier visit.
+        int late = drawn ? frame - drawn > WHILE && (s ? s->count : l->recorded != 0) : ground->watched == WHILE;
+        static int pending; // nobody waits for it
+        HwJob job = {.x = at[0], .y = at[1], .z = at[2], .kind = kind, .last = 1, .gone = 1, .pending = &pending};
+        if (!late || !hw_submit(&job))
+            continue;
+        if (s)
+            s->count = 0;
+        if (l)
+            l->recorded = 0;
+    }
 }
 
 void hz_mesh(int frame, int kind, const float *scene, const float *model, unsigned atlas, int count, size_t offset)
@@ -265,13 +432,20 @@ void hz_mesh(int frame, int kind, const float *scene, const float *model, unsign
     if (offset > (size_t)BIG)
         return;
     count += (int)(offset / 4);
-    // A chunk can have several transparent meshes. They are told apart by their size.
-    Seen *s = seen(chunk[0], chunk[1], chunk[2], kind == HV_MESH_FLUIDS ? kind + count * 4 : kind);
-    // Edits nearly always change the number of indices. The rest is caught by a slow refresh.
-    if (!s || (s->count == count && frame - s->frame < 1800 + (native_bit(chunk[0], chunk[1], chunk[2]) & 511)) || (s->count < 0 && frame < s->frame))
-        return;
     double from = seconds();
-    if (record(chunk[0], chunk[1], chunk[2], kind, count, s->blank >= TRIES_BLANK)) {
+    if (kind == HV_MESH_FLUIDS) {
+        liquid(chunk, frame, count);
+        hz.spent += seconds() - from;
+        return;
+    }
+    Seen *s = seen(chunk[0], chunk[1], chunk[2], kind);
+    if (s && kind == HV_MESH_BLOCKS && s->frame && s->count > 0)
+        gone(s, scene, &model[12], frame);
+    if (!s || (s->count == count && frame - s->frame < rest(s->taken, chunk)) || (s->count < 0 && frame < s->frame))
+        return;
+    if (record(chunk[0], chunk[1], chunk[2], kind, count, s->blank >= TRIES_BLANK, 0)) {
+        s->taken = s->count == count ? s->taken + 1 : 0;
+        recorder.recorded += !s->taken;
         s->count = count;
         s->frame = frame;
     }

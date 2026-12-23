@@ -1,8 +1,10 @@
 // See rows.h.
 #include "menu/rows.h"
+#include "menu/menu.h"
 
-const Text pageName[PAGES] = {{"Horizon", "Horizon"}, {"Smoothness", "Fluidité"}, {"Interface", "Interface"}};
-const Text pageTitle[PAGES] = {{"Distant terrain", "Terrain lointain"}, {"Smooth motion", "Fluidité"}, {"Interface", "Interface"}};
+const Text pageName[PAGES] = {{"Horizon", "Horizon"}, {"Looks", "Aspect"}, {"Smoothness", "Fluidité"}, {"Interface", "Interface"}, {"Data", "Données"}};
+const Text pageTitle[PAGES] = {{"Distant terrain", "Terrain lointain"}, {"Distant looks", "Aspect du lointain"}, {"Smooth motion", "Fluidité"}, {"Interface", "Interface"},
+                               {"Data on this computer", "Données sur cet ordinateur"}};
 const Row rows[ROWS_COUNT] = {
     {PAGE_TERRAIN, CHOICE, SET_TERRAIN, {"Distant terrain", "Terrain lointain"},
      {"Shows the terrain you have already seen beyond the game's view distance. Kept: saved on disk, apart for each world, "
@@ -11,18 +13,41 @@ const Row rows[ROWS_COUNT] = {
       "monde, serveur et dimension. Cette visite : oublié quand vous quittez le monde."},
      {{"Off", "Désactivé"}, {"This visit", "Cette visite"}, {"Kept", "Conservé"}}},
     {PAGE_TERRAIN, CHOICE, SET_DISTANCE, {"Distance", "Distance"},
-     {"How far the terrain you have seen is drawn. Farther takes more graphics memory.",
-      "Jusqu'où le terrain déjà vu est affiché. Plus loin demande plus de mémoire graphique."},
-     {{"1,024 blocks", "1 024 blocs"}, {"2,048 blocks", "2 048 blocs"}, {"4,096 blocks", "4 096 blocs"}}},
-    {PAGE_TERRAIN, CHOICE, SET_DETAIL, {"Distant detail", "Détail au loin"},
+     {"How far the terrain you have seen is drawn. Farther takes more graphics memory, and only shows more where you have been.",
+      "Jusqu'où le terrain déjà vu est affiché. Plus loin demande plus de mémoire graphique, et ne montre plus que là où vous êtes allé."},
+     {{"1,024 blocks", "1 024 blocs"}, {"2,048 blocks", "2 048 blocs"}, {"4,096 blocks", "4 096 blocs"}, {"8,192 blocks", "8 192 blocs"}}},
+    {PAGE_TERRAIN, FACT, FACT_WORLD, {"World", "Monde"}, SAME(""), {SAME("")}},
+    {PAGE_TERRAIN, FACT, FACT_HIDE, {"With / without", "Avec / sans"}, SAME(""), {SAME("")}},
+    {PAGE_TERRAIN, FACT, FACT_VIEW, {"Compare view", "Vue comparée"}, SAME(""), {SAME("")}},
+    {PAGE_LOOKS, CHOICE, SET_DETAIL, {"Distant detail", "Détail au loin"},
      {"How soon the terrain gets coarser with distance. Higher keeps small blocks and leaves farther away, and takes more of the "
       "graphics card. Lower looks simpler and calmer.",
       "À quelle distance le terrain se simplifie. Plus haut garde les petits blocs et les feuilles plus loin, et demande plus à la "
       "carte graphique. Plus bas donne une image plus simple et plus calme."},
      {{"Low", "Bas"}, {"Medium", "Moyen"}, {"High", "Élevé"}, {"Ultra", "Ultra"}}},
-    {PAGE_TERRAIN, FACT, FACT_WORLD, {"World", "Monde"}, SAME(""), {SAME("")}},
-    {PAGE_TERRAIN, FACT, FACT_HIDE, {"With / without", "Avec / sans"}, SAME(""), {SAME("")}},
-    {PAGE_TERRAIN, FACT, FACT_VIEW, {"Compare view", "Vue comparée"}, SAME(""), {SAME("")}},
+    {PAGE_LOOKS, CHOICE, SET_TARGET, {"Automatic detail", "Détail automatique"},
+     {"Lowers the distant detail while the game makes fewer frames per second than this, and raises it again when there is "
+      "time, up to your choice above. Generated frames do not count.",
+      "Baisse le détail au loin tant que le jeu fait moins d'images par seconde que ce nombre, et le remonte quand c'est "
+      "possible, jusqu'à votre choix au-dessus. Les images générées ne comptent pas."},
+     {{"Off", "Désactivé"}, SAME("30 FPS"), SAME("60 FPS"), SAME("90 FPS"), SAME("120 FPS"), SAME("144 FPS")}},
+    {PAGE_LOOKS, SWITCH, SET_SMOOTH, {"Smooth detail changes", "Changements de détail doux"},
+     {"Hills and trees melt into their finer or coarser shape instead of jumping to it. Costs a little while you move.",
+      "Les collines et les arbres passent en fondu à leur forme plus fine ou plus simple, au lieu de changer d'un coup. "
+      "Coûte un peu pendant vos déplacements."}, {SAME("")}},
+    {PAGE_LOOKS, SWITCH, SET_WATER, {"Water reflections", "Reflets sur l'eau"},
+     {"Distant lakes and seas have waves that reflect the sky and glitter in the sun. Costs next to nothing without water in view.",
+      "Les lacs et les mers au loin ont des vagues qui reflètent le ciel et scintillent au soleil. Ne coûte presque rien sans eau en vue."},
+     {SAME("")}},
+    {PAGE_LOOKS, SWITCH, SET_LIGHTS, {"Distant lights", "Lumières au loin"},
+     {"Lava, lamps and torches light up distant places. Lamps in places you saw before this version show once you have been "
+      "there again.",
+      "La lave, les lampes et les torches éclairent les lieux au loin. Les lampes des lieux vus avant cette version se voient "
+      "une fois que vous y êtes retourné."}, {SAME("")}},
+    {PAGE_LOOKS, SWITCH, SET_SHADOWS, {"Distant shadows", "Ombres au loin"},
+     {"Mountains, hills and forests cast shadows on the distant land, longer in the morning and in the evening. Costs very little.",
+      "Les montagnes, les collines et les forêts projettent leur ombre au loin, plus longue le matin et le soir. Coûte très peu."},
+     {SAME("")}},
     {PAGE_SMOOTHNESS, CHOICE, SET_FRAMEGEN, {"Frame generation", "Génération d'images"},
      {"NVIDIA DLSS draws pictures between those of the game. Motion looks smoother, but the game does not react faster. "
       "Needs a GeForce RTX 40 or newer, 3x and more an RTX 50.",
@@ -46,4 +71,19 @@ const Row rows[ROWS_COUNT] = {
     {PAGE_INTERFACE, CHOICE, SET_LANGUAGE, {"Language", "Langue"},
      {"The language of this menu.", "La langue de ce menu."},
      {SAME("English"), SAME("Français")}},
+    {PAGE_DATA, FACT, FACT_WORLD, {"World", "Monde"}, SAME(""), {SAME("")}},
+    {PAGE_DATA, FACT, FACT_HERE, {"Terrain of this world", "Terrain de ce monde"}, SAME(""), {SAME("")}},
+    {PAGE_DATA, FACT, FACT_ALL, {"Terrain of all worlds", "Terrain de tous les mondes"}, SAME(""), {SAME("")}},
+    {PAGE_DATA, ACTION, ACT_CLEAR, {"Clear this world", "Effacer ce monde"},
+     {"Deletes the distant terrain recorded in this world, to free disk space or to start again. Asks first. Your Hytale save "
+      "and the other worlds are not touched.",
+      "Supprime le terrain lointain enregistré dans ce monde, pour libérer de la place ou repartir de zéro. Demande confirmation. "
+      "Votre sauvegarde Hytale et les autres mondes ne sont pas touchés."},
+     {{"Clear", "Effacer"}}},
+    {PAGE_DATA, ACTION, ACT_COPY, {"Copy the log", "Copier le journal"},
+     {"Puts Horizon's log on the clipboard, to paste into a message or a bug report. It leaves out your name, your folders, and "
+      "the names of worlds and servers.",
+      "Met le journal d'Horizon dans le presse-papiers, à coller dans un message ou un rapport de bug. Il ne contient ni votre nom, "
+      "ni vos dossiers, ni les noms des mondes et des serveurs."},
+     {{"Copy", "Copier"}}},
 };

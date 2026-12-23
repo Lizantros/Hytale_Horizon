@@ -8,7 +8,7 @@ enum { MASK = 64, MASK_HIGH = 32 }; // chunks around the camera, and upwards; se
 #define FADE 0.7f // of the way to the end of the game's terrain, where it begins to turn into the distant one
 
 // Buffers that shaders read.
-enum { SURFELS, NATIVE, NONE, NODES, COMMANDS, BUFFERS };
+enum { SURFELS, NATIVE, NONE, NODES, COMMANDS, CORNERS, BUFFERS };
 
 extern struct HzShared {
     int available;     // 1 ready, -1 not on this computer

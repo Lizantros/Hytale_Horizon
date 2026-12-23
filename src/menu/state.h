@@ -14,6 +14,9 @@ typedef struct {
 } Hit;
 extern struct Menu {
     int open, lent, compares, hides, page, selected[PAGES], dirty, most, reflex; // most, reflex: see MenuFacts; lent: Ctrl gives the controls back to the game
+    int asking, sure;   // whether to clear the terrain; the keyboard is at the button that does it
+    int copies, did, well; // copies: see menu_copies; did: the ACT_* that was last done, or 0
+    unsigned visit, clears; // see MenuFacts and menu_clears
     float windowW, windowH, x, y;                       // of the window; the pointer in it
     int width, height;                                  // the window in pixels
     double scale, left, top;                            // of the menu, in pixels
@@ -23,6 +26,7 @@ extern struct Menu {
 extern pthread_mutex_t menuLock;
 
 int first_row(int page);
+int chosen_row(int page); // the one the keyboard is at
 int row_index(int which); // position of a value among those of the setting
 int row_last(int which);
 int row_shown(int row);   // on this computer, with the parts of the mod that are installed

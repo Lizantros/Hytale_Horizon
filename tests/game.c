@@ -11,6 +11,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include "scene.h"
 
 enum { W = 1280, H = 720, SCENE = 256 };
 static void *library;
@@ -18,14 +19,6 @@ static void *(*proc)(const char *);
 #define SDL(type, name, ...) type (*name)(__VA_ARGS__) = (type (*)(__VA_ARGS__))dlsym(library, "SDL_" #name); assert(name)
 #define GL(type, name) type name = (type)proc(#name); assert(name)
 
-#define BLOCK                                                                                                                  \
-    "layout(std140) uniform uboSceneDataBlock {\nmat4 a, b, ViewMatrix, ProjectionMatrix, ViewProjectionMatrix, InvViewMatrix, " \
-    "InvViewProjectionMatrix, c;\nvec4 ProjInfos, Camera, CameraDirection, ViewportInfo, NearFarClip, TimeInfo, atlases[4], "     \
-    "Sun, SunVS, SunLightColor, SunColor, AmbientFront, AmbientBack, FogTopColor, FogFrontColor, FogBackColor;\n"                \
-    "vec4 FogParams;\nvec4 FogMoodParamsA, FogMoodParamsB, SceneBrightness; };\n#define CameraPosition Camera.xyz\n"            \
-    "#define SunPositionWS Sun.xyz\n#define FogHeightDensityAtViewer FogMoodParamsB.x\n"                                      \
-    "vec4 computeFog(vec3 ray, vec3 eye, vec3 sun, vec3 top, vec3 front, vec3 back, vec4 params, vec4 mood, float height, "      \
-    "sampler2D noise, float bright) { return vec4(back, smoothstep(params.x, params.y, length(ray))); }\n"
 static const char *terrainVS =
     "#version 410 core\n#define DEFERRED 1\n#define USE_FOG 1\nuniform sampler2D uFogNoiseTexture;\n" BLOCK
     "uniform mat4 uModelMatrix;\nin ivec4 vertPositionAndDoubleSidedAndBlockId;\nin uvec4 vertTexCoords;\nin uvec4 vertDataPacked;\n"
@@ -34,20 +27,14 @@ static const char *terrainVS =
     "fragStaticLight = computeFog(positionFromCameraWS, CameraPosition, SunPositionWS, FogTopColor.rgb, FogFrontColor.rgb, "
     "FogBackColor.rgb, FogParams, FogMoodParamsA, FogHeightDensityAtViewer, uFogNoiseTexture, SceneBrightness.r) + vec4(vertTexCoords + vertDataPacked) * 1e-12;\n"
     "gl_Position = ViewProjectionMatrix * vec4(positionFromCameraWS, 1.0);\nview = gl_Position.w; }\n";
-static const char *terrainFS = "#version 410 core\nuniform sampler2DArray uTexture;\nin vec4 fragStaticLight;\nin float view;\n"
+static const char *terrainFS = "#version 410 core\nuniform sampler2DArray uTexture;\n"
+    "// uniform vec3 uLightGridResolution; uLightIndicesOrDataBufferTexture\nin vec4 fragStaticLight;\nin float view;\n"
+    "const vec2 fragTexCoords = vec2(0.5), fragAtlasPages = vec2(0.0);\n"
     "layout(location=0) out vec4 color;\nlayout(location=1) out float depth;\nvoid main() {\n"
-    "color = texture(uTexture, vec3(0.5, 0.5, 0.0)) * vec4(0.5, 0.0, 0.0, 1.0);\ndepth = view / 1000.0 + fragStaticLight.x * 1e-12; }\n";
-static const char *screenVS = "#version 410 core\nout vec2 fragTexCoords;\nvoid main() {\nfragTexCoords = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0;\n"
-    "gl_Position = vec4(fragTexCoords * 2.0 - 1.0, 0.0, 1.0); }\n";
-static const char *lightingFS =
-    "#version 410 core\n#define USE_FOG 1\nuniform sampler2D uTopDownProjectionTexture, uDepthTexture, uColorTexture, uFogNoiseTexture;\n" BLOCK
-    "in vec2 fragTexCoords;\nout vec4 outColor;\nfloat packGBufferMeta(bool a, bool b) { return 1.0; }\n"
-    "float getSSAOValue(vec2 uv);\nvoid main() {\nvec2 texCoords = fragTexCoords;\nfloat depth = texture(uDepthTexture, texCoords).r;\n"
-    "if (depth < 1.0) {\nvec4 color = texture(uColorTexture, texCoords) * getSSAOValue(texCoords);\n"
-    "vec4 p = InvViewProjectionMatrix * vec4(texCoords * 2.0 - 1.0, 0.5, 1.0);\nvec3 positionFromCameraWS = p.xyz / dot(p.xyz, normalize(CameraDirection.xyz)) * depth * 1000.0;\n"
-    "vec4 fog = computeFog(positionFromCameraWS, CameraPosition, SunPositionWS, FogTopColor.rgb, FogFrontColor.rgb, FogBackColor.rgb, FogParams, "
-    "FogMoodParamsA, FogHeightDensityAtViewer, uFogNoiseTexture, SceneBrightness.r);\n"
-    "outColor = mix(color, fog, fog.a * 0.2);\n} else {\ndiscard;\n}\n}\nfloat getSSAOValue(vec2 uv) { return 1.0; }\n";
+    "color = texture(uTexture, vec3(fragTexCoords, fragAtlasPages.x)) * vec4(0.5, 0.0, 0.0, 1.0);\ndepth = view / 1000.0 + fragStaticLight.x * 1e-12; }\n";
+// The pass that adds the lights of objects, one of them here.
+static const char *lightsFS = "#version 410 core\nuniform vec3 uLightGridResolution;\nuniform samplerBuffer uLightIndicesOrDataBufferTexture;\n"
+    "out vec4 outColor;\nvoid main() { // fetchClusterData(texCoords, depthVS, lightIndex, pointLightCount);\noutColor = texelFetch(uLightIndicesOrDataBufferTexture, 1) * 0.001 + uLightGridResolution.xyzz * 1e-9; }\n";
 static const char *interfaceFS = "#version 410 core\nuniform sampler2DArray uMaskTextureAtlas;\nconst vec4 fragScissor = vec4(1.0);\n"
     "out vec4 outColor;\nvoid main() { outColor = fragScissor + texture(uMaskTextureAtlas, vec3(0.0)) * 1e-9; }\n";
 
@@ -71,10 +58,14 @@ int main(int argc, char **argv)
     SDL(bool, GL_SetSwapInterval, int); SDL(bool, PollEvent, void *); SDL(bool, PushEvent, void *);
     SDL(const bool *, GetKeyboardState, int *); SDL(bool, SetWindowRelativeMouseMode, void *, bool);
     SDL(bool, GetWindowRelativeMouseMode, void *); SDL(const char *, GetCurrentVideoDriver, void); SDL(bool, ShowWindow, void *);
-    SDL(void, Quit, void);
+    SDL(void, Quit, void); SDL(char *, GetClipboardText, void);
     proc = (void *(*)(const char *))dlsym(library, "SDL_GL_GetProcAddress");
     if (!Init(0x20)) { printf("no video: %s\n", GetError()); return 77; }
     GL_SetAttribute(17, 4); GL_SetAttribute(18, 1); GL_SetAttribute(20, 1); // 4.1 core, as Hytale asks for
+    if (getenv("SAMPLES")) { // as when a driver forces antialiasing
+        GL_SetAttribute(13, 1);
+        GL_SetAttribute(14, 4);
+    }
     void *window = CreateWindow("Hytale Horizon test", W, H, 2 | 8); // hidden at first, as Hytale's
     void *context = window ? GL_CreateContext(window) : NULL;
     if (!context) { printf("no OpenGL: %s\n", GetError()); return 77; }
@@ -94,12 +85,13 @@ int main(int argc, char **argv)
     GL(PFNGLBINDFRAMEBUFFERPROC, glBindFramebuffer); GL(PFNGLFRAMEBUFFERTEXTURE2DPROC, glFramebufferTexture2D); GL(PFNGLDRAWBUFFERSPROC, glDrawBuffers);
     GL(PFNGLCHECKFRAMEBUFFERSTATUSPROC, glCheckFramebufferStatus); GL(PFNGLCLEARBUFFERFVPROC, glClearBufferfv); GL(PFNGLCLEARCOLORPROC, glClearColor); GL(PFNGLCLEARPROC, glClear);
     GL(PFNGLENABLEPROC, glEnable); GL(PFNGLDISABLEPROC, glDisable); GL(PFNGLVIEWPORTPROC, glViewport); GL(PFNGLDRAWELEMENTSPROC, glDrawElements); GL(PFNGLDRAWARRAYSPROC, glDrawArrays);
-    GL(PFNGLREADPIXELSPROC, glReadPixels); GL(PFNGLGETERRORPROC, glGetError); GL(PFNGLSCISSORPROC, glScissor); GL(PFNGLGETUNIFORMBLOCKINDEXPROC, glGetUniformBlockIndex);
+    GL(PFNGLTEXBUFFERPROC, glTexBuffer); GL(PFNGLREADPIXELSPROC, glReadPixels); GL(PFNGLGETERRORPROC, glGetError); GL(PFNGLSCISSORPROC, glScissor); GL(PFNGLGETUNIFORMBLOCKINDEXPROC, glGetUniformBlockIndex);
     GL(PFNGLUNIFORMBLOCKBINDINGPROC, glUniformBlockBinding); GL(PFNGLPIXELSTOREIPROC, glPixelStorei);
+    GL(PFNGLBLENDFUNCIPROC, glBlendFunci); GL(PFNGLGETINTEGERI_VPROC, glGetIntegeri_v); GL(PFNGLISENABLEDIPROC, glIsEnabledi);
 
-    const char *source[3][2] = {{terrainVS, terrainFS}, {screenVS, lightingFS}, {screenVS, interfaceFS}};
-    GLuint program[3];
-    for (int i = 0; i < 3; i++) {
+    const char *source[4][2] = {{terrainVS, terrainFS}, {screenVS, lightingFS}, {screenVS, interfaceFS}, {screenVS, lightsFS}};
+    GLuint program[4];
+    for (int i = 0; i < 4; i++) {
         program[i] = glCreateProgram();
         for (int k = 0; k < 2; k++) {
             GLuint shader = glCreateShader(k ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
@@ -174,6 +166,16 @@ int main(int argc, char **argv)
     glUniform1i(glGetUniformLocation(program[1], "uDepthTexture"), 2);
     glUseProgram(program[2]);
     glUniform1i(glGetUniformLocation(program[2], "uMaskTextureAtlas"), 5);
+    glUseProgram(program[3]);
+    glUniform1i(glGetUniformLocation(program[3], "uLightIndicesOrDataBufferTexture"), 7);
+    GLuint lights, lightList;
+    glGenBuffers(1, &lights);
+    glGenTextures(1, &lightList);
+    glBindBuffer(GL_TEXTURE_BUFFER, lights);
+    glBufferData(GL_TEXTURE_BUFFER, 64, NULL, GL_DYNAMIC_DRAW);
+    glActiveTexture(GL_TEXTURE7);
+    glBindTexture(GL_TEXTURE_BUFFER, lightList);
+    glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, lights);
     GLint model = glGetUniformLocation(program[0], "uModelMatrix");
 
     struct timespec begin, time;
@@ -201,7 +203,24 @@ int main(int argc, char **argv)
             event.room[36] = 1;
             PushEvent(&event);
         }
-        if (frames == 45 && GetWindowRelativeMouseMode(window)) { puts("FAIL: the menu did not get the mouse"); return 1; }
+        if (frames == 45 && !getenv("NO_MENU") && GetWindowRelativeMouseMode(window)) { puts("FAIL: the menu did not get the mouse"); return 1; }
+
+        // Last, the page of the data in the menu: copies the log, then clears the terrain, with CLEAR.
+        static int cleared;
+        if (!cleared && now > length * 0.96) {
+            static const int keys[] = {75, 81, 40, 82, 40, 80, 40}; // Page up, Down, Enter; Up, Enter, Left, Enter
+            cleared = 1;
+            for (int i = 0; i < (getenv("CLEAR") ? 14 : 6); i++) {
+                memset(&event, 0, sizeof event);
+                event.type = i % 2 ? 0x301 : 0x300;
+                *(uint32_t *)(event.room + 24) = (uint32_t)keys[i / 2];
+                event.room[36] = i % 2 == 0;
+                PushEvent(&event);
+            }
+            while (PollEvent(&event)) {}
+            const char *copied = GetClipboardText();
+            if (!copied || !strstr(copied, "== horizon.log") || !strstr(copied, " started")) { puts("FAIL: the log was not copied"); return 1; }
+        }
 
         // F9 shows the game alone for a while, then distant terrain is back at once.
         if ((!hidden && now > length * 0.7) || (hidden == 1 && now > length * 0.8)) {
@@ -258,10 +277,22 @@ int main(int argc, char **argv)
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glClearColor(0, 0, 1, 1); // a blue sky
         glClear(GL_COLOR_BUFFER_BIT);
-        glUseProgram(program[1]);
         glBindVertexArray(array[1]);
+        float from[3] = {70 - scene[132], 50 - scene[133], -40 - scene[134]}, listed[16] = {0}; // a lamp in the world, twice in the list
+        for (int k = 0; k < 16; k += 8) {
+            for (int a = 0; a < 3; a++) listed[k + a] = view[a] * from[0] + view[4 + a] * from[1] + view[8 + a] * from[2];
+            listed[k + 3] = 20;
+            listed[k + 4] = 1;
+        }
+        glBufferSubData(GL_TEXTURE_BUFFER, 0, sizeof listed, listed);
+        glUseProgram(program[3]);
+        glEnable(GL_SCISSOR_TEST); // it leaves the sky alone
+        glScissor(0, 0, 1, 1);
         glDrawArrays(GL_TRIANGLES, 0, 3);
-        if (hidden && frames % 4 == 0) { // the ground 250 blocks away, where only the near chunks (112) are drawn
+        glDisable(GL_SCISSOR_TEST);
+        glUseProgram(program[1]);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        if (hidden && !cleared && frames % 4 == 0) { // the ground 250 blocks away, where only the near chunks (112) are drawn
             static unsigned char pixel[W * 4];
             glReadPixels(0, H / 2 - 92, W, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
             for (int x = W * 3 / 4; x < W; x++) {
@@ -284,7 +315,7 @@ int main(int argc, char **argv)
             free(all);
         }
         // The game's ground is darker here than the distant one: no edge may show between them.
-        if (hidden == 2 && now > length * 0.9 && frames % 8 == 0) {
+        if (hidden == 2 && !cleared && now > length * 0.9 && frames % 8 == 0) {
             static unsigned char column[H * 4];
             glReadPixels(W / 2, 0, 1, H, GL_RGBA, GL_UNSIGNED_BYTE, column);
             for (int y = 8; y < H && column[y * 4 + 2] < 100; y++) {
@@ -308,11 +339,26 @@ int main(int argc, char **argv)
         glScissor(W - 80 - frames % 200, 30, 60, 20);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         glDisable(GL_SCISSOR_TEST);
+        // Black pictures, which the log must tell: one, and ten in a row. Not where pixels are read.
+        if (getenv("BLACK") && (frames == 60 || (frames >= 80 && frames < 90))) {
+            glClearColor(0, 0, 0, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+        }
+        glBlendFunci(0, GL_ONE, GL_ONE); // each target blends in its own way, and must be found like that
+        glBlendFunci(1, GL_ZERO, GL_ONE_MINUS_SRC_COLOR);
         GLenum error = glGetError();
         if (error && !worst) worst = error;
         GL_SwapWindow(window);
         error = glGetError();
         if (error && !worst) worst = error | 0x10000;
+        GLint factor[3];
+        glGetIntegeri_v(GL_BLEND_SRC_RGB, 1, &factor[0]);
+        glGetIntegeri_v(GL_BLEND_DST_RGB, 1, &factor[1]);
+        glGetIntegeri_v(GL_BLEND_DST_RGB, 0, &factor[2]);
+        if (factor[0] != GL_ZERO || factor[1] != GL_ONE_MINUS_SRC_COLOR || factor[2] != GL_ONE || glIsEnabledi(GL_BLEND, 1)) {
+            puts("FAIL: the blending of the game was changed");
+            return 1;
+        }
         frames++;
         usleep(8000); // gentle on whatever else uses the graphics card
     }

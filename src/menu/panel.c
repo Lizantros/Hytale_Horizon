@@ -10,12 +10,23 @@ static void icon(int page, double x, double y, unsigned color)
 {
     cairo_set_line_cap(dc, CAIRO_LINE_CAP_ROUND);
     cairo_set_line_join(dc, CAIRO_LINE_JOIN_ROUND);
-    if (page == 0) { // hills under a sun
+    if (page == PAGE_TERRAIN) { // hills under a sun
         static const double far[][2] = {{-14, 9}, {-5, -6}, {1, 3}, {5, -2}, {14, 9}, {-14, 9}};
         stroke(far, 6, x, y, color, 2.3);
         disc(x + 7, y - 9, 2.8, color, 1);
-    } else if (page == 1) { // frames, one after the other
+    } else if (page == PAGE_LOOKS) { // an eye
+        static const double lid[][2] = {{-14, 0}, {-8, -6}, {0, -8.5}, {8, -6}, {14, 0}, {8, 6}, {0, 8.5}, {-8, 6}, {-14, 0}};
+        stroke(lid, 9, x, y, color, 2.3);
+        disc(x, y, 4, color, 1);
+    } else if (page == PAGE_SMOOTHNESS) { // frames, one after the other
         for (int i = 0; i < 3; i++) border(x - 14 + i * 6, y - 10 + i * 3, 16, 14, 3, color, 0.4 + i * 0.3, 2.2);
+    } else if (page == PAGE_DATA) { // a disk of two layers
+        static const double side[][2] = {{-12, -7}, {-12, 7}}, other[][2] = {{12, -7}, {12, 7}};
+        static const double turn[][2] = {{-12, 0}, {-8.5, 3}, {0, 4.5}, {8.5, 3}, {12, 0}}, lid[][2] = {{-12, 0}, {-8.5, -3}, {0, -4.5}, {8.5, -3}, {12, 0}};
+        stroke(side, 2, x, y, color, 2.3);
+        stroke(other, 2, x, y, color, 2.3);
+        stroke(lid, 5, x, y - 7, color, 2.3);
+        for (int i = 0; i < 3; i++) stroke(turn, 5, x, y - 7 + i * 7, color, 2.3);
     } else { // sliders
         static const double knob[] = {5, -5, 2};
         for (int i = 0; i < 3; i++) {
@@ -40,6 +51,24 @@ static void frames_text(char *text, size_t size, const MenuFacts *facts)
     else snprintf(text, size, "%.0f", facts->fps);
 }
 
+static void world_text(char *text, size_t size, const MenuFacts *facts)
+{
+    snprintf(text, size, "%s", *facts->world ? facts->world : french() ? "aucun" : "none");
+    char *hash = strrchr(text, '-'); // tells apart worlds of the same name, not for people
+    if (hash && strlen(hash) == 9) *hash = 0;
+}
+
+static void size_text(char *text, size_t size, long long bytes)
+{
+    double n = (double)bytes / 1024;
+    int unit = 0;
+    if (bytes < 0) { snprintf(text, size, "%s", french() ? "mesure…" : "measuring…"); return; }
+    for (; n >= 1000 && unit < 2; unit++) n /= 1024;
+    snprintf(text, size, "%.*f %c%c", unit == 2 && n < 100 ? 1 : 0, n, "KMG"[unit], french() ? 'o' : 'B');
+    char *point = french() ? strchr(text, '.') : NULL;
+    if (point) *point = ',';
+}
+
 // The status words of framegen.c, for people.
 static void status_text(char *text, size_t size, const MenuFacts *facts)
 {
@@ -49,19 +78,52 @@ static void status_text(char *text, size_t size, const MenuFacts *facts)
     snprintf(text, size, "%s", status);
 }
 
+static void button(const char *text, double x, double y, double w, unsigned color, int full)
+{
+    box(x, y - 17, w, 34, 17, full ? color : WHITE, 1);
+    border(x, y - 17, w, 34, 17, color, 1, 1.2);
+    write_line(text, x + 8, y, w - 16, 15, 600, full ? WHITE : color, MIDDLE);
+}
+
+// Below the rows, for one with a button: what it does, the question it asks, and how it went.
+static void draw_act(const Row *it, const MenuFacts *facts, double x, double w)
+{
+    char world[200], size[32], title[300], help[400];
+    if (it->which == ACT_CLEAR && menu.asking) {
+        world_text(world, sizeof world, facts);
+        size_text(size, sizeof size, facts->here);
+        snprintf(title, sizeof title, french() ? "Effacer « %s » ?" : "Clear \"%s\"?", world);
+        snprintf(help, sizeof help, french() ? "Son terrain lointain (%s) sera supprimé, sans retour possible. Il ne reviendra que là où vous repasserez."
+                                             : "Its distant terrain (%s) is deleted for good. It only comes back where you go again.",
+                 facts->here < 0 ? "…" : size);
+        write_line(title, x, FOOT + 24, w, 16, 700, RED, LEFT_OF);
+        write_lines(help, x, FOOT + 50, w, 3, 14, INK);
+        return;
+    }
+    write_line(SAY(it->name), x, FOOT + 24, w, 16, 700, INK, LEFT_OF);
+    write_lines(SAY(it->help), x, FOOT + 50, w, 3, 14, MUTED);
+    const char *news = "";
+    if (menu.did == it->which && !menu.well) news = french() ? "Cela n'a pas fonctionné." : "That did not work.";
+    else if (menu.did == ACT_COPY && it->which == ACT_COPY) news = french() ? "Copié : vous pouvez le coller." : "Copied: you can paste it now.";
+    else if (menu.did == ACT_CLEAR && it->which == ACT_CLEAR)
+        news = french() ? "Effacé. Le terrain autour de vous est déjà enregistré à nouveau." : "Cleared. The land around you is already being recorded again.";
+    else if (it->which == ACT_CLEAR && !facts->visit)
+        news = french() ? "Possible dans un monde, avec le terrain lointain activé." : "Possible in a world, with distant terrain on.";
+    write_line(news, x, FOOT + 126, w, 13.5, 600, AMBER_INK, LEFT_OF);
+}
+
 static void draw_row(int row, const MenuFacts *facts)
 {
     const Row *it = &rows[row];
     double y = ROWS + row_place(row) * ROW, middle = y + ROW / 2.0, x = PANEL + 20, right = PANEL + PANEL_W - 32;
-    int chosen = row == menu.selected[menu.page], over = menu.hover.part >= HIT_ROW && menu.hover.index == row;
+    int chosen = row == chosen_row(menu.page), over = menu.hover.part >= HIT_ROW && menu.hover.index == row;
     char text[256];
     if (it->kind == FACT) {
-        if (it->which == FACT_WORLD) {
-            const char *none = french() ? "aucun" : "none";
-            snprintf(text, sizeof text, "%s", *facts->world ? facts->world : none);
-            char *hash = strrchr(text, '-'); // tells apart worlds of the same name, not for people
-            if (hash && strlen(hash) == 9) *hash = 0;
-        } else if (it->which == FACT_HIDE) {
+        if (it->which == FACT_WORLD) world_text(text, sizeof text, facts);
+        else if (it->which == FACT_ALL) size_text(text, sizeof text, facts->all);
+        else if (it->which == FACT_HERE && !facts->visit) snprintf(text, sizeof text, "–");
+        else if (it->which == FACT_HERE) size_text(text, sizeof text, facts->here);
+        else if (it->which == FACT_HIDE) {
             snprintf(text, sizeof text, "F9   %s", facts->hidden ? (french() ? "masqué" : "hidden") : (french() ? "affiché" : "shown"));
         } else if (it->which == FACT_VIEW) snprintf(text, sizeof text, "Ctrl + F9");
         else (it->which == FACT_FRAMES ? frames_text : status_text)(text, sizeof text, facts);
@@ -72,6 +134,15 @@ static void draw_row(int row, const MenuFacts *facts)
     if (chosen || over) box(x - 4, y + 4, PANEL_W - 32, ROW - 8, 8, chosen ? AMBER_TINT : WHITE, 1);
     if (chosen) box(x - 4, y + 14, 3.5, ROW - 28, 2, AMBER, 1);
     else if (!over) box(x + 8, y + ROW - 1, PANEL_W - 56, 1, 0, LINE, 0.8);
+    if (it->kind == ACTION) {
+        double w = CONTROL_W / 2.0;
+        int asking = it->which == ACT_CLEAR && menu.asking, can = it->which != ACT_CLEAR || facts->visit;
+        write_line(SAY(it->name), x + 16, middle, right - CONTROL_W - x - 28, 16.5, chosen ? 600 : 500, can ? INK : FAINT, LEFT_OF);
+        if (asking) button(SAY(it->value[0]), right - 2 * w, middle, w - 5, RED, menu.sure || (over && menu.hover.part == HIT_LESS));
+        button(asking ? french() ? "Annuler" : "Cancel" : SAY(it->value[0]), right - w, middle, w, can ? AMBER_INK : FAINT,
+               can && (over ? menu.hover.part == HIT_MORE : asking && !menu.sure));
+        return;
+    }
     int at = row_index(it->which), last = row_last(it->which);
     if (it->kind == SWITCH) {
         write_line(SAY(it->name), x + 16, middle, 380, 16.5, chosen ? 600 : 500, INK, LEFT_OF);
@@ -93,23 +164,31 @@ static void draw_row(int row, const MenuFacts *facts)
 
 static void draw_foot(const MenuFacts *facts)
 {
-    int row = menu.hover.part >= HIT_ROW && rows[menu.hover.index].kind != FACT ? menu.hover.index : menu.selected[menu.page];
+    int row = menu.hover.part >= HIT_ROW && rows[menu.hover.index].kind != FACT ? menu.hover.index : chosen_row(menu.page);
     const Row *it = &rows[row];
     double x = PANEL + 32, w = PANEL_W - 64;
     char text[200];
     box(PANEL + 16, FOOT, PANEL_W - 32, 1, 0, LINE, 1);
+    if (it->kind == ACTION) { draw_act(it, facts, x, w); return; }
     write_line(SAY(it->name), x, FOOT + 24, w, 16, 700, INK, LEFT_OF);
     write_lines(SAY(it->help), x, FOOT + 50, w, 3, 14, MUTED);
     unsigned color = MUTED;
     int standard = 0;
     while (settingInfo[it->which].value[standard] != settingInfo[it->which].standard) standard++;
-    const char *value = it->kind == SWITCH ? (french() ? "Désactivé" : "Off") : SAY(it->value[standard]);
+    const char *value = it->kind != SWITCH ? SAY(it->value[standard]) : settingInfo[it->which].standard ? (french() ? "Activé" : "On") : french() ? "Désactivé" : "Off";
     snprintf(text, sizeof text, french() ? "Par défaut : %s" : "Default: %s", value);
     if (it->which == SET_REFLEX && facts->generated && setting[SET_FRAMEGEN] && !setting[SET_REFLEX]) {
         snprintf(text, sizeof text, "%s", french() ? "Actif, car la génération d'images l'est." : "On, because frame generation is.");
         color = AMBER_INK;
     }
+    if (it->which == SET_TARGET && setting[SET_TARGET]) {
+        snprintf(text, sizeof text, french() ? "Détail en ce moment : %d %%" : "Detail right now: %d%%", facts->detail);
+        color = AMBER_INK;
+    }
     write_line(text, x, FOOT + 126, w, 13.5, 600, color, LEFT_OF);
+    if (menu.page > PAGE_LOOKS || facts->cost < 0) return;
+    snprintf(text, sizeof text, french() ? "Carte graphique : %.2f ms par image" : "Graphics card: %.2f ms per frame", facts->cost);
+    write_line(text, x + w / 2, FOOT + 126, w / 2, 13.5, 600, INK, RIGHT_OF);
 }
 
 void draw_menu(const MenuFacts *facts)

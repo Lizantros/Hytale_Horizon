@@ -5,7 +5,7 @@
 #include <string.h>
 #include "horizons/lakes.h"
 
-enum { NODES_UP = 10, DEPTH = 4, FEWEST = 16 }; // nodes in height, and below a surface; water worth following
+enum { DEPTH = 4, FEWEST = 16 }; // nodes below a surface; water worth following
 enum { UNSEEN, WALL, WATER, DRY, LOW, NOWHERE, FLOODED }; // DRY: open, but the water of that node is known
 
 typedef struct {
@@ -38,7 +38,7 @@ static void look(Area *a, int nodeX, int nodeZ)
     int top[HV_SIDE * HV_SIDE], covered[HV_SIDE * HV_SIDE] = {0}; // twice the height of a face, 1 more when it looks up
     for (int i = 0; i < HV_SIDE * HV_SIDE; i++)
         top[i] = -1;
-    for (int y = level - DEPTH < 0 ? 0 : level - DEPTH; own && y < NODES_UP; y++) {
+    for (int y = level - DEPTH < 0 ? 0 : level - DEPTH; own && y < HL_UP; y++) {
         const HvNode *n = a->node(a->x + nodeX, y, a->z + nodeZ);
         for (int i = 0; n && i < n->total; i++) {
             const HvSurfel *s = &n->surfels[i];
@@ -187,7 +187,7 @@ void hl_fill(int x, int z, int side, const HvNode *(*node)(int, int, int), void 
     a.seen = malloc((size_t)a.side * a.side);
     a.water = malloc(cells * sizeof *a.water);
     a.queue = malloc(cells * sizeof *a.queue);
-    for (int height = 0; a.cell && a.seen && a.water && a.queue && height < NODES_UP * HV_SIDE; height++)
+    for (int height = 0; a.cell && a.seen && a.water && a.queue && height < HL_UP * HV_SIDE; height++)
         for (int i = 0; i < a.side * a.side; i++) {
             int nx = a.x + i % a.side, nz = a.z + i / a.side;
             const HvNode *n = node(nx, height >> 5, nz);

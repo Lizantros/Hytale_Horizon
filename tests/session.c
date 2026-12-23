@@ -52,6 +52,11 @@ static void APIENTRY upload(GLuint buffer, GLintptr at, GLsizeiptr size, const v
     uploaded += size;
 }
 
+static void APIENTRY names(GLsizei count, GLuint *name) { memset(name, 1, (size_t)count * sizeof *name); }
+static void APIENTRY textures(GLenum target, GLsizei count, GLuint *name) { (void)target, names(count, name); }
+static void APIENTRY storage(GLuint buffer, GLsizeiptr size, const void *data, GLbitfield how) { (void)buffer, (void)size, (void)data, (void)how; }
+static void APIENTRY view_of(GLuint texture, GLenum format, GLuint buffer) { (void)texture, (void)format, (void)buffer; }
+
 static void *busy(void *unused)
 {
     (void)unused;
@@ -152,6 +157,10 @@ int main(int argc, char **argv)
             assert(batch[i].vertex[k] && batch[i].indices[k]);
         }
     gl.NamedBufferSubData = upload;
+    gl.CreateBuffers = names;
+    gl.CreateTextures = textures;
+    gl.NamedBufferStorage = storage;
+    gl.TextureBuffer = view_of;
     hz.log = say;
     hz.mode = hz.started = hz.available = 1;
     hz.plain = 1; // the commands need no buffer
@@ -240,7 +249,11 @@ int main(int argc, char **argv)
         uploaded = 0;
         native_update_edge(NATIVE_END);
         double before = seconds();
+#ifdef OLD
         view_choose(scene, window, NATIVE_END, SIGHT, detail, 0);
+#else
+        view_choose(scene, window, NATIVE_END, SIGHT, &(HzLooks){.detail = detail, .smooth = 1}, 0);
+#endif
         double took = seconds() - before;
         hw_focus(eye[0], eye[2], NATIVE_END, SIGHT, view.base);
         pictures++;

@@ -8,10 +8,12 @@
 #include "core/log.h"
 #include "horizons/atlas.h"
 #include "horizons/compare.h"
+#include "horizons/disk.h"
 #include "horizons/native.h"
 #include "horizons/pool.h"
 #include "horizons/reach.h"
 #include "horizons/recorder.h"
+#include "horizons/shade.h"
 #include "horizons/visit.h"
 
 static HpPlace place;
@@ -38,16 +40,22 @@ static void open_world(const char *known)
         snprintf(path, sizeof path, "%s", known);
     else if (!place.vague)
         snprintf(path, sizeof path, "%.3990s/%s", root, place.name);
-    else
-        for (int i = 1;; i++) {
-            snprintf(path, sizeof path, "%.3990s/%s.%d", root, place.name, i);
+    else {
+        // A world that was cleared leaves a gap, and there are others behind it.
+        char other[4200];
+        for (int i = 1, gaps = 0; gaps < 32; i++) {
+            snprintf(other, sizeof other, "%.3990s/%s.%d", root, place.name, i);
             struct stat info;
-            if (stat(path, &info))
-                break;
+            if (stat(other, &info)) {
+                if (!gaps++)
+                    memcpy(path, other, sizeof path);
+                continue;
+            }
             // The latest ones, when there are too many.
-            memcpy(candidate[count % HW_CANDIDATES], path, sizeof path);
+            memcpy(candidate[count % HW_CANDIDATES], other, sizeof other);
             count++;
         }
+    }
     unsigned mark = 5381; // tells worlds apart without the names of worlds, players and servers
     for (const char *c = strrchr(path, '/') + 1; *c; c++)
         mark = mark * 33 ^ (unsigned char)*c;
@@ -59,17 +67,17 @@ static char next[4200]; // folder of the world to open, when it is known
 static double since;
 
 // Saving can take long on a slow disk. The game goes on meanwhile, without distant terrain.
-static void restart(const char *known)
+static void restart(const char *known, int discard)
 {
     snprintf(next, sizeof next, "%s", known ? known : "");
     if (!hz.closing)
         since = seconds();
     hz.closing = 1;
     hz.started = 0;
-    int closed = hw_close(known != NULL);
+    int closed = hw_close(discard);
     for (double from = seconds(); !closed && seconds() - from < 0.004;) { // mostly there is little to save
         usleep(500);
-        closed = hw_close(known != NULL);
+        closed = hw_close(discard);
     }
     if (closed)
         visit_continue();
@@ -81,13 +89,15 @@ void visit_continue(void)
         return;
     hz.closing = 0;
     if (seconds() - since > 0.05)
-        hz.log("horizons: saving the last world took %.1f s", seconds() - since);
+        hz.log("horizons: closing the last world took %.1f s", seconds() - since);
     const char *known = *next ? next : NULL;
     pool_reclaim();
     recorder_reset();
     native_reset();
     reach_reset();
     compare_forget();
+    shade_forget();
+    disk_changed();
     hz.rendered = -1;
     hz.started = 0;
     if (!hz.mode || hz.away)
@@ -110,13 +120,38 @@ void hz_leave(void)
     hz.started = 0;
 }
 
-void visit_start(void) { restart(NULL); }
+void visit_start(void) { restart(NULL, 0); }
+
+unsigned hz_visit(void) { return hz.available == 1 && hz.started && !hz.closing ? place.visit + 1 : 0; }
+
+void hz_lamps(const HzLamp *lamps, int count)
+{
+    if (hz_visit())
+        hw_lamps(lamps, count);
+}
+
+int hz_clear(void)
+{
+    if (!hz_visit())
+        return 0;
+    hz.log("horizons: the player clears the terrain of this world");
+    restart(NULL, 1);
+    return 1;
+}
+
+HzDisk hz_disk(void)
+{
+    char all[4200], visit[4200];
+    snprintf(all, sizeof all, "%s/../horizons", directory);
+    snprintf(visit, sizeof visit, "%s/../horizons-1", directory);
+    return disk_use(hz_visit() ? hw_path() : NULL, all, visit);
+}
 
 void visit_recognise(void)
 {
     int match = hw_match();
     if (match >= 0)
-        restart(candidate[match]);
+        restart(candidate[match], 1);
 }
 
 void hz_select(int mode)

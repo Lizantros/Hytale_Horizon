@@ -8,15 +8,25 @@
 
 const Setting settingInfo[SETTINGS] = {
     [SET_TERRAIN] = {"terrain", 2, 3, {0, 1, 2}},          // off, this visit, kept for each world
-    [SET_DISTANCE] = {"distance", 2048, 3, {1024, 2048, 4096}},
+    [SET_DISTANCE] = {"distance", 2048, 4, {1024, 2048, 4096, 8192}},
     [SET_DETAIL] = {"detail", 100, 4, {50, 100, 150, 200}},    // percent of the usual distance for each level
     [SET_FRAMEGEN] = {"frame_generation", 0, 6, {0, 1, 2, 3, 4, 5}}, // pictures between two frames
     [SET_REFLEX] = {"reflex", 0, 3, {0, 1, 2}},            // off, on, on with boost
     [SET_COUNTER] = {"counter", 0, 2, {0, 1}},
     [SET_KEY] = {"menu_key", 74, 4, {74, 73, 65, 67}},     // scancodes: Home, Insert, F8, F10
     [SET_LANGUAGE] = {"language", 1, 2, {1, 2}},           // English, French
+    [SET_SMOOTH] = {"smooth_detail", 1, 2, {0, 1}},
+    [SET_WATER] = {"water_reflections", 1, 2, {0, 1}},
+    [SET_TARGET] = {"fps_target", 0, 6, {0, 30, 60, 90, 120, 144}}, // of the game; 0: the detail stays as chosen
+    [SET_LIGHTS] = {"distant_lights", 1, 2, {0, 1}},
+    [SET_SHADOWS] = {"distant_shadows", 1, 2, {0, 1}},
+    [SET_HOOK] = {"hook", 1, 2, {0, 1}},       // 0: the game's OpenGL is left alone, only the checks run
+    [SET_SHADERS] = {"shaders", 1, 2, {0, 1}}, // 0: the game's shaders stay as they are, without distant terrain
+    [SET_OVERLAY] = {"overlay", 1, 2, {0, 1}}, // 0: neither menu nor counter
+    [SET_CHECK] = {"check", 1, 3, {0, 1, 2}},  // 1: swaps are timed, 2: every picture is looked at too, see src/hook/watch.c
+    [SET_SEAMS] = {"seams", 1, 3, {0, 1, 2}},  // no lines between blocks: never, when the driver forces its filtering, always
 };
-int setting[SETTINGS] = {2, 2048, 100, 0, 0, 0, 74, 1};
+int setting[SETTINGS] = {2, 2048, 100, 0, 0, 0, 74, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1};
 
 static int allowed(const Setting *info, int value)
 {

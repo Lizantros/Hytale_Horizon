@@ -6,6 +6,7 @@
 #include "horizons/pool.h"
 #include "horizons/recorder.h"
 #include "horizons/renderer.h"
+#include "horizons/timer.h"
 #include "horizons/visit.h"
 
 struct HzShared hz;
@@ -24,6 +25,8 @@ HzHealth hz_health(void)
     hz.health = (HzHealth){0};
     return now;
 }
+
+float hz_cost(void) { return hz.available == 1 && hz.mode && hz.started ? timer_latest() : -1; }
 
 void hz_setup(HzProc (*get)(const char *), char *(*read)(const char *, size_t *), void (*log)(const char *, ...),
               const char *directory)
@@ -47,6 +50,7 @@ void hz_setup(HzProc (*get)(const char *), char *(*read)(const char *, size_t *)
         log(PROBLEM "horizons: cannot map the transfer buffers");
         return;
     }
+    timer_setup();
     hz.available = 1;
     log("horizons: GPU terrain pipeline ready%s", hz.plain ? ", for OpenGL 4.1" : "");
 }

@@ -20,6 +20,8 @@ start world tests/world.sh
 start world-threads env SANITIZE=thread tests/world.sh
 start menu tests/menu.sh
 start menu-canvas env CANVAS=1 tests/menu.sh
+start looks tests/looks.sh
+start packs tests/packs.sh
 start generator tests/generator.sh
 start place python3 tests/test_place.py
 start install python3 tests/test_install.py

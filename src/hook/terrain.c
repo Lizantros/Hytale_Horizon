@@ -1,13 +1,17 @@
 // See terrain.h.
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include "core/clock.h"
 #include "core/files.h"
 #include "core/settings.h"
 #include "hook/camera.h"
 #include "hook/frame.h"
 #include "hook/generator.h"
+#include "hook/lights.h"
 #include "hook/shaders.h"
 #include "hook/terrain.h"
+#include "hook/watch.h"
 #include "horizons/horizons.h"
 #include "horizons/voxels.h"
 #include "menu/menu.h"
@@ -16,6 +20,7 @@ enum { NATIVE_RADIUS = 384 }; // of the game's terrain, where its fog does not t
 
 static unsigned horizonImage;
 static int hidden; // distant terrain, for a look at the game alone
+static int detail = 100; // see terrain_detail
 static int litFrame, followed, nearRadius, dropped;
 static char worldName[160];
 
@@ -26,7 +31,7 @@ static void follow_world(void)
     followed = frame;
     hidden = menu_hides(); // for the whole frame
     static int ready;
-    if (!ready) {
+    if (!ready && setting[SET_TERRAIN]) { // without it nothing is taken from the graphics card
         char directory[4200];
         snprintf(directory, sizeof directory, "%s/files", mod_directory());
         hz_setup(gl_function, read_file, log_line, directory);
@@ -35,7 +40,7 @@ static void follow_world(void)
     const HpPlace *place = hp_poll();
     if (strcmp(worldName, place->ready ? place->name : "")) snprintf(worldName, sizeof worldName, "%s", place->ready ? place->name : "");
     hz_select(setting[SET_TERRAIN]);
-    hz_detail(setting[SET_DETAIL]);
+    hz_looks(&(HzLooks){.detail = detail, .smooth = setting[SET_SMOOTH], .shadows = setting[SET_SHADOWS]});
     hz_place(place);
 }
 
@@ -47,6 +52,7 @@ static void lighting(Program *p)
     r_glGetIntegerv(GL_VIEWPORT, viewport);
     if (viewport[2] < 320 || viewport[3] < 200) return; // a picture in the interface
     litFrame = frame;
+    lights_scene(scene);
     float end = scene[205]; // the fog ends where the game's own terrain does
     nearRadius = end >= 32 && end <= 2048 ? (int)end : NATIVE_RADIUS;
     static char fogWorld[sizeof worldName];
@@ -71,6 +77,10 @@ static void before_draw(GLsizei count, GLenum type, const void *indices, int ele
         if (litFrame == frame) generator_before_interface();
         return;
     }
+    if (p->kind == SHADER_LIGHTS) {
+        lights_drawn(p);
+        return;
+    }
     if (p->mesh >= 0 || p->kind == SHADER_LIGHTING) {
         follow_world();
         generator_render_begins();
@@ -80,7 +90,10 @@ static void before_draw(GLsizei count, GLenum type, const void *indices, int ele
         static int atlasFrame;
         if (atlasFrame != frame && p->textureUnit >= 0) {
             r_glGetIntegeri_v(GL_TEXTURE_BINDING_2D_ARRAY, (GLuint)p->textureUnit, &atlas);
-            if (atlas) atlasFrame = frame;
+            if (atlas) {
+                atlasFrame = frame;
+                if (frame == 30 || frame % 600 == 0) watch_texture(p->textureUnit);
+            }
         }
         if (atlas || atlasFrame == frame)
             hz_mesh(frame, p->mesh, camera_scene(), p->matrix, (GLuint)atlas, count, (size_t)indices);
@@ -93,23 +106,43 @@ static void before_draw(GLsizei count, GLenum type, const void *indices, int ele
         if (tint[0] + tint[1] + tint[2] > 0) hz_water(tint);
     }
     if (p->kind == SHADER_LIGHTING) lighting(p);
-    if (p->reach >= 0 && p->reachFrame != frame) {
-        static const float none[HZ_SECTORS];
-        int on = setting[SET_TERRAIN] && !hidden;
-        p->reachFrame = frame;
-        if (on || p->reachSet) r_glProgramUniform1fv(programs_current_id(), p->reach, HZ_SECTORS, on ? hz_reach() : none);
-        p->reachSet = on;
+    if (p->fogAt >= 0 && p->fogFrame != frame) {
+        HzFog fog = hz_fog();
+        p->fogFrame = frame;
+        r_glProgramUniform2f(programs_current_id(), p->fogAt, setting[SET_TERRAIN] && !hidden ? fog.end : 0, (float)fog.side);
+        static int bound; // nothing else uses this unit
+        if (fog.texture && bound != frame) {
+            GLint unit;
+            r_glGetIntegerv(GL_ACTIVE_TEXTURE, &unit);
+            r_glActiveTexture(GL_TEXTURE0 + FOG_UNIT);
+            r_glBindTexture(GL_TEXTURE_BUFFER, fog.texture);
+            r_glActiveTexture((GLenum)unit);
+            bound = frame;
+        }
     }
     if (p->valid >= 0) {
         int valid = litFrame == frame && horizonImage;
         r_glProgramUniform1i(programs_current_id(), p->valid, valid);
         if (!valid) return;
+        // Starts again each hour, or the numbers get too large for smooth waves.
+        if (p->looks >= 0)
+            r_glProgramUniform2f(programs_current_id(), p->looks, setting[SET_WATER] ? (float)fmod(seconds(), 3600) : -1,
+                                 (float)setting[SET_LIGHTS]);
         // The game uses fewer than 32 units: nothing to put back but the active one.
         GLint unit;
         r_glGetIntegerv(GL_ACTIVE_TEXTURE, &unit);
         r_glActiveTexture(GL_TEXTURE0 + HORIZON_UNIT);
         r_glBindTexture(GL_TEXTURE_2D, horizonImage);
         r_glBindSampler(HORIZON_UNIT, 0);
+        if (p->shadeAt >= 0) {
+            HzShade shade = hz_shade();
+            if (p->cascades >= 0) r_glProgramUniform1i(programs_current_id(), p->cascades, setting[SET_SHADOWS] ? programs_cascades() : 0);
+            for (int i = 0; i < HZ_MAPS; i++)
+                r_glProgramUniform4f(programs_current_id(), p->shadeAt + i, shade.map[i].x, shade.map[i].z,
+                                     (float)(shade.map[i].place * 2 + shade.map[i].turned), shade.map[i].place < 0 ? 0 : shade.strength);
+            r_glActiveTexture(GL_TEXTURE0 + SHADE_UNIT);
+            if (shade.strength > 0) r_glBindTexture(GL_TEXTURE_BUFFER, shade.texture);
+        }
         r_glActiveTexture((GLenum)unit);
     }
 }
@@ -141,6 +174,8 @@ int terrain_dropped(void)
     dropped = 0;
     return count;
 }
+void terrain_detail(int percent) { detail = percent; }
+int terrain_drawn(void) { return litFrame == frame && horizonImage; }
 int terrain_lit(void) { return litFrame == frame; }
 const char *terrain_world(void) { return worldName; }
 

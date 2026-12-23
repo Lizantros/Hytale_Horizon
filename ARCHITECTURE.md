@@ -25,9 +25,13 @@ struct, and its header says what others may do with it.
 
 1. `programs.c` recognises the shaders that matter when the game compiles them (`shaders.c`), and adds
    distant terrain to its lighting, sky and fog.
+   `packs.c` holds the added lines, with the shader pack of the player when there is one. Shaders of other
+   mods that ask for distant terrain get `interface.glsl` instead: see [SHADERS.md](SHADERS.md).
 2. `camera.c` keeps copies of the scene data the game uploads.
 3. `terrain.c` hands each terrain mesh the game draws to `hz_mesh`, and calls `hz_render` right before
    the lighting, which then mixes both by depth.
+   `lights.c` reads the list of lights that belong to objects, `lamps.c` finds those that stand still, and
+   `hz_lamps` lets them shine on the recorded land.
 4. `hook.c`, at the swap: draws the compare view and the menu (`overlay.c`), then lets `generator.c`
    show the frame, or the game when frame generation is off.
 
@@ -38,15 +42,49 @@ struct, and its header says what others may do with it.
 | `recorder.c`, `atlas.c` | copy meshes and block textures from the GPU, without waiting for it | render |
 | `world.c` | owns all nodes, their files and levels; recognises worlds that servers do not name | worker |
 | `voxels.c`, `lakes.c` | meshes to surfels, eight nodes to a coarser one, water that was lost; no OpenGL | worker |
-| `view.c`, `native.c`, `reach.c` | what to draw: finer nearby, nothing where the game draws | render |
+| `falls.c` | the sides of falling water and lava, for land recorded when only their tops were kept; no OpenGL | worker |
+| `gaps.c` | ground for places that were never recorded, guessed from their edges; no OpenGL | worker |
+| `crowns.c` | leaves for trees that were seen without: learns their shape and color from whole trees | worker |
+| `glow.c` | light that is not in the recorded terrain: of lava, for terrain from before light was kept, and of objects | worker |
+| `view.c`, `native.c` | what to draw: finer nearby, nothing where the game draws | render |
+| `reach.c` | where the land is known, so that the game's fog stays off it | render |
 | `pool.c`, `renderer.c`, `gpu.c` | surfels on the GPU, and the picture of them | render |
-| `compare.c`, `visit.c`, `place.c` | the compare view; opening the folder of the world; where the player is | render |
+| `shade.c` | how high the shadows of hills and trees reach, from the nodes, for the lighting: a fine map nearby and a coarse one | render |
+| `timer.c` | what that picture costs the graphics card, for the menu and the log | render |
+| `compare.c`, `visit.c`, `place.c` | the compare view; opening, clearing and closing the folder of the world; where the player is | render |
+| `disk.c` | how much room the files take, while the menu shows it | its own |
 
 A *node* is a cube of 32³ voxels. At level 0 it is a chunk of the game, and each level doubles the size
 of a voxel, up to level 5. A *surfel* is one visible face, tuft of leaves or piece of water, in 8 bytes
 (`voxels.h`). Files are `horizons/<world>/v<level>.<x>.<z>.bin`. When the meaning of their content
 changes, raise `VERSION` in `world.c`: coarse levels are then made again from level 0 in the background,
 and level 0 stays as it is, because the player would have to walk there again.
+
+What the player chooses about the looks arrives in one `HzLooks` (`horizons.h`), from the settings in
+`hook/terrain.c`, and the detail from `hook/pace.c`, which lowers it for a wanted frame rate. With `smooth`, a node
+and its children are both drawn while one turns into the other, and share the pixels between them (`Part` in
+`view.c`).
+
+The game draws no leaves for the chunks farthest away. `crowns.c` guesses them, and a node of level 0
+tells which it has in `childMask`: `HW_OWN` from the game, `HW_GROWN` guessed. Those of the game always win.
+
+It does not hand over what it never drew either, such as the floor of a valley behind a hill. `gaps.c`
+fills holes of up to 40,000 blocks that have known land all around: `HW_MENDED` in `childMask`, and
+`hv_guessed` for the faces. Real ground removes the guess in its chunk. Land that just ends stays open.
+
+Whatever is no plain cube comes as a model: stairs, roofs, fences, statues, and what players make. There is no
+list of them. `hv_chunk` looks at the model of each block from its six sides, on a grid of 8 x 8, and lays one flat
+piece over what shows there (`HV_PATCH` in `voxels.h`): a slope stays a slope and a post stays thin. This is
+for level 0 alone, and `voxel.vert` draws it. Coarser levels only take those that fill much of their block.
+Land from before that has whole blocks in their place until it is seen again.
+
+A chunk can have several transparent meshes, for water, lava and crystals. `recorder.c` records them together,
+as soon as a whole picture has shown which there are, and the worker takes meshes in the order they were recorded.
+The game does not tell when a mesh is gone: `gone` in `recorder.c` sees that it is not drawn any more. Falling
+water and lava keep their sides as faces (`hv_falls`), solid from afar.
+
+Where the game's terrain turns into the distant one, its water goes last: first the bottom under it, then the
+water itself, or one would see through both. The mask in `native.c` also tells where the game has no water yet.
 
 The worker owns the nodes. The render thread reads them under `hw_lock`, and only tries to take it: when
 the worker is busy, the last view serves again.
@@ -72,15 +110,19 @@ does the writing, so a line costs the game some microseconds.
   short: that one has no last line `ended, problems: 0`.
 - `core/crash.c` adds where the mod crashed, when it was the mod. `addr2line -f -e <library> <place>`
   gives the function; for Windows add the ImageBase that `objdump -p` tells to the place.
+- The menu copies the log (`log_copy`), shortened to what a report on GitHub takes, with the end of the crashed one
+  when the run before was cut short.
 - Players share their logs. `log.c` takes the player's name and folders out of every line, and nobody
   writes the names of worlds or servers.
 - Files of the terrain that cannot be read are put aside as `.damaged`, never written over.
 
 ## Rules
 
+- What SHADERS.md promises to shader packs and other mods stays as it is. Without them, no shader may change.
 - OpenGL functions above 4.1 need a replacement in `gl/gl41.c`, and Cairo functions one in `src/canvas`.
 - The library must load with the glibc of the Flatpak runtime; `build.sh` checks that.
-- Prefixes: `hz_` distant terrain, `hw_` its worker, `hv_` voxels, `hl_` lakes, `hp_` place, `hf_` frame
-  generation.
+- Prefixes: `hz_` distant terrain, `hw_` its worker, `hv_` voxels, `hc_` crowns, `hg_` glow, `hl_` lakes,
+  `hs_` the sides of falls, `hm_` gaps, `hp_` place,
+  `hf_` frame generation.
 - Run `tests/all.sh` before each push. GitHub runs it too, and the tests for Windows and macOS.
 - A bug that is fixed gets a test that fails without the fix.

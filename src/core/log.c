@@ -13,6 +13,7 @@
 
 enum { LINES = 20000, PROBLEM_LINES = 5000, KINDS = 128, SHOWN = 3 };
 static const char ENDED[] = "ended, problems: "; // the last line of a run that was not cut short
+static const char CUT[] = "the run before was cut short, "; // in the first line after such a run
 static const char FULL[] = "the log is long enough: only problems from here on\n";
 
 // ---- What is written
@@ -89,7 +90,7 @@ static int open_log(void)
     int file = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0644);
     if (!ended && kept) {
         size_t at = stamp(line, sizeof line);
-        int more = snprintf(line + at, sizeof line - at, "the run before was cut short, by a crash or by force: its log is now %s\n", name);
+        int more = snprintf(line + at, sizeof line - at, "%sby a crash or by force: its log is now %s\n", CUT, name);
         put(file, line, at + (size_t)more);
     }
     return file;
@@ -182,6 +183,57 @@ static void hide_own(char *text)
             *to++ = *from++;
     }
     *to = 0;
+}
+
+// ---- A copy to paste
+
+// Adds a log to a text: whole lines, with a gap where it has more than `head` and `tail` bytes. Returns the new end.
+static char *add_file(char *to, const char *name, size_t head, size_t tail)
+{
+    char path[PATH_MAX + 48];
+    snprintf(path, sizeof path, "%s/%s", mod_directory(), name);
+    FILE *file = fopen(path, "rb");
+    if (!file) return to;
+    to += sprintf(to, "== %s\n", name);
+    fseek(file, 0, SEEK_END);
+    long size = ftell(file);
+    rewind(file);
+    int whole = size <= (long)(head + tail);
+    char *from = to, *end = to + fread(to, 1, whole ? head + tail : head, file);
+    while (end > from && end[-1] != '\n') end--; // the last line may not be finished
+    if (!whole) {
+        end += sprintf(end, "[...]\n");
+        fseek(file, -(long)tail, SEEK_END);
+        size_t length = fread(end, 1, tail, file);
+        const char *line = memchr(end, '\n', length);
+        size_t skipped = line ? (size_t)(line + 1 - end) : length;
+        length -= skipped;
+        memmove(end, end + skipped, length);
+        from = end;
+        end += length;
+        while (end > from && end[-1] != '\n') end--;
+    }
+    fclose(file);
+    return end;
+}
+
+char *log_copy(void)
+{
+    enum { HEAD = 6000, TAIL = 38000, OLD_HEAD = 1000, OLD_TAIL = 14000 }; // GitHub takes 65,536
+    char *text = malloc(HEAD + TAIL + OLD_HEAD + OLD_TAIL + 256);
+    if (!text) return NULL;
+    char *end = add_file(text, "horizon.log", HEAD, TAIL);
+    *end = 0;
+    if (strstr(text, CUT)) end = add_file(end, "horizon.crashed.log", OLD_HEAD, OLD_TAIL);
+    *end = 0;
+    if (end == text) {
+        free(text);
+        return NULL;
+    }
+    for (char *c = text; c < end; c++)
+        if (!*c) *c = '?'; // a disk that failed: the rest is still worth reading
+    hide_own(text); // once more: the older log may be of an earlier version
+    return text;
 }
 
 // ---- Writing

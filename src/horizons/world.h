@@ -1,21 +1,29 @@
 // Horizons: the terrain known in one world slot, as a tree of nodes six levels deep. A worker
 // thread turns captured meshes into nodes, builds the coarser ones and keeps them on disk.
 #pragma once
+#include "horizons/horizons.h"
 #include "horizons/voxels.h"
 
 enum { HW_LEVELS = 6, HW_TOP = HW_LEVELS - 1, HW_CANDIDATES = 8 }; // the coarsest node covers 1,024 blocks
+
+// Where the leaves of a chunk come from: the game, or crowns.c, until the game shows its own.
+// HW_MENDED: some of its ground is guessed, see gaps.h.
+enum { HW_OWN = 1, HW_GROWN = 2, HW_MENDED = 4 };
 
 typedef struct HwNode {
     int level, x, y, z; // position in nodes of this level
     HvNode data;
     uint32_t columns[HV_SIDE]; // rows of z: where something has been seen from above
-    uint8_t childMask;         // children with surfels, whether they are in memory or not
-    uint8_t queued;            // worker: waits to be rebuilt
+    uint8_t childMask;         // children with surfels, whether they are in memory or not; HW_* of a chunk
+    uint8_t queued;            // worker: waits to be rebuilt; for a chunk: for its wood to be looked at
+    uint8_t bare;              // worker: a chunk that waits for leaves
     struct HwNode *parent, *child[8];
     struct HwNode *hashNext, *next, *previous; // the list of its level
     // Render thread, under the lock.
     int gpuAt, gpuSize; // surfels in the pool; size 0 when not there
     int gpuCount[HV_KINDS], gpuStale, gpuUsed;
+    float finer; // how much of its children is drawn instead of it, from 0 to 1
+    unsigned chosen; // the choice of nodes that `finer` is of
 } HwNode;
 
 typedef struct {
@@ -23,6 +31,8 @@ typedef struct {
     HvMesh mesh;       // must stay valid until *pending drops
     int *pending;      // decremented when done
     int last;          // no further try: take it even where textures are missing
+    int part;          // not 0: more of the same kind for this chunk, on top of what the last job brought
+    int gone;          // the chunk has no mesh of this kind any more
 } HwJob;
 
 typedef struct {
@@ -46,6 +56,8 @@ typedef struct {
 } HwSaved;
 HwSaved hw_saved(void);
 void hw_atlas(HvAtlas atlas); // takes the texels
+enum { HW_LAMPS = 64 };
+void hw_lamps(const HzLamp *lamps, int count); // all there are, see hz_lamps; may be told again and again
 int hw_busy(void);
 int hw_flush(double seconds); // waits for the queue; for tests
 

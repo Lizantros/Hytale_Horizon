@@ -16,7 +16,7 @@ enum { BUFFER_UNIT = 33, SLOTS = 4, LOCATIONS = 9, DECLARED = 12, SHADERS = 16, 
     X(BufferData, PFNGLBUFFERDATAPROC) X(BufferSubData, PFNGLBUFFERSUBDATAPROC)                                    \
     X(CheckFramebufferStatus, PFNGLCHECKFRAMEBUFFERSTATUSPROC) X(CopyBufferSubData, PFNGLCOPYBUFFERSUBDATAPROC)    \
     X(DeleteBuffers, PFNGLDELETEBUFFERSPROC) X(DeleteTextures, PFNGLDELETETEXTURESPROC)                            \
-    X(DrawArrays, PFNGLDRAWARRAYSPROC)                \
+    X(DrawArrays, PFNGLDRAWARRAYSPROC) X(DrawElementsBaseVertex, PFNGLDRAWELEMENTSBASEVERTEXPROC)                  \
     X(FramebufferTexture2D, PFNGLFRAMEBUFFERTEXTURE2DPROC) X(FramebufferTextureLayer, PFNGLFRAMEBUFFERTEXTURELAYERPROC) \
     X(GenBuffers, PFNGLGENBUFFERSPROC) X(GenFramebuffers, PFNGLGENFRAMEBUFFERSPROC) X(GenTextures, PFNGLGENTEXTURESPROC) \
     X(GenVertexArrays, PFNGLGENVERTEXARRAYSPROC) X(GetBufferParameteriv, PFNGLGETBUFFERPARAMETERIVPROC)            \
@@ -207,7 +207,10 @@ static void APIENTRY e_glBindTextureUnit(GLuint index, GLuint texture)
 
 // ---- Textures and framebuffers
 
-static GLenum binding(GLenum target) { return target == GL_TEXTURE_2D ? GL_TEXTURE_BINDING_2D : GL_TEXTURE_BINDING_2D_ARRAY; }
+static GLenum binding(GLenum target)
+{
+    return target == GL_TEXTURE_2D ? GL_TEXTURE_BINDING_2D : target == GL_TEXTURE_BUFFER ? GL_TEXTURE_BINDING_BUFFER : GL_TEXTURE_BINDING_2D_ARRAY;
+}
 static GLenum target_of(GLuint texture)
 {
     for (int i = 0; i < 8; i++)
@@ -229,6 +232,13 @@ static void APIENTRY e_glCreateTextures(GLenum target, GLsizei count, GLuint *na
         remember(names[i], target);
     }
     r_glBindTexture(target, (GLuint)before);
+}
+static void APIENTRY e_glTextureBuffer(GLuint texture, GLenum format, GLuint buffer)
+{
+    GLint before = integer(GL_TEXTURE_BINDING_BUFFER);
+    r_glBindTexture(GL_TEXTURE_BUFFER, texture);
+    r_glTexBuffer(GL_TEXTURE_BUFFER, format, buffer);
+    r_glBindTexture(GL_TEXTURE_BUFFER, (GLuint)before);
 }
 static void APIENTRY e_glDeleteTextures(GLsizei count, const GLuint *names)
 {
@@ -321,7 +331,14 @@ static void APIENTRY e_glVertexArrayVertexBuffer(GLuint a, GLuint b, GLuint c, G
 static void APIENTRY e_glVertexArrayAttribIFormat(GLuint a, GLuint b, GLint c, GLenum d, GLuint e) { (void)a; (void)b; (void)c; (void)d; (void)e; }
 static void APIENTRY e_glVertexArrayAttribBinding(GLuint a, GLuint b, GLuint c) { (void)a; (void)b; (void)c; }
 static void APIENTRY e_glVertexArrayBindingDivisor(GLuint a, GLuint b, GLuint c) { (void)a; (void)b; (void)c; }
-static void APIENTRY e_glMultiDrawArraysIndirect(GLenum a, const void *b, GLsizei c, GLsizei d) { (void)a; (void)b; (void)c; (void)d; }
+static void APIENTRY e_glMultiDrawElementsIndirect(GLenum a, GLenum b, const void *c, GLsizei d, GLsizei e) { (void)a; (void)b; (void)c; (void)d; (void)e; }
+static void APIENTRY e_glVertexArrayElementBuffer(GLuint array, GLuint buffer)
+{
+    GLint before = integer(GL_VERTEX_ARRAY_BINDING);
+    r_glBindVertexArray(array);
+    r_glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffer);
+    r_glBindVertexArray((GLuint)before);
+}
 static void APIENTRY e_glMemoryBarrier(GLbitfield which) { (void)which; }
 
 // ---- Shaders
@@ -506,13 +523,13 @@ static void APIENTRY e_glDrawArrays(GLenum mode, GLint first, GLsizei count)
     attach_buffers();
     r_glDrawArrays(mode, first, count);
 }
-void gl41_draw(const GLuint (*command)[4], const GLint (*node)[4], int commands)
+void gl41_draw(const GLuint (*command)[5], const GLint (*node)[4], int commands)
 {
     attach_buffers();
     GLuint last = ~0u;
     for (int i = 0; gl.used && i < commands; i++) {
-        if (command[i][3] != last) r_glUniform4iv(gl.used->node, 1, node[last = command[i][3]]);
-        r_glDrawArrays(GL_TRIANGLES, (GLint)command[i][2], (GLsizei)command[i][0]);
+        if (command[i][4] != last) r_glUniform4iv(gl.used->node, 1, node[last = command[i][4]]);
+        r_glDrawElementsBaseVertex(GL_TRIANGLES, (GLsizei)command[i][0], GL_UNSIGNED_SHORT, NULL, (GLint)command[i][3]);
     }
 }
 
@@ -551,10 +568,10 @@ GlProc gl41_proc(const char *name)
     static const struct { const char *name; GlProc function; } stands[] = {
         E(glCreateBuffers), E(glNamedBufferStorage), E(glNamedBufferSubData), E(glClearNamedBufferData), E(glGetNamedBufferParameteriv), E(glCopyNamedBufferSubData),
         E(glMapNamedBufferRange), E(glDeleteBuffers), E(glBindBuffer), E(glBindBufferBase), E(glBindBufferRange), E(glGetIntegerv),
-        E(glGetIntegeri_v), E(glGetInteger64i_v), E(glBindTextureUnit), E(glCreateTextures), E(glDeleteTextures), E(glTextureStorage2D),
+        E(glGetIntegeri_v), E(glGetInteger64i_v), E(glBindTextureUnit), E(glCreateTextures), E(glDeleteTextures), E(glTextureBuffer), E(glTextureStorage2D),
         E(glGetTextureLevelParameteriv), E(glGetTextureSubImage), E(glNamedFramebufferTexture), E(glCheckNamedFramebufferStatus),
         E(glBlitNamedFramebuffer), E(glEnableVertexArrayAttrib), E(glVertexArrayVertexBuffer), E(glVertexArrayAttribIFormat),
-        E(glVertexArrayAttribBinding), E(glVertexArrayBindingDivisor), E(glMultiDrawArraysIndirect), E(glMemoryBarrier), E(glShaderSource),
+        E(glVertexArrayAttribBinding), E(glVertexArrayBindingDivisor), E(glMultiDrawElementsIndirect), E(glVertexArrayElementBuffer), E(glMemoryBarrier), E(glShaderSource),
         E(glAttachShader), E(glLinkProgram), E(glUseProgram), E(glUniform1f), E(glUniform1fv), E(glUniform1i), E(glUniform2i), E(glUniform2f), E(glUniform3f),
         E(glUniform4i), E(glUniformMatrix4fv), E(glDrawArrays)};
 #undef E

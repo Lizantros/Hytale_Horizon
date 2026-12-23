@@ -3,7 +3,17 @@
 #include <assert.h>
 #include <dirent.h>
 #include <stdarg.h>
+#include "../src/horizons/crowns.h"
+static int grows; // how often leaves were worked out for a chunk
+static int count_grow(HvNode *out, const HvNode *const near[27])
+{
+    __atomic_fetch_add(&grows, 1, __ATOMIC_RELAXED);
+    return hc_grow(out, near);
+}
+#define hc_grow count_grow
 #include "../src/horizons/world.c"
+#undef hc_grow
+#include "trees.h"
 
 static int problems;
 static void say(const char *format, ...)
@@ -94,6 +104,190 @@ static void cut(const char *path, long length)
     assert(f && fwrite(data, 1, (size_t)length, f) == (size_t)length && !fclose(f));
 }
 
+static HwNode *put(int x, int y, HvNode data, uint8_t leaves)
+{
+    block_of(0, x, 0);
+    HwNode *n = find(0, x, y, 0);
+    if (!n) n = insert(0, x, y, 0);
+    assert(n);
+    store(n, data, leaves);
+    if (leaves & HW_OWN) hw.kinds = hc_learn(&n->data);
+    queue_wood(n, CHANGED);
+    return n;
+}
+
+static void settle(void)
+{
+    do
+        hw.lookedAt = -10;
+    while (grow_some() || hw.kinds > hw.looked);
+    rebuild_some(1 << 30);
+}
+
+// Chunks far away come without their leaves. They get some like those of the trees seen whole, into the
+// air above as well, until the game shows their own.
+static void forest(const char *path)
+{
+    snprintf(hw.path, sizeof hw.path, "%s", path);
+    hw.log = say;
+    HwNode *far = put(20, 3, trees(0, 20, 0x305070), 0);
+    settle();
+    assert(!far->childMask && !leaves_of(&far->data, 0, 32) && !find(0, 20, 4, 0)); // no tree is known yet
+    for (int i = 0; i < 8; i++) put(i * 2, 3, trees(1, 0, 0x305070), HW_OWN);
+    settle();
+    HwNode *above = find(0, 20, 4, 0), *coarse = find(1, 10, 1, 0);
+    assert(far->childMask == HW_GROWN && leaves_of(&far->data, 26, 32) > 500 && !leaves_of(&far->data, 0, 26));
+    assert(above && above->childMask == HW_GROWN && leaves_of(&above->data, 0, 2) > 100 && coarse && coarse->data.count[HV_LEAF] > 50);
+    int guessed = leaves_of(&far->data, 0, 32);
+    HwNode *whole = find(0, 0, 3, 0);
+    assert(whole->childMask == HW_OWN && leaves_of(&whole->data, 0, 32) == 1904);
+    put(20, 3, trees(1, 20, 0x305070), HW_OWN);
+    settle();
+    assert(far->childMask == HW_OWN && leaves_of(&far->data, 0, 32) != guessed && !above->data.total);
+    clean_up();
+    printf("forest: %d leaves for trees seen from afar\n", guessed);
+}
+
+// Chunks around one that was never recorded: it gets ground that is only a guess, and loses it to the real one.
+static void gap(const char *path)
+{
+    snprintf(hw.path, sizeof hw.path, "%s", path);
+    for (int i = 0; i < 9; i++)
+        if (i != 4) {
+            HvNode flat = {.surfels = malloc(1024 * sizeof(HvSurfel)), .total = 1024, .count = {[HV_YP] = 1024}};
+            for (int k = 0; k < 1024; k++)
+                flat.surfels[k] = (HvSurfel){(uint32_t)((k & 31) | 9 << 5 | (k >> 5) << 10 | HV_YP << 15 | 15 << 18), 0x55204060u};
+            block_of(0, i % 3, i / 3);
+            HwNode *n = insert(0, i % 3, 3, i / 3);
+            store(n, flat, 0);
+            ground_seen(n);
+        }
+    assert(!mend_one(seconds() - 5) && hw.patchyCount == 1); // more may come
+    assert(mend_one(seconds()) && !hw.patchyCount);
+    HwNode *n = find(0, 1, 3, 1);
+    assert(n && n->childMask == HW_MENDED && n->data.count[HV_YP] == 1024 && n->data.total == 1024);
+    assert(hv_y(&n->data.surfels[0]) == 9);
+    rebuild_some(1 << 30);
+    HwNode *up = find(1, 0, 1, 0);
+    assert(up && up->data.count[HV_YP] == 1024);
+
+    // The real ground lies higher up.
+    HvNode real = {.surfels = malloc(sizeof(HvSurfel)), .total = 1, .count = {[HV_YP] = 1}};
+    real.surfels[0] = (HvSurfel){4u << 5 | HV_YP << 15, 0};
+    HwNode *seen = insert(0, 1, 4, 1);
+    store(seen, real, 0);
+    ground_seen(seen);
+    n = find(0, 1, 3, 1);
+    assert((!n || !n->data.total) && seen->data.total == 1);
+    clean_up();
+    puts("gap: filled, and given up for the real ground");
+}
+
+// How the only surfel of a chunk is lit, once the worker has nothing left to do.
+static uint32_t light_of(int x, int y, int z)
+{
+    assert(hw_flush(10));
+    usleep(300000); // it looks for lamps now and then
+    hw_lock();
+    HwNode *n = hw_find(0, x, y, z);
+    assert(n && n->data.total == 1);
+    uint32_t color = n->data.surfels[0].color;
+    hw_unlock();
+    return color & HV_LIT ? color & (HV_LIT | 0x060707) : 0;
+}
+
+// As the hook does it, again and again: a busy worker is not waited for.
+static void tell_lamps(const HzLamp *lamps, int count)
+{
+    for (int i = 0; i < 20; i++, usleep(10000))
+        hw_lamps(lamps, count);
+}
+
+// The light of an object, as of a statue: on what is known, on what is recorded again, and gone with it.
+static void statue(const char *path)
+{
+    static const HzLamp lamp = {{8, 100, 5}, {1, 0.5f, 0}}; // the surfel lies at 5, 104, 5
+    begin(path);
+    give(0, 3, 0);
+    give(4, 3, 0);
+    assert(!light_of(0, 3, 0));
+    tell_lamps(&lamp, 1);
+    uint32_t lit = light_of(0, 3, 0);
+    assert(lit & HV_LIT && (lit & 7) > (lit >> 8 & 7) && !(lit >> 17 & 3) && !light_of(4, 3, 0));
+    give(0, 3, 0);
+    assert(light_of(0, 3, 0) == lit);
+    tell_lamps(NULL, 0);
+    assert(light_of(0, 3, 0) == lit); // until the game shows the place again
+    give(0, 3, 0);
+    assert(!light_of(0, 3, 0));
+    hw_stop(1);
+    puts("statue: shines on the land around it, and no longer than it stands there");
+}
+
+// Changes the version in the head of every file, to that of an earlier version of the mod.
+static int age(const char *path, int version)
+{
+    int count = 0;
+    DIR *d = opendir(path);
+    assert(d);
+    for (struct dirent *e; (e = readdir(d));) {
+        char file[4600];
+        if (!after_name(e->d_name))
+            continue;
+        snprintf(file, sizeof file, "%s/%s", path, e->d_name);
+        change(file, 4, (uint32_t)version);
+        count++;
+    }
+    closedir(d);
+    return count;
+}
+
+// A large forest from an earlier version, with trees of many kinds, most of them bare. Each chunk gets its
+// leaves about once, not again for every neighbour and every kind of tree, and quitting does not wait for it.
+static void woods(const char *path)
+{
+    enum { WIDTH = 24, KINDS = 64 };
+    mkdir(path, 0755);
+    snprintf(hw.path, sizeof hw.path, "%s", path);
+    int bare = 0;
+    for (int i = 0; i < WIDTH * WIDTH; i++) {
+        int x = i % WIDTH, z = i / WIDTH, whole = (x + z) % 3 == 0, kind = (x / 3 * 7 + z / 3 * 31) % KINDS;
+        block_of(0, x, z);
+        bare += !whole;
+        store(insert(0, x, 3, z), trees(whole, 6, 0x305070u + (uint32_t)(kind % 16) * 0x000800u + (uint32_t)(kind / 16) * 0x080000u), whole ? HW_OWN : 0);
+    }
+    rebuild_some(1 << 30);
+    for (int i = 0; i < hw.blockCount; i++)
+        save_block(&hw.blocks[i]);
+    clean_up();
+    age(path, 5);
+
+    int before = grows;
+    begin(path);
+    hw_focus(WIDTH * 16, WIDTH * 16, 192, 4096, 200);
+    while (__atomic_load_n(&grows, __ATOMIC_RELAXED) == before) usleep(1000);
+    int begun = __atomic_load_n(&grows, __ATOMIC_RELAXED);
+    hw_stop(0);
+    int late = grows - begun;
+
+    before = grows;
+    begin(path);
+    hw_focus(WIDTH * 16, WIDTH * 16, 192, 4096, 200);
+    double start = seconds(), idle = start;
+    while (seconds() - start < 300 && seconds() - idle < 0.6) { // it looks for something to do 4 times a second
+        usleep(20000);
+        idle = hw_busy() ? seconds() : idle;
+    }
+    int grown = 0;
+    hw_lock();
+    for (HwNode *n = hw_nodes(0); n; n = n->next)
+        grown += n->y == 3 && n->childMask == HW_GROWN;
+    hw_unlock();
+    printf("woods: leaves for %d of %d bare chunks, worked out %d times, %d after quitting, %.1f s\n", grown, bare, grows - before, late, idle - start);
+    hw_stop(0);
+    assert(seconds() - idle >= 0.6 && grown == bare && grows - before < bare * 5 && late < 100);
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2);
@@ -104,6 +298,11 @@ int main(int argc, char **argv)
                                .uv = {(uint16_t)((k == 1 || k == 2) * 32), (uint16_t)((k >= 2) * 32), 0, 0},
                                .normal = 128 | 255 << 8 | 128 << 16, .tint = 0xffffff, .light = 0xff000000u};
     const char *world = in(root, "world"), *file = in(root, "world/v0.0.0.bin"), *aside = in(root, "world/v0.0.0.bin.damaged");
+
+    forest(in(root, "forest"));
+    gap(in(root, "gap"));
+    woods(in(root, "woods"));
+    statue(in(root, "statue"));
 
     // Three chunks, saved and read again.
     begin(world);
