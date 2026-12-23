@@ -337,7 +337,7 @@ int main(int argc, char **argv)
         render();
         if (recorder.recorded >= TILES * TILES)
             i = i < 1480 ? 1480 : i;
-        usleep(1000);
+        usleep(4000); // the worker needs its time on a busy computer, and after 1,800 pictures all come again
     }
     printf("%d meshes recorded for %d chunks, error %x\n", recorder.recorded, TILES * TILES, error());
     assert(recorder.recorded == TILES * TILES && !error());
@@ -750,20 +750,34 @@ int main(int argc, char **argv)
             usleep(1000);
         }
         settle();
-        for (int i = 0; i < 300; i++) // the next one has seen it all
+        for (int i = 0; i < 600; i++) // the next ones, near and far, have seen it all
             render();
         HzShade cast = hz_shade();
-        assert(cast.texture == shade.texture[0] && cast.strength == 1 && cast.turned == turned && !error());
+        assert(cast.texture == shade.texture && cast.strength == 1 && !error());
         static float dark[CELLS][CELLS];
-        gl.BindBuffer(GL_ARRAY_BUFFER, shade.buffer[0]);
-        ((PFNGLGETBUFFERSUBDATAPROC)proc("glGetBufferSubData"))(GL_ARRAY_BUFFER, 0, sizeof dark, dark);
-        int column = (int)(0 - (turned ? cast.z : cast.x)) / CELL;
-        float origin = turned ? cast.x : cast.z, wall = 5 * 32 + 9, plain = 32 + 9;
-        float close = dark[(int)(-64 - origin) / CELL][column], far = dark[(int)(128 - origin) / CELL][column];
-        float beyond = dark[(int)(400 - origin) / CELL][column], front = dark[(int)(-300 - origin) / CELL][column];
-        printf("behind a wall up to %.0f it is dark up to %.0f, then %.0f, %.0f and in front %.0f\n", wall, close, far, beyond, front);
-        assert(close < wall && close > wall - 40 && close - far > 50 && close - far < 70 && far > plain + 14 && beyond < plain && front < plain);
+        gl.BindBuffer(GL_ARRAY_BUFFER, shade.buffer);
+        for (int map = 0; map < HZ_MAPS; map++) { // the finer one is as exact as its cells are small
+            int cell = 1 << LEVEL[map];
+            assert(cast.map[map].turned == turned && cast.map[map].place >> 1 == map);
+            ((PFNGLGETBUFFERSUBDATAPROC)proc("glGetBufferSubData"))(GL_ARRAY_BUFFER, cast.map[map].place * (GLintptr)sizeof dark, sizeof dark, dark);
+            int column = (int)(0 - (turned ? cast.map[map].z : cast.map[map].x)) / cell;
+            float origin = turned ? cast.map[map].x : cast.map[map].z, wall = 5 * 32 + 9, plain = 32 + 9;
+            float close = dark[(int)(-64 - origin) / cell][column], far = dark[(int)(128 - origin) / cell][column];
+            float beyond = dark[(int)(400 - origin) / cell][column], front = dark[(int)(-300 - origin) / cell][column];
+            printf("behind a wall up to %.0f it is dark up to %.0f, then %.0f, %.0f and in front %.0f\n", wall, close, far, beyond, front);
+            assert(close < wall && close > wall - 40 && close - far > 50 && close - far < 70 && far > plain + 14 && beyond < plain && front < plain);
+        }
     }
+    // The crown of a tree casts one too, but no bush, no trunk and no thin leaves.
+    shade.ground = (Ground){.level = 1};
+    clean(0, CELLS);
+    HvSurfel tree[4];
+    for (int i = 0; i < 4; i++)
+        tree[i] = (HvSurfel){(uint32_t)(i | 7 << 5 | HV_LEAF << 15) | (i == 1 ? HV_LOW : i == 2 ? HV_POST : 528u) << 22, (i == 3 ? 40u : 255u) << 24};
+    HwNode forest = {.level = 1, .x = 1, .data = {.surfels = tree, .count = {[HV_LEAF] = 4}, .total = 4}};
+    gather_node(&forest);
+    assert(shade.height[32] == 16 && shade.height[33] == NOTHING && shade.height[34] == NOTHING && shade.height[35] == NOTHING);
+    clean(0, CELLS);
     scene[169] = -0.3f; // night
     render();
     assert(hz_shade().strength == 0);

@@ -26,7 +26,7 @@ enum { W = 960, H = 540, SCENE = 256, SHORE = W / 4, LAMP = W / 8, LAVA = 8, UP 
 ALL(GL)
 
 typedef float Picture[H][W][4];
-static Picture surface, plain, waves, later, dark, shaded;
+static Picture surface, plain, waves, later, dark, shaded, both;
 static float scene[SCENE];
 static GLuint program;
 
@@ -170,11 +170,11 @@ int main(int argc, char **argv)
     glUniform1i(glGetUniformLocation(program, "uHookHorizon"), 3);
     glUniform1i(glGetUniformLocation(program, "uHookHorizonValid"), 1);
 
-    // A shadow over the farther land, up to the height of the camera.
-    static float shade[1024][1024];
-    for (int row = 0; row < 1024; row++) // of z, from -4096 on
+    // A shadow over the farther land, up to the height of the camera: the same in both maps, near and far.
+    static float shade[2 * 1024][1024];
+    for (int row = 0; row < 2 * 1024; row++) // of z, from the end of what the map holds on
         for (int x = 0; x < 1024; x++)
-            shade[row][x] = row < 512 - 200 / 8 ? 100 : -1e6f;
+            shade[row][x] = row % 1024 < 512 - 200 / (row < 1024 ? 2 : 8) ? 100 : -1e6f;
     GLuint store, view;
     glGenBuffers(1, &store);
     glBindBuffer(GL_TEXTURE_BUFFER, store);
@@ -190,8 +190,12 @@ int main(int argc, char **argv)
     light(100, 1, waves);
     light(101, 1, later);
     light(100, 0, dark);
-    glUniform4f(glGetUniformLocation(program, "uHookHorizonShadeAt"), -4096, -4096, 0, 1);
-    light(100, 1, shaded);
+    GLint at = glGetUniformLocation(program, "uHookHorizonShadeAt");
+    assert(at >= 0);
+    glUniform4f(at + 1, -4096, -4096, 2, 1);
+    light(100, 1, shaded); // the far one alone
+    glUniform4f(at, -1024, -1024, 0, 1);
+    light(100, 1, both);
     int behind = 0;
     for (int y = 0; y < H; y++)
         for (int x = LAMP; x < SHORE; x++) {
@@ -200,6 +204,7 @@ int main(int argc, char **argv)
             if (!(z > 0) || fabsf(z - 200) < 16)
                 continue; // the sky, and the edge
             behind += z > 200;
+            assert(fabsf(both[y][x][0] - shaded[y][x][0]) < 0.001f);
             assert(z > 200 && z < 4000 ? share > 0.3f && share < 0.8f : share > (z > 3500 ? 0.3f : 0.999f));
         }
     assert(behind > 1000);

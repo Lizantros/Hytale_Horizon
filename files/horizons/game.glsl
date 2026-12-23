@@ -3,7 +3,7 @@ uniform sampler2D uHookHorizon;
 uniform int uHookHorizonValid;
 uniform vec2 uHookHorizonLooks; // seconds of the waves on distant water, negative for water without any; light of the lamps
 uniform samplerBuffer uHookHorizonShade; // see src/horizons/horizons.h
-uniform vec4 uHookHorizonShadeAt; // origin x and z, 1 when turned, strength
+uniform vec4 uHookHorizonShadeAt[2]; // near and far: origin x and z, twice the place of the map and 1 more when turned, strength
 uniform samplerBuffer uHookHorizonFog; // see horizonKnown
 uniform vec2 uHookHorizonFogAt; // the farthest that is drawn, 0 for the game's fog; side of the above
 
@@ -137,22 +137,33 @@ vec3 horizonLamps(uint color)
     return 2.0 * level * level * uHookHorizonLooks.y;
 }
 // How much of the sun gets there, past the hills around.
-float horizonSun(vec3 ray)
+// The height up to which it is dark, and how much this map has to say here. `at`: in its cells.
+vec2 horizonDark(vec3 place, vec4 map, float size)
 {
-    if (uHookHorizonShadeAt.w <= 0.0) return 1.0;
-    vec3 place = CameraPosition + ray;
-    vec2 at = (place.xz - uHookHorizonShadeAt.xy) / 8.0 - 0.5;
-    if (uHookHorizonShadeAt.z != 0.0) at = at.yx;
-    float inside = clamp((510.0 - max(abs(at.x - 511.5), abs(at.y - 511.5))) / 48.0, 0.0, 1.0);
-    if (inside <= 0.0) return 1.0;
+    vec2 at = (place.xz - map.xy) / size - 0.5;
+    int turned = int(map.z) & 1;
+    if (turned != 0) at = at.yx;
+    float inside = map.w * clamp((510.0 - max(abs(at.x - 511.5), abs(at.y - 511.5))) / 48.0, 0.0, 1.0);
+    if (inside <= 0.0) return vec2(0.0);
     ivec2 cell = ivec2(floor(at));
-    int first = cell.y * 1024 + cell.x;
+    int first = ((int(map.z) >> 1) * 1024 + cell.y) * 1024 + cell.x;
     vec2 low = vec2(texelFetch(uHookHorizonShade, first).r, texelFetch(uHookHorizonShade, first + 1).r);
     vec2 high = vec2(texelFetch(uHookHorizonShade, first + 1024).r, texelFetch(uHookHorizonShade, first + 1025).r);
     vec2 part = fract(at), dark = mix(low, high, part.y);
-    // Ground that is only a little uneven stays bright.
-    float lit = smoothstep(-14.0, -4.0, place.y - mix(dark.x, dark.y, part.x));
-    return 1.0 - 0.5 * (1.0 - lit) * inside * uHookHorizonShadeAt.w;
+    return vec2(mix(dark.x, dark.y, part.x), inside);
+}
+float horizonSun(vec3 ray)
+{
+    // Ground that is only a little uneven stays bright, by the size of the cells. The far map only
+    // where the near one has an end, so nearly all pixels read one of them.
+    vec3 place = CameraPosition + ray;
+    vec2 near = horizonDark(place, uHookHorizonShadeAt[0], 2.0);
+    float dark = near.y * (1.0 - smoothstep(-5.0, -1.5, place.y - near.x));
+    if (near.y < uHookHorizonShadeAt[1].w) {
+        vec2 far = horizonDark(place, uHookHorizonShadeAt[1], 8.0);
+        dark += max(far.y - near.y, 0.0) * (1.0 - smoothstep(-14.0, -4.0, place.y - far.x));
+    }
+    return 1.0 - 0.5 * dark;
 }
 // See horizons/voxel.frag for the format, and the game's MapChunkVS.glsl for the light.
 void horizonShade(vec2 uv, out vec4 result, out vec3 ray)
