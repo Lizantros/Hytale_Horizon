@@ -49,8 +49,8 @@ static void map_begin(void)
     }
     map.nodes = map.at = map.band = map.steps = 0;
     map.longest = 0;
-    map.x = view.x;
-    map.z = view.z;
+    map.x = view.x + WINDOW * 16 - MAP * 2; // the camera in the middle
+    map.z = view.z + WINDOW * 16 - MAP * 2;
     for (int level = HW_TOP; level >= 2; level--)
         for (HwNode *n = hw_nodes(level); n; n = n->next) {
             // Finer nodes will cover it all.
