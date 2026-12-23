@@ -377,6 +377,8 @@ int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas, in
     return finish(out, &list);
 }
 
+static int is_crystal(const HvSurfel *s) { return s->place >> 22 > HV_WATER_LAST; }
+
 int hv_merge(HvNode *out, const HvNode *old, const HvNode *fresh, int mesh)
 {
     List list = {0};
@@ -384,11 +386,12 @@ int hv_merge(HvNode *out, const HvNode *old, const HvNode *fresh, int mesh)
     list.list = malloc((size_t)list.capacity * sizeof *list.list);
     if (!list.list)
         return 0;
+    int crystal = fresh->count[HV_WATER] && is_crystal(&fresh->surfels[fresh->total - 1]);
     for (int i = 0; i < old->total; i++) {
         const HvSurfel *s = &old->surfels[i];
         int kind = hv_kind(s);
         int from = kind == HV_WATER ? HV_MESH_FLUIDS : kind == HV_LEAF || s->place >> 22 ? HV_MESH_MODELS : HV_MESH_BLOCKS;
-        if (from != mesh)
+        if (from != mesh || (kind == HV_WATER && is_crystal(s) != crystal))
             list.list[list.count++] = *s;
     }
     memcpy(list.list + list.count, fresh->surfels, (size_t)fresh->total * sizeof *list.list);
@@ -482,8 +485,10 @@ int hv_parent(HvNode *out, const HvNode *const part[8])
                 // Colors that still need their tint do not mix with those that have it.
                 int effect = (int)(s->place >> 22);
                 waterCount[coarse]++;
-                if (!waterEffect[coarse])
+                if (!waterEffect[coarse] || (waterEffect[coarse] > HV_WATER_LAST && !is_crystal(s))) {
                     waterEffect[coarse] = effect;
+                    water[coarse] = (Sum){0};
+                }
                 if (waterEffect[coarse] == effect)
                     accumulate(&water[coarse], rgb, sky, 1);
                 int top = hv_water_top(p[1], (int)(s->color >> 24));

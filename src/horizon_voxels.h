@@ -13,6 +13,10 @@ enum { HV_XN, HV_XP, HV_YN, HV_YP, HV_ZN, HV_ZP, HV_LEAF, HV_WATER, HV_KINDS };
 // voxel. Their coverage is the width.
 enum { HV_POST = 1023 };
 
+// Effects of water in the game's vertices. Other transparent blocks, such as crystals, come as
+// surfels of water too, with effects above.
+enum { HV_WATER_FIRST = 18, HV_WATER_LAST = 21 };
+
 typedef struct {
     uint32_t place; // x 5, y 5, z 5, kind 3, sky light 4, then 10 bits: the octahedral normal of
                     // leaves, or for faces 1 when they come from a model rather than a block and
@@ -49,7 +53,8 @@ typedef struct {
 } HvMesh;
 // Returns 0 while the textures of many of its blocks are missing. With `whole` 0 it takes what there is.
 int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas, int whole);
-// The node with the part that comes from one kind of mesh replaced.
+// The node with the part that comes from one kind of mesh replaced. Water and crystals are separate
+// meshes of the same kind: they leave each other alone.
 int hv_merge(HvNode *out, const HvNode *old, const HvNode *fresh, int mesh);
 // The node twice as coarse, out of its eight parts (x + 2y + 4z), some of them NULL.
 int hv_parent(HvNode *out, const HvNode *const part[8]);
