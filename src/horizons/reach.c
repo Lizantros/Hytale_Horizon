@@ -8,6 +8,16 @@ static struct {
     float eased[HZ_SECTORS], target[HZ_SECTORS];
 } reach;
 
+// Fog that ends near in one direction and very far in the next would show as a wall between the
+// two: each may end twice as far as its neighbours at most.
+void reach_soften(float end[HZ_SECTORS])
+{
+    for (int i = 0; i < 4 * HZ_SECTORS; i++) { // twice around, both ways
+        int at = i < 2 * HZ_SECTORS ? i : 4 * HZ_SECTORS - 1 - i, before = i < 2 * HZ_SECTORS ? at + HZ_SECTORS - 1 : at + 1;
+        end[at % HZ_SECTORS] = fminf(end[at % HZ_SECTORS], end[before % HZ_SECTORS] * 2);
+    }
+}
+
 // How far the terrain is known without a wide gap, for each direction around the camera. Eased,
 // so that new terrain does not pop out of the fog.
 void reach_update(void)
@@ -36,8 +46,10 @@ void reach_update(void)
                 if (all)
                     last = r;
             }
-            reach.target[i] = last - 16; // full fog just before the ragged edge
+            // Full fog just before the ragged edge, but never closer than the game's own.
+            reach.target[i] = fmaxf(last - 16, fmaxf((float)view.nativeRadius, 1));
         }
+        reach_soften(reach.target);
     }
     float nearest = (float)view.nativeRadius;
     for (int i = 0; i < HZ_SECTORS; i++) {

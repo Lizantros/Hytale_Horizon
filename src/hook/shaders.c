@@ -60,6 +60,34 @@ static const char *last(const char *text, const char *wanted)
     return found;
 }
 
+// All block textures lie side by side in one, with less than a texel to spare. Anisotropic filtering
+// reads beyond that, and draws lines of the neighbours' colors between the blocks. It has no effect
+// where the shader names the level of detail, which is the one the graphics card would take without it.
+char *shader_seams(const char *source)
+{
+    static const char block[] = "texture(uTexture, vec3(fragTexCoords, fragAtlasPages.x))",
+                      side[] = "texture(uTexture, vec3(fragMaskTexCoords, fragAtlasPages.y), -2)";
+    static const char helper[] =
+        "\nvec4 horizonTexel(vec3 at, vec2 across, vec2 down, float bias)\n{\n"
+        "    vec2 size = vec2(textureSize(uTexture, 0).xy);\n"
+        "    across *= size;\n    down *= size;\n"
+        "    return textureLod(uTexture, at, 0.5 * log2(max(max(dot(across, across), dot(down, down)), 1e-8)) + bias);\n}\n";
+    const char *entry = last(source, "void main()");
+    if (!entry || !strstr(source, "uniform sampler2DArray uTexture;")) return NULL;
+    Edit edit[8] = {{(int)(entry - source), 0, helper}};
+    int edits = 1;
+    for (const char *at = entry; edits < 8; edits++) {
+        const char *a = strstr(at, block), *b = strstr(at, side), *next = !a || (b && b < a) ? b : a;
+        if (!next) break;
+        int mask = next == b, length = (int)(mask ? sizeof side : sizeof block) - 1;
+        edit[edits] = (Edit){(int)(next - source), length,
+                             mask ? "horizonTexel(vec3(fragMaskTexCoords, fragAtlasPages.y), dFdx(fragMaskTexCoords), dFdy(fragMaskTexCoords), -2.0)"
+                                  : "horizonTexel(vec3(fragTexCoords, fragAtlasPages.x), dFdx(fragTexCoords), dFdy(fragTexCoords), 0.0)"};
+        at = next + length;
+    }
+    return edits > 1 ? apply(source, edit, edits) : NULL;
+}
+
 char *shader_patch(const char *source, int kind, const char *extra)
 {
     static const char fogOld[] = "FogBackColor.rgb, FogParams, FogMoodParamsA,", sky[] = "discard;",

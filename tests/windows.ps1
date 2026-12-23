@@ -95,16 +95,29 @@ try {
     Check ($text -notmatch [regex]::Escape($stage) -and $text -notmatch 'solo-Test') 'no names in the log'
     # Each part turned off on its own.
     $env:NO_MENU = '1'
-    foreach ($switch in 'hook', 'shaders', 'overlay', 'check') {
-        [IO.File]::WriteAllText("$client\.horizon\settings.txt", "$switch = 0`n")
+    # A window with several samples for each pixel is looked at all the same.
+    $env:SAMPLES = $env:BLACK = '1'
+    $game = Start-Process .\HytaleClient.exe -PassThru -NoNewWindow -RedirectStandardOutput "$Out\samples.txt" -ArgumentList 'SDL3.dll', '20', '--user-dir', "`"$(Join-Path $stage 'UserData')`""
+    $null = $game.Handle
+    if (-not $game.WaitForExit(180000)) { $game.Kill(); throw 'FAIL: samples hangs' }
+    $env:SAMPLES = $env:BLACK = $null
+    Copy-Item .horizon\horizon.log "$Out\samples.log"
+    Get-Content "$Out\samples.txt", "$Out\samples.log"
+    $text = Get-Content "$Out\samples.log" -Raw
+    Check ($text -match 'the window has 4 samples, looking at pictures: yes' -and $text -match 'asked for a window with 4 samples') 'samples are in the log'
+    Check ($text -match "the game's picture is back after 10 black frames" -and $text -notmatch 'check: .*OpenGL error') 'black pictures with samples'
+    foreach ($switch in 'hook', 'shaders', 'overlay', 'check', 'seams') {
+        $value = if ($switch -eq 'seams') { 2 } else { 0 }
+        [IO.File]::WriteAllText("$client\.horizon\settings.txt", "$switch = $value`n")
         $game = Start-Process .\HytaleClient.exe -PassThru -NoNewWindow -RedirectStandardOutput "$Out\$switch.txt" -ArgumentList 'SDL3.dll', '6', '--user-dir', "`"$(Join-Path $stage 'UserData')`""
         $null = $game.Handle
         if (-not $game.WaitForExit(120000)) { $game.Kill(); throw "FAIL: $switch hangs" }
         Copy-Item .horizon\horizon.log "$Out\$switch.log"
         Get-Content "$Out\$switch.txt", "$Out\$switch.log"
         # The stand-in wants the menu and distant terrain, and says FAIL without them. It must get to its end.
-        Check ((Get-Content "$Out\$switch.txt" -Raw) -match '\d+ frames, .* GL error 0\b') "$switch = 0"
-        Check ((Get-Content "$Out\$switch.log" -Raw) -match "setting: $switch = 0") "$switch = 0 is in the log"
+        Check ((Get-Content "$Out\$switch.txt" -Raw) -match '\d+ frames, .* GL error 0\b') "$switch = $value"
+        Check ((Get-Content "$Out\$switch.log" -Raw) -match "setting: $switch = $value") "$switch = $value is in the log"
+        if ($switch -eq 'seams') { Check ((Get-Content "$Out\$switch.log" -Raw) -match 'block textures are read without') 'block shader changed' }
     }
     $env:NO_MENU = $null
     Remove-Item .horizon\settings.txt

@@ -15,7 +15,7 @@
 #include <sys/syscall.h>
 #endif
 
-enum { REGION = 8, MAGIC = 0x56485541, VERSION = 5, SAVE_SECONDS = 60 };
+enum { REGION = 8, MAGIC = 0x56485541, VERSION = 5, SAVE_SECONDS = 20 };
 
 enum { GUESS_BLOCKS = 32 };
 
@@ -43,7 +43,7 @@ static struct {
     pthread_mutex_t lock; // the nodes, for whoever does not own them; the queue; the focus
     pthread_cond_t wake;
     pthread_t thread;
-    int running, quit, discard, busy;
+    int running, quit, discard, busy, closed;
     char path[4200];
     void (*log)(const char *, ...);
     HwNode *bucket[HW_BUCKETS], *list[HW_LEVELS];
@@ -706,6 +706,8 @@ static void renew_one(void)
         hw.log("horizons: the last file of an earlier version is being brought up to date, %d columns of water were missing", hw.filled);
 }
 
+static void clean_up(void);
+
 static void *work(void *unused)
 {
     (void)unused;
@@ -766,6 +768,8 @@ static void *work(void *unused)
         if (quit)
             break;
     }
+    clean_up();
+    __atomic_store_n(&hw.closed, 1, __ATOMIC_RELEASE);
     return NULL;
 }
 
@@ -830,6 +834,7 @@ void hw_start(const char *directory, int fresh, char (*candidate)[4200], int can
     for (int i = 0; i < hw.candidates; i++)
         snprintf(hw.candidate[i], sizeof hw.candidate[i], "%s", candidate[i]);
     hw.busy = 1;
+    hw.closed = 0;
     hw.running = pthread_create(&hw.thread, NULL, work, NULL) == 0;
     if (!hw.running)
         log("horizons: cannot start the worker thread");
@@ -838,17 +843,10 @@ void hw_start(const char *directory, int fresh, char (*candidate)[4200], int can
 const char *hw_path(void) { return hw.path; }
 int hw_match(void) { return __atomic_load_n(&hw.match, __ATOMIC_ACQUIRE); }
 
-void hw_stop(int discard)
+// The last thing the worker does.
+static void clean_up(void)
 {
-    if (!hw.running)
-        return;
     pthread_mutex_lock(&hw.lock);
-    hw.quit = 1;
-    hw.discard = discard;
-    pthread_cond_signal(&hw.wake);
-    pthread_mutex_unlock(&hw.lock);
-    pthread_join(hw.thread, NULL);
-    hw.running = 0;
     for (int i = 0; i < hw.jobCount; i++)
         __atomic_fetch_sub(hw.jobs[i].pending, 1, __ATOMIC_ACQ_REL);
     for (int l = 0; l < HW_LEVELS; l++) {
@@ -857,10 +855,36 @@ void hw_stop(int discard)
         hw.rebuildCount[l] = 0;
     }
     hw.jobCount = hw.blockCount = hw.candidates = 0;
+    pthread_mutex_unlock(&hw.lock);
     forget_guesses();
-    if (discard)
+    if (hw.discard)
         clear_folder();
     rmdir(hw.path); // only if it is empty
+}
+
+int hw_close(int discard)
+{
+    if (!hw.running)
+        return 1;
+    pthread_mutex_lock(&hw.lock);
+    if (!hw.quit)
+        hw.discard = discard;
+    hw.quit = 1;
+    pthread_cond_signal(&hw.wake);
+    pthread_mutex_unlock(&hw.lock);
+    if (!__atomic_load_n(&hw.closed, __ATOMIC_ACQUIRE))
+        return 0;
+    pthread_join(hw.thread, NULL);
+    hw.running = 0;
+    return 1;
+}
+
+void hw_stop(int discard)
+{
+    if (hw_close(discard))
+        return;
+    pthread_join(hw.thread, NULL);
+    hw.running = 0;
 }
 
 void hw_focus(float x, float z, int nativeRadius, int farRadius, int base)

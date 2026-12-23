@@ -172,6 +172,13 @@ EXPORT bool SDL_GL_SwapWindow(void *target)
     return ok;
 }
 
+EXPORT bool SDL_GL_SetAttribute(int attribute, int value)
+{
+    SDL(bool, "SDL_GL_SetAttribute", int, int);
+    watch_asked(attribute, value);
+    return real(attribute, value);
+}
+
 EXPORT bool SDL_GL_SetSwapInterval(int interval)
 {
     SDL(bool, "SDL_GL_SetSwapInterval", int);

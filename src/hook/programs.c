@@ -4,6 +4,7 @@
 #include <string.h>
 #include "core/files.h"
 #include "core/settings.h"
+#include "hook/driver.h"
 #include "hook/programs.h"
 #include "hook/shaders.h"
 #include "horizons/voxels.h"
@@ -50,6 +51,11 @@ static void APIENTRY my_glShaderSource(GLuint id, GLsizei count, const GLchar *c
     static char *extra;
     if (!extra && !(extra = read_file("horizons/game.glsl", NULL))) log_line("missing files/horizons/game.glsl");
     char *patched = setting[SET_SHADERS] && shader->kind && type != GL_GEOMETRY_SHADER ? shader_patch(source, shader->kind, extra) : NULL;
+    if (!patched && type == GL_FRAGMENT_SHADER && (setting[SET_SEAMS] == 2 || (setting[SET_SEAMS] == 1 && driver_forces_filtering()))) {
+        patched = shader_seams(source);
+        static int told;
+        if (patched && !told++) log_line("block textures are read without the driver's anisotropic filtering");
+    }
     if (patched) {
         const char *text = patched;
         GLint ok = 0;
@@ -100,15 +106,15 @@ static void APIENTRY my_glLinkProgram(GLuint id)
     int patched = 0;
     for (int i = 0; i < count; i++) {
         Shader *shader = attached[i] < IDS ? shaders[attached[i]] : NULL;
+        if (shader) patched |= shader->patched;
         if (!shader || !shader->kind) continue;
         if (!found.kind || shader->kind != SHADER_TERRAIN) found.kind = shader->kind;
         if (shader->mesh >= 0) found.mesh = shader->mesh;
-        patched |= shader->patched;
     }
     GLint ok = 0;
-    if (found.kind) r_glGetProgramiv(id, GL_LINK_STATUS, &ok);
-    if (found.kind && !ok && patched) {
-        log_line("program %u does not link with distant terrain, using the game's shaders", id);
+    if (found.kind || patched) r_glGetProgramiv(id, GL_LINK_STATUS, &ok);
+    if (!ok && patched) {
+        log_line("program %u does not link with the changes, using the game's shaders", id);
         for (int i = 0; i < count; i++) {
             Shader *shader = attached[i] < IDS ? shaders[attached[i]] : NULL;
             if (!shader || !shader->patched) continue;

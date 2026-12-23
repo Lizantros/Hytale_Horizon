@@ -6,6 +6,7 @@
 #include <string.h>
 #include "core/files.h"
 #include "core/settings.h"
+#include "hook/driver.h"
 #include "hook/frame.h"
 #include "hook/gl.h"
 #include "hook/watch.h"
@@ -19,7 +20,9 @@
     X(GenRenderbuffers, PFNGLGENRENDERBUFFERSPROC) X(BindRenderbuffer, PFNGLBINDRENDERBUFFERPROC)                  \
     X(RenderbufferStorage, PFNGLRENDERBUFFERSTORAGEPROC) X(CheckFramebufferStatus, PFNGLCHECKFRAMEBUFFERSTATUSPROC) \
     X(FramebufferRenderbuffer, PFNGLFRAMEBUFFERRENDERBUFFERPROC) X(GetIndexed, PFNGLGETINTEGERI_VPROC)             \
-    X(IsEnabledi, PFNGLISENABLEDIPROC)
+    X(IsEnabledi, PFNGLISENABLEDIPROC) X(GetTexParameteriv, PFNGLGETTEXPARAMETERIVPROC)                            \
+    X(GetTexParameterfv, PFNGLGETTEXPARAMETERFVPROC) X(GetSamplerParameteriv, PFNGLGETSAMPLERPARAMETERIVPROC)      \
+    X(GetSamplerParameterfv, PFNGLGETSAMPLERPARAMETERFVPROC)
 #define DEFINE(name, type) static type w_##name;
 WATCH_USED(DEFINE)
 #undef DEFINE
@@ -39,6 +42,8 @@ static struct {
 static int state; // 0 not tried, 1 works, -1 not
 static int at, oldest, waiting, taken; // taken: the slot of this frame, or -1
 static GLuint picture, storage;
+static GLuint whole, wholeStorage; // the window with a single sample for each pixel, when it has several
+static int samples, wholeWidth, wholeHeight, asked[2]; // asked: by the game, for the window
 static int lines, looked, missed, black, flashes, slow, failed;
 static int dark[2], darkSince[2], lit[2]; // the game's picture, the final one
 static unsigned char cells[3][CELLS];
@@ -60,7 +65,7 @@ static int setup(void)
 #define LOAD(name, type) if (!(w_##name = (type)gl_function(strcmp(#name, "GetIndexed") ? "gl" #name : "glGetIntegeri_v"))) return 0;
     WATCH_USED(LOAD)
 #undef LOAD
-    GLint samples = 0, draw, bound, pack;
+    GLint draw, bound, pack;
     r_glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
     r_glGetIntegerv(GL_RENDERBUFFER_BINDING, &bound);
     r_glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack);
@@ -73,7 +78,7 @@ static int setup(void)
     w_GenFramebuffers(1, &picture);
     r_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, picture);
     w_FramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, storage);
-    int whole = w_CheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    int complete = w_CheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
     r_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)draw);
     for (int i = 0; i < SLOTS; i++) {
         w_GenBuffers(1, &slot[i].buffer);
@@ -81,8 +86,10 @@ static int setup(void)
         r_glBufferData(GL_PIXEL_PACK_BUFFER, CELLS * 2 * 4, NULL, GL_STREAM_READ);
     }
     r_glBindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)pack);
-    log_line("check: the window has %d samples, looking at pictures: %s", samples, whole && samples < 2 ? "yes" : "no");
-    if (whole && samples < 2) state = 1;
+    log_line("check: the window has %d samples, looking at pictures: %s", samples, complete ? "yes" : "no");
+    log_line("check: the game asked for a window with %d samples in %d buffers", asked[1], asked[0]);
+    driver_forces_filtering();
+    if (complete) state = 1;
     return state > 0;
 }
 
@@ -150,6 +157,28 @@ static void collect(void)
     }
 }
 
+// Pictures with several samples can only be copied at their own size.
+static void resolve(int width, int height)
+{
+    if (!whole) {
+        w_GenFramebuffers(1, &whole);
+        w_GenRenderbuffers(1, &wholeStorage);
+    }
+    r_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, whole);
+    if (width != wholeWidth || height != wholeHeight) {
+        GLint bound;
+        r_glGetIntegerv(GL_RENDERBUFFER_BINDING, &bound);
+        w_BindRenderbuffer(GL_RENDERBUFFER, wholeStorage);
+        w_RenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, width, height);
+        w_BindRenderbuffer(GL_RENDERBUFFER, (GLuint)bound);
+        w_FramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, wholeStorage);
+        wholeWidth = width;
+        wholeHeight = height;
+    }
+    w_BlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    r_glBindFramebuffer(GL_READ_FRAMEBUFFER, whole);
+}
+
 static void look(int width, int height, int half)
 {
     GLint draw, read;
@@ -159,6 +188,7 @@ static void look(int width, int height, int half)
     if (scissor) r_glDisable(GL_SCISSOR_TEST);
     if (srgb) r_glDisable(GL_FRAMEBUFFER_SRGB);
     r_glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    if (samples > 1) resolve(width, height);
     r_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, picture);
     w_BlitFramebuffer(0, 0, width, height, 0, DOWN * half, ACROSS, DOWN * (half + 1), GL_COLOR_BUFFER_BIT, GL_NEAREST);
     if (half) {
@@ -248,6 +278,46 @@ void watch_state_after(void)
             told++;
             log_line("check: the mod left OpenGL value %d changed, %d instead of %d", i, after[i], before[i]);
         }
+}
+
+void watch_asked(int attribute, int value) // of SDL_GLAttr: 13 multisample buffers, 14 samples
+{
+    if (attribute == 13 || attribute == 14) asked[attribute - 13] = value;
+}
+
+// How the game's block textures are read. Told at first and whenever it changes.
+void watch_texture(int unit)
+{
+    static char known[256];
+    static int told;
+    if (!setting[SET_CHECK] || state <= 0 || told > 40) return;
+    GLint active, sampler = 0, value[5] = {0}, targets = 0;
+    GLfloat bias = 0, most = 0, lod[2] = {0};
+    static const GLenum names[] = {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER, GL_TEXTURE_WRAP_S, GL_TEXTURE_BASE_LEVEL, GL_TEXTURE_MAX_LEVEL};
+    static const GLenum span[] = {GL_TEXTURE_MIN_LOD, GL_TEXTURE_MAX_LOD};
+    w_GetIndexed(GL_SAMPLER_BINDING, (GLuint)unit, &sampler);
+    r_glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
+    r_glActiveTexture((GLenum)(GL_TEXTURE0 + unit));
+    for (int i = 0; i < 5; i++) w_GetTexParameteriv(GL_TEXTURE_2D_ARRAY, names[i], &value[i]);
+    w_GetTexParameterfv(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_LOD_BIAS, &bias);
+    w_GetTexParameterfv(GL_TEXTURE_2D_ARRAY, 0x84FE, &most); // GL_TEXTURE_MAX_ANISOTROPY
+    for (int i = 0; i < 2; i++) w_GetTexParameterfv(GL_TEXTURE_2D_ARRAY, span[i], &lod[i]);
+    r_glActiveTexture((GLenum)active);
+    if (sampler) {
+        for (int i = 0; i < 3; i++) w_GetSamplerParameteriv((GLuint)sampler, names[i], &value[i]);
+        w_GetSamplerParameterfv((GLuint)sampler, GL_TEXTURE_LOD_BIAS, &bias);
+        w_GetSamplerParameterfv((GLuint)sampler, 0x84FE, &most);
+        for (int i = 0; i < 2; i++) w_GetSamplerParameterfv((GLuint)sampler, span[i], &lod[i]);
+    }
+    r_glGetIntegerv(GL_SAMPLES, &targets);
+    char text[256];
+    snprintf(text, sizeof text, "block textures: filters %x and %x, wrap %x, levels %d to %d, detail %.0f to %.0f, bias %.2f, anisotropy %.0f, "
+             "%s; terrain drawn with %d samples", (unsigned)value[0], (unsigned)value[1], (unsigned)value[2], value[3], value[4],
+             (double)lod[0], (double)lod[1], (double)bias, (double)most, sampler ? "a sampler" : "no sampler", targets);
+    if (!strcmp(text, known)) return;
+    strcpy(known, text);
+    told++;
+    note(text, frame);
 }
 
 // ---- The window and the swap

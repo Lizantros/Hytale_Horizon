@@ -35,8 +35,9 @@ static const char *terrainVS =
     "FogBackColor.rgb, FogParams, FogMoodParamsA, FogHeightDensityAtViewer, uFogNoiseTexture, SceneBrightness.r) + vec4(vertTexCoords + vertDataPacked) * 1e-12;\n"
     "gl_Position = ViewProjectionMatrix * vec4(positionFromCameraWS, 1.0);\nview = gl_Position.w; }\n";
 static const char *terrainFS = "#version 410 core\nuniform sampler2DArray uTexture;\nin vec4 fragStaticLight;\nin float view;\n"
+    "const vec2 fragTexCoords = vec2(0.5), fragAtlasPages = vec2(0.0);\n"
     "layout(location=0) out vec4 color;\nlayout(location=1) out float depth;\nvoid main() {\n"
-    "color = texture(uTexture, vec3(0.5, 0.5, 0.0)) * vec4(0.5, 0.0, 0.0, 1.0);\ndepth = view / 1000.0 + fragStaticLight.x * 1e-12; }\n";
+    "color = texture(uTexture, vec3(fragTexCoords, fragAtlasPages.x)) * vec4(0.5, 0.0, 0.0, 1.0);\ndepth = view / 1000.0 + fragStaticLight.x * 1e-12; }\n";
 static const char *screenVS = "#version 410 core\nout vec2 fragTexCoords;\nvoid main() {\nfragTexCoords = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0;\n"
     "gl_Position = vec4(fragTexCoords * 2.0 - 1.0, 0.0, 1.0); }\n";
 static const char *lightingFS =
@@ -74,6 +75,10 @@ int main(int argc, char **argv)
     proc = (void *(*)(const char *))dlsym(library, "SDL_GL_GetProcAddress");
     if (!Init(0x20)) { printf("no video: %s\n", GetError()); return 77; }
     GL_SetAttribute(17, 4); GL_SetAttribute(18, 1); GL_SetAttribute(20, 1); // 4.1 core, as Hytale asks for
+    if (getenv("SAMPLES")) { // as when a driver forces antialiasing
+        GL_SetAttribute(13, 1);
+        GL_SetAttribute(14, 4);
+    }
     void *window = CreateWindow("Hytale Horizon test", W, H, 2 | 8); // hidden at first, as Hytale's
     void *context = window ? GL_CreateContext(window) : NULL;
     if (!context) { printf("no OpenGL: %s\n", GetError()); return 77; }

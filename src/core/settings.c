@@ -18,8 +18,9 @@ const Setting settingInfo[SETTINGS] = {
     [SET_SHADERS] = {"shaders", 1, 2, {0, 1}}, // 0: the game's shaders stay as they are, without distant terrain
     [SET_OVERLAY] = {"overlay", 1, 2, {0, 1}}, // 0: neither menu nor counter
     [SET_CHECK] = {"check", 1, 2, {0, 1}},     // 1: pictures and swaps are watched, see src/hook/watch.c
+    [SET_SEAMS] = {"seams", 1, 3, {0, 1, 2}},  // no lines between blocks: never, when the driver forces its filtering, always
 };
-int setting[SETTINGS] = {2, 2048, 100, 0, 0, 0, 74, 1, 1, 1, 1, 1};
+int setting[SETTINGS] = {2, 2048, 100, 0, 0, 0, 74, 1, 1, 1, 1, 1, 1};
 
 static int allowed(const Setting *info, int value)
 {

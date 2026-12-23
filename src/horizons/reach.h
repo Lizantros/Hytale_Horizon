@@ -2,4 +2,5 @@
 #pragma once
 
 void reach_update(void); // for the chosen view, while the nodes are locked
+void reach_soften(float *end); // HZ_SECTORS of them
 void reach_reset(void);

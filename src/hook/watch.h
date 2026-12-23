@@ -7,4 +7,6 @@ void watch_final(int width, int height); // and with the menu over it
 void watch_state_before(void);           // around what the mod does at a swap
 void watch_state_after(void);
 void watch_swapped(void *window, int ok, double began, double handed, double done, int scene, int terrain, int menu);
+void watch_asked(int attribute, int value); // what the game wants of its window
+void watch_texture(int unit);            // of the blocks, before they are drawn
 void watch_report(void);                 // every few seconds

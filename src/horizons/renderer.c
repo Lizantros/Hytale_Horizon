@@ -153,8 +153,12 @@ unsigned hz_render(int frame, const float *scene, int depthUnit, int nearRadius,
 {
     if (!hz.mode || hz.away || hz.available != 1 || !scene || depthUnit < 0 || depthUnit >= 32)
         return 0;
-    if (!hz.started)
+    if (hz.closing)
+        visit_continue();
+    if (!hz.closing && !hz.started)
         visit_start();
+    if (hz.closing)
+        return 0;
     visit_recognise();
     GLint vp[4], texture = 0, tw = 0, th = 0;
     gl.GetIntegerv(GL_VIEWPORT, vp);

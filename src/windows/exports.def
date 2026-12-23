@@ -4,6 +4,7 @@ LIBRARY SDL3.dll
 EXPORTS
     SDL_GL_GetProcAddress
     SDL_GL_SwapWindow
+    SDL_GL_SetAttribute
     SDL_GL_SetSwapInterval
     SDL_PollEvent
     SDL_PumpEvents
@@ -632,7 +633,6 @@ EXPORTS
     SDL_GlobDirectory = SDL3_horizon.SDL_GlobDirectory
     SDL_GlobStorageDirectory = SDL3_horizon.SDL_GlobStorageDirectory
     SDL_GL_ResetAttributes = SDL3_horizon.SDL_GL_ResetAttributes
-    SDL_GL_SetAttribute = SDL3_horizon.SDL_GL_SetAttribute
     SDL_GL_UnloadLibrary = SDL3_horizon.SDL_GL_UnloadLibrary
     SDL_GPUSupportsProperties = SDL3_horizon.SDL_GPUSupportsProperties
     SDL_GPUSupportsShaderFormats = SDL3_horizon.SDL_GPUSupportsShaderFormats
