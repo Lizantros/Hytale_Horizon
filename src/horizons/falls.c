@@ -1,5 +1,5 @@
 // See falls.h. A liquid whose neighbour is open air shows its side there, down to the ground it stands on.
-// The block meshes tell where there is no air: a block draws its face toward a liquid as well.
+// The neighbour is air when the next thing below it is the top of something.
 #include "horizons/falls.h"
 #include <stdlib.h>
 #include <string.h>
@@ -87,8 +87,17 @@ static int depth_of(Falls *f, int x, int y, int z)
     return 1; // the ground is not known
 }
 
-// Whether there is only air: a block there shows its face toward this one, or is liquid or a model itself.
-static int is_open(Falls *f, int x, int y, int z, int face) { return !(look(f, x, y, z) & (OTHER | 1 << (face ^ 1))); }
+// How far down there is only air, from this block on. Rock has no faces toward lava or toward more rock, so
+// nothing at all is no sign of air, but the top of a block or of a liquid farther down is one.
+static int air_below(Falls *f, int x, int y, int z)
+{
+    for (int depth = 0; depth <= DEEPEST; depth++) {
+        int here = look(f, x, y - depth, z);
+        if (here)
+            return here != UNKNOWN && here & (OTHER | 1 << HV_YP) ? depth : 0;
+    }
+    return 0;
+}
 
 static void add_sides(Falls *f, const HvSurfel *top, int x, int y, int z)
 {
@@ -96,11 +105,12 @@ static void add_sides(Falls *f, const HvSurfel *top, int x, int y, int z)
     int depth = 0;
     for (int k = 0; k < 4; k++) {
         int ox = x + stepX[k], oz = z + stepZ[k];
-        if (!is_open(f, ox, y, oz, face[k]))
+        int open = air_below(f, ox, y, oz);
+        if (!open)
             continue;
         if (!depth)
             depth = depth_of(f, x, y, z);
-        for (int down = 0; down < depth && is_open(f, ox, y - down, oz, face[k]); down++)
+        for (int down = 0; down < depth && down < open; down++)
             add_side(f, top, x, y - down, z, face[k]);
     }
 }
