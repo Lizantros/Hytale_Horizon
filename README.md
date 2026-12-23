@@ -132,18 +132,18 @@ version on a Mac, and `tools/package.sh Windows|macOS` puts the download togethe
 that and runs `tests/windows.ps1` and `tests/macos.sh` for each push. On Linux:
 
 ```bash
-tests/horizons.sh
-tests/menu.sh
-tests/generator.sh
+tests/all.sh
 tests/game.sh
-python3 tests/test_place.py
-python3 tests/test_install.py
 HYTALE_SHADERS=/path/to/game/shaders python3 tests/test_shaders.py
 ```
 
+`tests/all.sh` runs everything that needs neither the game nor a graphics card at the same time, in
+about a minute, and GitHub does so for each push and every night. `tests/check.sh`, one part of it,
+looks for bugs in the code without running it, with gcc 13, cppcheck and shellcheck.
 `HORIZON_GL41=1 tests/horizons.sh` tries what Macs use, `CANVAS=1 tests/menu.sh` the menu of Windows
 and Mac. `tests/game.sh` runs a stand-in for the game in a hidden screen and needs gamescope, SDL3,
-an NVIDIA card and `./build.sh --frame-generation`.
+an NVIDIA card and `./build.sh --frame-generation`. `SDL3=/path/to/libSDL3.so.0 tests/game.sh plain`
+does with Xvfb and no graphics card.
 
 ## License
 

@@ -443,13 +443,13 @@ int main(int argc, char **argv)
         usleep(1000);
     }
     assert(atlas.height == 64 && atlas.pages == 2 && atlas.ready && !error());
+    // A frame can begin with a mesh that does not name the texture: what is known of it stays.
+    assert(!atlas_read(0) && atlas.texture == blockTextures && atlas.ready && !error());
     render();
     before = recorder.recorded;
 
     // What players build can take far more than the land of the game.
     ground(3, 8, 1300);
-    // A frame can begin with a mesh that does not name the texture: what is known of it stays.
-    assert(!atlas_read(0) && atlas.texture == blockTextures && atlas.ready && !error());
     for (int i = 0; i < 100 && recorder.recorded == before; i++) {
         chunk(3, 5, 9, 5, 0);
         render();

@@ -1,0 +1,41 @@
+# Looks for bugs on Linux: every test that needs neither the game nor a graphics card, and what the
+# compiler and cppcheck find. Also each night, as the tools and the system below change as well.
+name: Bugs
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * *'
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SDL: https://github.com/libsdl-org/SDL/releases/download/release-3.2.26/SDL3-3.2.26.tar.gz # the version Hytale has
+      SDL3: /tmp/sdl/build/libSDL3.so.0
+      SECONDS_EACH: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq cppcheck shellcheck libcairo2-dev libegl-dev libegl1 libgl1-mesa-dri xvfb xauth \
+            libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxss-dev libxfixes-dev libxtst-dev
+      - uses: actions/cache@v4
+        id: sdl
+        with: {path: /tmp/sdl, key: sdl-3.2.26}
+      - name: Build SDL3
+        if: steps.sdl.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/sdl
+          curl -fsSLo sdl.tar.gz "$SDL"
+          echo 'dad488474a51a0b01d547cd2834893d6299328d2e30f479a3564088b5476bae2  sdl.tar.gz' | sha256sum -c
+          tar xzf sdl.tar.gz -C /tmp/sdl
+          cmake -S /tmp/sdl/SDL3-3.2.26 -B /tmp/sdl/build -DCMAKE_BUILD_TYPE=Release -DSDL_{TESTS,EXAMPLES,STATIC,AUDIO,CAMERA,GPU,RENDER,VULKAN}=OFF
+          cmake --build /tmp/sdl/build -j"$(nproc)"
+      - run: tests/all.sh "$PWD/build/checks"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: checks, path: build/checks}
