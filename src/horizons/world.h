@@ -13,7 +13,8 @@ typedef struct HwNode {
     HvNode data;
     uint32_t columns[HV_SIDE]; // rows of z: where something has been seen from above
     uint8_t childMask;         // children with surfels, whether they are in memory or not; HW_OWN or HW_GROWN of a chunk
-    uint8_t queued;            // worker: waits to be rebuilt, or for its trees to get leaves
+    uint8_t queued;            // worker: waits to be rebuilt; for a chunk: for its wood to be looked at
+    uint8_t bare;              // worker: a chunk that waits for leaves
     struct HwNode *parent, *child[8];
     struct HwNode *hashNext, *next, *previous; // the list of its level
     // Render thread, under the lock.

@@ -72,7 +72,13 @@ static struct {
     int refusedCount;
     Column *outdated;
     int outdatedCount, outdatedCapacity, filled;
-    int learned; // of trees, see crowns.h
+    // Trees without leaves, see crowns.h: chunks whose wood is to be looked at, then those it reaches.
+    struct {
+        HwNode **node;
+        int count, capacity;
+    } wood, bare;
+    int kinds, looked, looking; // of trees that are known; those all wood was seen with; those it will be, once the queue is empty
+    double lookedAt;
 } hw = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER};
 
 static int grow(void *array, int count, int *capacity, size_t size)
@@ -286,8 +292,8 @@ static void put_aside(const char *path, uint32_t read, uint32_t count)
     rename(path, aside);
 }
 
-static void queue_rebuild(HwNode *n);
-static void learn(const HwNode *n);
+enum { NEWS = 1, LOADED, CHANGED }; // why wood is looked at
+static void queue_wood(HwNode *n, int why);
 
 // A chunk out of a file. Those of earlier versions do not tell where their leaves are from.
 static void welcome(HwNode *n)
@@ -301,9 +307,15 @@ static void welcome(HwNode *n)
             n->childMask = HW_OWN;
     }
     if (n->childMask & HW_OWN)
-        learn(n);
+        hw.kinds = hc_learn(&n->data);
     else if (!n->childMask)
-        queue_rebuild(n);
+        queue_wood(n, LOADED);
+}
+
+static int beside(const HwNode *n, const Block *b)
+{
+    int x = n->x - b->x * REGION, z = n->z - b->z * REGION;
+    return x >= -1 && z >= -1 && x <= REGION && z <= REGION && !in_block(n, b);
 }
 
 static void read_block(Block *b)
@@ -332,6 +344,10 @@ static void read_block(Block *b)
     }
     if (f)
         fclose(f);
+    // Crowns end where nothing was read yet: now they can go on.
+    for (HwNode *n = b->level ? NULL : hw.list[0]; n; n = n->next)
+        if (!(n->childMask & HW_OWN) && beside(n, b))
+            queue_wood(n, LOADED);
     struct stat info;
     if ((f && i == count) || stat(path, &info))
         return;
@@ -340,6 +356,14 @@ static void read_block(Block *b)
         b->unsaved = 1;
         b->changed = seconds();
     }
+}
+
+static int is_open(int level, int nodeX, int nodeZ)
+{
+    for (int i = 0; i < hw.blockCount; i++)
+        if (hw.blocks[i].level == level && hw.blocks[i].x == nodeX >> 3 && hw.blocks[i].z == nodeZ >> 3)
+            return 1;
+    return 0;
 }
 
 // The block that holds a column of nodes, read from its file the first time.
@@ -566,16 +590,22 @@ static void take(HwJob *job)
     }
     store(n, merged, leaves);
     if (leaves & HW_OWN)
-        learn(n);
+        hw.kinds = hc_learn(&n->data);
     if (job->kind != HV_MESH_FLUIDS)
-        queue_rebuild(n);
+        queue_wood(n, CHANGED);
 }
 
-// More is known of the trees: those without leaves may get some now.
-static void learn(const HwNode *n)
+// ---- Leaves for bare trees
+
+// It keeps the strongest reason.
+static void queue_wood(HwNode *n, int why)
 {
-    if (hc_learn(&n->data))
-        hw.learned = 1;
+    if (!n->queued) {
+        if (!grow(&hw.wood.node, hw.wood.count, &hw.wood.capacity, sizeof *hw.wood.node))
+            return;
+        hw.wood.node[hw.wood.count++] = n;
+    }
+    n->queued = n->queued > why ? n->queued : (uint8_t)why;
 }
 
 static int has_blocks(const HvNode *data)
@@ -586,14 +616,12 @@ static int has_blocks(const HvNode *data)
     return 0;
 }
 
-// Gives leaves to a chunk whose own were never seen. It need not exist: crowns grow into the air.
-static void grow_leaves(int x, int y, int z)
+// Gives leaves to a chunk whose own were never seen.
+static void grow_leaves(HwNode *n)
 {
-    block_of(0, x, z);
-    HwNode *n = find(0, x, y, z);
-    if (n && n->childMask & HW_OWN)
+    if (n->childMask & HW_OWN)
         return;
-    int blocks = n && has_blocks(&n->data);
+    int x = n->x, y = n->y, z = n->z, blocks = has_blocks(&n->data);
     const HvNode *near[27];
     for (int i = 0; i < 27; i++) {
         const HwNode *o = find(0, x + i % 3 - 1, y + i / 3 % 3 - 1, z + i / 9 - 1);
@@ -603,33 +631,81 @@ static void grow_leaves(int x, int y, int z)
     HvNode grown;
     if (!hc_grow(&grown, near)) {
         static const HvNode none;
-        if (!n || !(n->childMask & HW_GROWN) || !hv_merge(&grown, &n->data, &none, HV_MESH_MODELS))
+        if (!(n->childMask & HW_GROWN) || !hv_merge(&grown, &n->data, &none, HV_MESH_MODELS))
             return;
         store(n, grown, 0);
         return;
     }
-    if (!n) {
-        pthread_mutex_lock(&hw.lock);
-        n = insert(0, x, y, z);
-        pthread_mutex_unlock(&hw.lock);
-    }
-    if (n && (grown.total != n->data.total || memcmp(grown.surfels, n->data.surfels, (size_t)grown.total * sizeof *grown.surfels)))
+    if (grown.total != n->data.total || memcmp(grown.surfels, n->data.surfels, (size_t)grown.total * sizeof *grown.surfels))
         store(n, grown, HW_GROWN);
     else
         hv_free(&grown);
 }
 
-// A chunk is new or has changed: its wood may carry leaves in all around it.
-static void grow_around(const HwNode *n)
+// The wood of a chunk may carry leaves in all around it. Those need not exist: crowns grow into the air.
+static void look_at_wood(HwNode *n)
 {
-    int x = n->x, y = n->y, z = n->z, reached = hc_reaches(&n->data), near[27];
+    int why = n->queued, reached = hc_reaches(&n->data, why == NEWS ? hw.looked : 0);
+    n->queued = 0;
     for (int i = 0; i < 27; i++) {
-        const HwNode *o = find(0, x + i % 3 - 1, y + i / 3 % 3 - 1, z + i / 9 - 1);
-        near[i] = (o && o->childMask & HW_GROWN) || reached >> i & 1;
+        int x = n->x + i % 3 - 1, y = n->y + i / 3 % 3 - 1, z = n->z + i / 9 - 1;
+        HwNode *o = find(0, x, y, z);
+        if (!(reached >> i & 1) && !(why == CHANGED && o && o->childMask & HW_GROWN))
+            continue;
+        if (!o && is_open(0, x, z)) {
+            pthread_mutex_lock(&hw.lock);
+            o = insert(0, x, y, z);
+            pthread_mutex_unlock(&hw.lock);
+        }
+        // Each of them only once, however much wood there is around it.
+        if (!o || o->bare || o->childMask & HW_OWN || !grow(&hw.bare.node, hw.bare.count, &hw.bare.capacity, sizeof *hw.bare.node))
+            continue;
+        o->bare = 1;
+        hw.bare.node[hw.bare.count++] = o;
     }
-    for (int i = 0; i < 27; i++)
-        if (near[i])
-            grow_leaves(x + i % 3 - 1, y + i / 3 % 3 - 1, z + i / 9 - 1);
+}
+
+static int leaves_wait(void) { return hw.wood.count + hw.bare.count; }
+
+// Takes a few milliseconds at most, as everything else waits meanwhile. Returns whether there is more.
+static int grow_some(void)
+{
+    // More kinds of trees are known by now. Only what has wood of these is looked at again.
+    if (!leaves_wait() && hw.kinds > hw.looked && seconds() - hw.lookedAt > 5) {
+        for (HwNode *n = hw.list[0]; n; n = n->next)
+            if (!(n->childMask & HW_OWN))
+                queue_wood(n, NEWS);
+        hw.lookedAt = seconds();
+        hw.looking = hw.kinds;
+    }
+    double end = seconds() + 0.01;
+    while (leaves_wait() && seconds() < end) {
+        if (hw.wood.count) {
+            look_at_wood(hw.wood.node[--hw.wood.count]);
+            continue;
+        }
+        HwNode *n = hw.bare.node[--hw.bare.count];
+        n->bare = 0;
+        grow_leaves(n);
+    }
+    if (!hw.wood.count)
+        hw.looked = hw.looking;
+    return leaves_wait();
+}
+
+// Before its chunks go.
+static void forget_leaves(const Block *b)
+{
+    int kept = 0;
+    for (int i = 0; i < hw.wood.count; i++)
+        if (!in_block(hw.wood.node[i], b))
+            hw.wood.node[kept++] = hw.wood.node[i];
+    hw.wood.count = kept;
+    kept = 0;
+    for (int i = 0; i < hw.bare.count; i++)
+        if (!in_block(hw.bare.node[i], b))
+            hw.bare.node[kept++] = hw.bare.node[i];
+    hw.bare.count = kept;
 }
 
 static void rebuild(HwNode *n)
@@ -713,6 +789,8 @@ static void unload_far(void)
             save_block(b);
         if (b->unsaved)
             continue;
+        if (!b->level)
+            forget_leaves(b);
         pthread_mutex_lock(&hw.lock);
         for (HwNode *n = hw.list[b->level], *next; n; n = next) {
             next = n->next;
@@ -727,22 +805,13 @@ static void unload_far(void)
 
 static int rebuild_some(int limit)
 {
-    if (hw.learned) {
-        hw.learned = 0;
-        for (HwNode *n = hw.list[0]; n; n = n->next)
-            if (!(n->childMask & HW_OWN))
-                queue_rebuild(n);
-    }
-    for (int level = 0; level < HW_LEVELS; level++)
+    for (int level = 1; level < HW_LEVELS; level++)
         while (hw.rebuildCount[level]) {
             if (!limit--)
                 return 1;
             HwNode *n = hw.rebuild[level][--hw.rebuildCount[level]];
             n->queued = 0;
-            if (level)
-                rebuild(n);
-            else
-                grow_around(n);
+            rebuild(n);
         }
     return 0;
 }
@@ -750,7 +819,7 @@ static int rebuild_some(int limit)
 static int rebuilds(void)
 {
     int n = 0;
-    for (int level = 0; level < HW_LEVELS; level++)
+    for (int level = 1; level < HW_LEVELS; level++)
         n += hw.rebuildCount[level];
     return n;
 }
@@ -858,7 +927,8 @@ static void *work(void *unused)
     stay_behind();
     find_outdated();
     hc_forget();
-    hw.learned = 0;
+    hw.kinds = hw.looked = hw.looking = 0;
+    hw.lookedAt = 0;
     double lastRebuild = seconds();
     int more = 0;
     for (;;) {
@@ -894,19 +964,24 @@ static void *work(void *unused)
         double now = seconds();
         more = quit ? 0 : focused && load_one();
         // Meshes come in bursts, several for one parent: wait for the end of the burst.
+        // Leaves are a guess, and there may be much to do for them: the files and quitting never wait for it.
+        int growing = !quit && !waiting && grow_some();
+        more |= growing;
         if (focused && !quit && !more && !waiting && hw.outdatedCount && !rebuilds()) {
             renew_one();
             more = 1;
         }
         if (quit)
             rebuild_some(1 << 30);
-        else if (!waiting || now - lastRebuild > 2) {
+        else if ((!waiting && !growing) || now - lastRebuild > 2) {
             // More than the meshes ask for, or the coarse levels, the files and the memory never get their turn.
-            more |= rebuild_some(waiting ? 64 : 8);
+            more |= rebuild_some(waiting || growing ? 64 : 8);
             if (!rebuilds())
                 lastRebuild = now;
         }
-        if (focused && !rebuilds()) // the lists of nodes to rebuild point into the blocks
+        // The lists of nodes to rebuild point into the blocks. What was brought up to date gets its leaves first,
+        // unless the player is too fast for that.
+        if (focused && !rebuilds() && (!leaves_wait() || leaves_wait() > 4096))
             unload_far();
         for (int i = 0; i < hw.blockCount; i++)
             if (hw.blocks[i].unsaved && (quit || (!rebuilds() && now - hw.blocks[i].changed > SAVE_SECONDS)))
@@ -1000,6 +1075,7 @@ static void clean_up(void)
             drop(hw.list[l]);
         hw.rebuildCount[l] = 0;
     }
+    hw.wood.count = hw.bare.count = 0;
     hw.jobCount = hw.blockCount = hw.candidates = 0;
     pthread_mutex_unlock(&hw.lock);
     forget_guesses();
