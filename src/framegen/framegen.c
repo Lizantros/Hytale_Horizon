@@ -19,7 +19,7 @@
 #include "nvsdk_ngx_defs.h"
 #include "nvsdk_ngx_defs_vk.h"
 #include "nvsdk_ngx_defs_dlssg.h"
-#include "framegen.h"
+#include "framegen/framegen.h"
 
 
 // ----------------------------------------------------------------------------------------

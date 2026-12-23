@@ -1,7 +1,7 @@
 // The menu without a game: events, what the game sees of them, and pictures of every page.
 // Usage: menu <folder of the mod> [folder for PNG files]
 #include <assert.h>
-#include "../src/menu.c"
+#include "../src/menu/menu.c"
 
 typedef union { Event event; char room[128]; } Any;
 static double now = 1;

@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "gl41.h"
+#include "gl/gl41.h"
 
 enum { BUFFER_UNIT = 33, SLOTS = 4, LOCATIONS = 9, DECLARED = 12, SHADERS = 16, PROGRAMS = 8, MAPPED = 16, VIEWS = 16 };
 

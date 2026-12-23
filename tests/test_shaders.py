@@ -21,7 +21,7 @@ COMMON = dict(USE_FOG=1, EFFECT_WIND=1, EFFECT_RIPPLE=2, EFFECT_ICE=3, EFFECT_WA
               SHADING_REFLECTIVE=3, MAX_NODES_COUNT=256)
 MAIN = '''#include <stdio.h>
 #include <stdlib.h>
-#include "common.h"
+#include "hook/shaders.h"
 int main(int c, char **v) {
     static char text[1 << 20], extra[1 << 16];
     fread(text, 1, sizeof text - 1, stdin);
@@ -48,7 +48,7 @@ class Shaders(unittest.TestCase):
         cls.addClassCleanup(folder.cleanup)
         cls.tool = Path(folder.name, 'patch')
         Path(folder.name, 'main.c').write_text(MAIN)
-        subprocess.run(['cc', '-std=gnu11', '-w', '-I', ROOT / 'src', Path(folder.name, 'main.c'), ROOT / 'src/shaders.c', '-o', cls.tool], check=True)
+        subprocess.run(['cc', '-std=gnu11', '-w', '-I', ROOT / 'src', Path(folder.name, 'main.c'), ROOT / 'src/hook/shaders.c', '-o', cls.tool], check=True)
 
     def patch(self, text, vertex):
         run = subprocess.run([self.tool, ROOT / 'files/horizons/game.glsl', str(int(vertex))], input=text, text=True, capture_output=True, check=True)

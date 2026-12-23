@@ -1,7 +1,7 @@
 // Horizons: the terrain known in one world slot, as a tree of nodes six levels deep. A worker
 // thread turns captured meshes into nodes, builds the coarser ones and keeps them on disk.
 #pragma once
-#include "horizon_voxels.h"
+#include "horizons/voxels.h"
 
 enum { HW_LEVELS = 6, HW_TOP = HW_LEVELS - 1, HW_CANDIDATES = 8 }; // the coarsest node covers 1,024 blocks
 

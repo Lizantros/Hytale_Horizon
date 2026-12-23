@@ -39,7 +39,7 @@ function Run([string]$bat, [int]$expected = 0, [string]$folder = $client) {
     $text
 }
 $sdlHash = Hash $Sdl
-$record = 176 # bytes, of a Record in src/horizon_world.c
+$record = 176 # bytes, of a Record in src/horizons/world.c
 $modHash = Hash "$built\SDL3.dll"
 
 [void](Run 'Install.bat' 1 $stage) # not the game's folder

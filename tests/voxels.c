@@ -1,6 +1,6 @@
 // What must not get lost or go wrong between a mesh and the coarsest level.
-#include "../src/horizon_lakes.h"
-#include "../src/horizon_voxels.h"
+#include "../src/horizons/lakes.h"
+#include "../src/horizons/voxels.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>

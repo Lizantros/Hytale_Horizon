@@ -12,11 +12,11 @@ target=(-arch arm64 -mmacosx-version-min=11.0)
 # The game's library is looked up beside this one under this name, and passed on as a whole.
 clang "${target[@]}" -dynamiclib -x c /dev/null -install_name @loader_path/libSDL3.horizon-original.dylib -o "$stage/original.dylib"
 sources=()
-for file in "$root"/src/*.c "$root"/src/canvas/canvas.c; do
+for file in "$root"/src/{core,gl,hook,horizons,menu,framegen}/*.c "$root"/src/canvas/canvas.c; do
     [[ $file == */framegen.c ]] || sources+=("$file")
 done
 clang "${target[@]}" -std=gnu11 -O2 -fno-math-errno -fvisibility=hidden -dynamiclib -Wall -Wextra \
-    -Wno-unused-parameter -Wno-missing-field-initializers "-I$root/src/canvas" "-I$root/src/khronos" "${sources[@]}" \
+    -Wno-unused-parameter -Wno-missing-field-initializers "-I$root/src" "-I$root/src/canvas" "-I$root/src/khronos" "${sources[@]}" \
     -install_name @rpath/libSDL3.dylib -current_version 999 -compatibility_version 999 \
     -Wl,-reexport_library,"$stage/original.dylib" -o "$out/libSDL3.dylib"
 codesign --force --sign - --identifier libSDL3 "$out/libSDL3.dylib"

@@ -10,7 +10,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "common.h"
+#include "core/files.h"
+#include "core/settings.h"
+#include "framegen/framegen.h"
+#include "menu/menu.h"
 
 enum { INK = 0x343A42, MUTED = 0x666D78, FAINT = 0xA3A9B3, LINE = 0xDDE0E5, PAPER = 0xF6F7F9, WHITE = 0xFFFFFF, NIGHT = 0x12171E,
        AMBER = 0xE8930C, AMBER_INK = 0x9A5700, AMBER_TINT = 0xFDF0D9, RED = 0xC93A3A };

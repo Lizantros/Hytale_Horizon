@@ -1,9 +1,9 @@
-// See horizon_lakes.h. Still water does not end in the air: where the open ground beside it is lower,
+// See lakes.h. Still water does not end in the air: where the open ground beside it is lower,
 // there is water too, up to the shore. Only what lies under the sky counts, and a lake that would
 // run into a place known to be dry is left alone.
 #include <stdlib.h>
 #include <string.h>
-#include "horizon_lakes.h"
+#include "horizons/lakes.h"
 
 enum { NODES_UP = 10, DEPTH = 4, FEWEST = 16 }; // nodes in height, and below a surface; water worth following
 enum { UNSEEN, WALL, WATER, DRY, LOW, NOWHERE, FLOODED }; // DRY: open, but the water of that node is known

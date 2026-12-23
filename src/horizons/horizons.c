@@ -7,9 +7,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
-#include "gl41.h"
-#include "horizons.h"
-#include "horizon_world.h"
+#include "gl/gl41.h"
+#include "horizons/horizons.h"
+#include "horizons/world.h"
 #include <sys/stat.h>
 
 __attribute__((used)) static const char marker[] = "HYTALE_HORIZON_V1";

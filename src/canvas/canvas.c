@@ -5,8 +5,8 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../common.h"
 #include "cairo.h"
+#include "core/files.h"
 
 enum { LINES = 16 }; // sampled for each row of pixels; across a row the coverage is exact
 

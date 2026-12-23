@@ -1,7 +1,7 @@
 // Where framegen.c does not work yet: the game shows its own pictures.
 #ifndef __linux__
 #include <stddef.h>
-#include "framegen.h"
+#include "framegen/framegen.h"
 
 int hf_init(HfLog log, HfGetProc get, const char *runtimeDirectory, void *window) { (void)log; (void)get; (void)runtimeDirectory; (void)window; return 0; }
 int hf_configure(int width, int height, int outputWidth, int outputHeight, int generated, int reflex, unsigned intervalUs)

@@ -1,4 +1,4 @@
-// Hytale Horizon adds this to a few of the game's own shaders. See src/shaders.c.
+// Hytale Horizon adds this to a few of the game's own shaders. See src/hook/shaders.c.
 uniform sampler2D uHookHorizon;
 uniform int uHookHorizonValid;
 uniform float uHookHorizonReach[32];

@@ -1,5 +1,5 @@
-#include "horizon_world.h"
-#include "horizon_lakes.h"
+#include "horizons/world.h"
+#include "horizons/lakes.h"
 #include <dirent.h>
 #include <errno.h>
 #include <math.h>

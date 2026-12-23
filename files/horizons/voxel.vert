@@ -2,7 +2,7 @@
 #extension GL_ARB_explicit_uniform_location : require
 #extension GL_ARB_shader_storage_buffer_object : require
 #extension GL_ARB_shading_language_420pack : require
-// One quad for each surfel of src/horizon_voxels.h: the face of a voxel, a tuft of leaves, or a post.
+// One quad for each surfel of src/horizons/voxels.h: the face of a voxel, a tuft of leaves, or a post.
 layout(std430,binding=1) readonly buffer Surfels { uvec2 surfels[]; };
 layout(std430,binding=2) readonly buffer Native { uint native[]; };
 layout(location=0) in ivec4 node; // origin in blocks, relative to the window; blocks for one voxel

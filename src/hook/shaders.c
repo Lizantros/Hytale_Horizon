@@ -3,8 +3,8 @@
 // behind it. The rest of each shader stays as the game wrote it.
 #include <stdlib.h>
 #include <string.h>
-#include "common.h"
-#include "horizon_voxels.h"
+#include "hook/shaders.h"
+#include "horizons/voxels.h"
 
 int shader_kind(const char *source, int vertex)
 {

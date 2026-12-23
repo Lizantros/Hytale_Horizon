@@ -30,10 +30,10 @@ class HorizonPlace(unittest.TestCase):
         self.data = Path(folder.name)
         (self.data / 'Logs').mkdir()
         source = self.data / 'main.c'
-        source.write_text('#include "horizon_place.h"\n#include <stdio.h>\nint main(int c,char**v){(void)c;hp_open(v[1]);'
+        source.write_text('#include "horizons/place.h"\n#include <stdio.h>\nint main(int c,char**v){(void)c;hp_open(v[1]);'
                           'const HpPlace*p=hp_poll();printf("%d %d %d %u %s",p->known,p->ready,p->vague,p->visit,p->name);}')
         self.tool = self.data / 'main'
-        subprocess.run(['cc', '-std=gnu11', '-I', ROOT / 'src', source, ROOT / 'src/horizon_place.c', '-o', self.tool], check=True)
+        subprocess.run(['cc', '-std=gnu11', '-I', ROOT / 'src', source, ROOT / 'src/horizons/place.c', '-o', self.tool], check=True)
 
     def save(self, name, uuid, world='default'):
         path = self.data / 'Saves' / name / 'universe/worlds' / world

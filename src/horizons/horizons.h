@@ -1,6 +1,6 @@
 #pragma once
 #include <stddef.h>
-#include "horizon_place.h"
+#include "horizons/place.h"
 // All calls run on the render thread.
 #define HZ_SECTORS 32 // directions of hz_reach, as in game.glsl
 typedef void (*HzProc)(void);
@@ -8,7 +8,7 @@ void hz_setup(HzProc (*get)(const char *), char *(*read)(const char *, size_t *)
               const char *directory);
 void hz_select(int mode);              // 0 off, 1 kept for this visit only, 2 a folder for each world
 void hz_place(const HpPlace *place);   // where the player is; before anything of a frame is drawn
-// A draw of a terrain mesh (HV_MESH_* of horizon_voxels.h) with its vertex array and program bound.
+// A draw of a terrain mesh (HV_MESH_* of voxels.h) with its vertex array and program bound.
 void hz_mesh(int frame, int kind, const float *scene, const float *model, unsigned atlas, int count, size_t offset);
 void hz_detail(int percent); // how far each level of detail reaches, 100 for the usual
 void hz_water(const float tint[3]); // what the game now gives to water without a color of its own

@@ -13,11 +13,24 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include "common.h"
-#include "framegen.h"
-#include "gl41.h"
-#include "horizons.h"
-#include "horizon_voxels.h"
+#include "core/files.h"
+#include "core/settings.h"
+#include "framegen/framegen.h"
+#include "gl/gl41.h"
+#include "hook/shaders.h"
+#include "horizons/horizons.h"
+#include "horizons/voxels.h"
+#include "menu/menu.h"
+
+typedef void (*Proc)(void);
+// The game's own SDL3, which the installer has put beside the mod.
+#if defined(_WIN32)
+#define ORIGINAL_SDL "SDL3_horizon.dll"
+#elif defined(__APPLE__)
+#define ORIGINAL_SDL "@loader_path/libSDL3.horizon-original.dylib"
+#else
+#define ORIGINAL_SDL "libSDL3.horizon-original.so"
+#endif
 
 #ifdef _WIN32
 #define EXPORT // src/windows/exports.def

@@ -1,4 +1,4 @@
-#include "horizon_voxels.h"
+#include "horizons/voxels.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>

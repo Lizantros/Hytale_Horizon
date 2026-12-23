@@ -2,6 +2,12 @@
 // handed to Vulkan, which shows it on a surface of its own above the game's window.
 #pragma once
 
+#ifdef __linux__
+enum { HAS_VULKAN = 1 }; // framegen.c works here
+#else
+enum { HAS_VULKAN = 0 };
+#endif
+
 typedef void (*HfLog)(const char *, ...);
 typedef void (*(*HfGetProc)(const char *))(void);
 enum { HF_REFLEX_OFF, HF_REFLEX_ON, HF_REFLEX_BOOST };

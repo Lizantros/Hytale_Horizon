@@ -1,6 +1,6 @@
 // Fills lakes and rivers whose water was never recorded, from the water beside them.
 #pragma once
-#include "horizon_voxels.h"
+#include "horizons/voxels.h"
 
 enum { HL_MARGIN = 8 }; // nodes around the area that are looked at as well
 

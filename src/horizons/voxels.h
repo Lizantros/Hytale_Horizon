@@ -1,7 +1,6 @@
 // Horizons: turns the terrain meshes Hytale draws into small colored surfaces ("surfels"), and
 // groups them for greater distances. Plain C without OpenGL, meant for a worker thread.
-#ifndef HORIZON_VOXELS_H
-#define HORIZON_VOXELS_H
+#pragma once
 #include <stdint.h>
 
 enum { HV_SIDE = 32 }; // voxels along a node, at every level
@@ -67,4 +66,3 @@ static inline int hv_x(const HvSurfel *s) { return s->place & 31; }
 static inline int hv_y(const HvSurfel *s) { return s->place >> 5 & 31; }
 static inline int hv_z(const HvSurfel *s) { return s->place >> 10 & 31; }
 static inline int hv_kind(const HvSurfel *s) { return s->place >> 15 & 7; }
-#endif

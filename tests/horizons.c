@@ -9,7 +9,7 @@
 #include <EGL/egl.h>
 #endif
 #include <unistd.h>
-#include "../src/horizons.c"
+#include "../src/horizons/horizons.c"
 
 enum { W = 161, H = 97, TILES = 40, MESHES = 4 };
 static PFNGLGETERRORPROC error;
