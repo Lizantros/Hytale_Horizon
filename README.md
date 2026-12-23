@@ -9,7 +9,7 @@ reads or sends nothing on the network. Not affiliated with Hypixel Studios or NV
 | | Windows | Mac (Apple silicon) | Linux |
 |---|---|---|---|
 | Distant terrain and menu | yes | yes | yes |
-| NVIDIA frame generation and Reflex | not yet | no | optional |
+| NVIDIA frame generation and Reflex | not in the download | no | optional |
 | Tried in the real game | **not yet** | **not yet** | yes |
 
 The Windows and Mac versions are new. They pass automatic tests on real Windows and macOS systems
@@ -17,8 +17,8 @@ with a small stand-in for the game, but nobody has played with them yet. If some
 uninstall and tell us in the [issues](https://github.com/Lizantros/Hytale_Horizon/issues), with the
 file `horizon.log` (see [Something is wrong](#something-is-wrong)).
 
-**The downloads for Windows and Mac are not out yet.** They will appear on the
-[releases page](https://github.com/Lizantros/Hytale_Horizon/releases). The steps below are for them.
+The downloads are on the [releases page](https://github.com/Lizantros/Hytale_Horizon/releases), marked as
+test versions (**Pre-release**).
 
 ## Install on Windows
 
@@ -31,6 +31,9 @@ Windows may show "Windows protected your PC", because the files are not signed b
 downloaded them from the page above, choose **More info**, then **Run anyway**.
 
 To remove it, close Hytale and double-click **Uninstall.bat**.
+
+NVIDIA frame generation and Reflex are not in this download. Their Windows version exists only in the
+source, and nobody has run it on a real card yet.
 
 ## Install on a Mac
 

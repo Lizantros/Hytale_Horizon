@@ -2,7 +2,10 @@
 #
 # The game's SDL3.dll is kept as SDL3_horizon.dll and the mod takes its place. Everything else of the
 # mod lives in Client\.horizon, with the settings and the terrain you have seen.
-param([string]$Client, [switch]$Uninstall)
+#
+# -FrameGeneration adds NVIDIA frame generation and Reflex, -NoFrameGeneration takes them away. Without
+# either the earlier choice is kept, and those with a GeForce RTX card are asked.
+param([string]$Client, [switch]$Uninstall, [switch]$FrameGeneration, [switch]$NoFrameGeneration)
 $ErrorActionPreference = 'Stop'
 $marker = 'HYTALE_HORIZON_PROXY_V1'
 
@@ -52,6 +55,45 @@ function Test-Client([string]$folder) {
     $folder -and (Test-Path -LiteralPath (Join-Path $folder 'HytaleClient.exe')) -and (Test-Path -LiteralPath (Join-Path $folder 'SDL3.dll'))
 }
 
+# NVIDIA's library comes from NVIDIA itself. This is the exact file the mod was written for.
+$nvidia = 'https://raw.githubusercontent.com/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/lib/Windows_x86_64/rel/nvngx_dlssg.dll'
+$builtPart = Join-Path $PSScriptRoot 'framegen'
+$nvidiaHash = '8D59D49B36410DD6B62FEF2503A5871D347415BD85D943FA0848563A95DD50C7'
+
+function Test-Wanted([bool]$before) {
+    if ($FrameGeneration) { return $true }
+    if ($NoFrameGeneration) { return $false }
+    if (-not (Test-Path -LiteralPath $builtPart)) { return $false } # a download without that part
+    if ($env:HORIZON_NO_PAUSE) { return $before }
+    $cards = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'NVIDIA.*RTX' })
+    if (-not $cards.Count) { return $before }
+    Write-Host ''
+    Write-Host 'Optional: NVIDIA frame generation and Reflex, for your graphics card.'
+    Write-Host 'Nobody has tried them on Windows yet. This downloads a file of 7 MB from NVIDIA, which has its'
+    Write-Host "own license: $(Join-Path $PSScriptRoot 'framegen\NVIDIA-DLSS-LICENSE.txt')"
+    Write-Host 'Distant terrain works without them.'
+    $answer = (Read-Host $(if ($before) { 'Keep them? [Y/n]' } else { 'Add them? [y/N]' })).Trim()
+    if (-not $answer) { return $before }
+    $answer -match '^(y|o)'
+}
+
+# A file with NVIDIA's library: the one installed before, or a new download.
+function Get-Nvidia([string]$installed) {
+    if ((Test-Path -LiteralPath $installed) -and (Get-FileHash -LiteralPath $installed).Hash -eq $nvidiaHash) { return $installed }
+    Write-Host 'Downloading from NVIDIA...'
+    $file = [IO.Path]::GetTempFileName()
+    $ProgressPreference = 'SilentlyContinue' # drawing it takes longer than the download
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    try {
+        Invoke-WebRequest -UseBasicParsing -Uri $nvidia -OutFile $file
+        if ((Get-FileHash -LiteralPath $file).Hash -ne $nvidiaHash) { throw 'it is not the expected file' }
+    } catch {
+        Remove-Item -LiteralPath $file -Force
+        Stop-Here "NVIDIA's file could not be downloaded: $_. Nothing was changed. Try again, or install without frame generation."
+    }
+    $file
+}
+
 try {
     $asked = [bool]$Client
     if (-not $asked) { $Client = Join-Path $env:APPDATA 'Hytale\install\release\package\game\latest\Client' }
@@ -96,13 +138,32 @@ try {
         Stop-Here "This version of Hytale needs a newer Hytale Horizon ($($missing[0]) is not known). Nothing was changed."
     }
 
+    $part = Join-Path $folder 'framegen'
+    $wanted = Test-Wanted (Test-Path -LiteralPath $part)
+    if ($wanted) {
+        if (-not (Test-Path -LiteralPath $builtPart)) {
+            Stop-Here 'This download does not have frame generation. Nothing was changed.'
+        }
+        $installedLibrary = Join-Path $part 'nvngx_dlssg.dll'
+        $download = Get-Nvidia $installedLibrary
+    }
+
     [void](New-Item -ItemType Directory -Force -Path $folder)
+    if ($wanted) {
+        [void](New-Item -ItemType Directory -Force -Path $part)
+        Copy-Item -Path (Join-Path $builtPart '*') -Destination $part -Force
+        if ($download -ne $installedLibrary) {
+            Copy-Over $download $installedLibrary
+            Remove-Item -LiteralPath $download -Force
+        }
+    } elseif (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part -Recurse -Force }
     $old = Join-Path $folder 'files'
     if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }
     Copy-Item -LiteralPath $files -Destination $old -Recurse
     if (-not $installed) { Copy-Over $library $original }
     Copy-Over $built $library
     Write-Host 'Hytale Horizon is installed.' -ForegroundColor Green
+    if ($wanted) { Write-Host 'Frame generation and Reflex are added: turn them on in the menu. They are untested on Windows.' }
     Write-Host 'Start Hytale as usual. The Home key opens the menu. After an update of the game, install again.'
 } catch {
     Stop-Here "It did not work: $_"

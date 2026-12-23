@@ -32,6 +32,8 @@ SOURCES = {
             'ace769f4cd4c69a846c1778be95bfcd326038c8adc7630584ba33bcadd2f70a5',
         'include/vulkan/vk_platform.h':
             'a2cd9085c66776845d2524c3b0e73ccf4827ba046aa6f676c4b8ddbed47d6552',
+        'include/vulkan/vulkan_win32.h':
+            '68ffd3b0481ea8be18b5d183634d97924617ac23f8c465095ef40e1de300d272',
         'include/vulkan/vulkan_core.h':
             'f331fc8209888d4a6b24d23a6a7baef94d534491ecd3aa0493e4583e505578f0',
         'include/vk_video/vulkan_video_codec_av1std.h':

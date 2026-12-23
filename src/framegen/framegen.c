@@ -15,6 +15,9 @@
 #include <unistd.h>
 #include <wchar.h>
 #define VK_NO_PROTOTYPES
+#ifdef _WIN32
+#define VK_USE_PLATFORM_WIN32_KHR
+#endif
 #include <vulkan/vulkan.h>
 #include "framegen/camera.h"
 #include "framegen/log.h"
@@ -50,20 +53,45 @@ typedef unsigned long long GLuint64;
 #define GL_READ_BUFFER 0x0c02
 #define GL_BACK 0x0405
 #define GL_COLOR_BUFFER_BIT 0x4000
-#define GL_HANDLE_TYPE_OPAQUE_FD_EXT 0x9586
 #define GL_DEDICATED_MEMORY_OBJECT_EXT 0x9581
 #define GL_LAYOUT_GENERAL_EXT 0x958d
 #define GL_DEVICE_UUID_EXT 0x9597
 
+// What Vulkan and OpenGL share goes from one to the other as a file descriptor, or as a handle on Windows.
+#ifdef _WIN32
+typedef HANDLE FgHandle;
+#define FG_NO_HANDLE NULL
+#define FG_HANDLE_GL 0x9587 // GL_HANDLE_TYPE_OPAQUE_WIN32_EXT
+#define FG_MEMORY_HANDLE VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT
+#define FG_SEMAPHORE_HANDLE VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT
+#define FG_MEMORY_EXTENSION VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME
+#define FG_SEMAPHORE_EXTENSION VK_KHR_EXTERNAL_SEMAPHORE_WIN32_EXTENSION_NAME
+#define FG_PLATFORM_GL_FUNCS(X) \
+    X(void, ImportMemoryWin32HandleEXT, (GLuint, GLuint64, GLenum, void *)) \
+    X(void, ImportSemaphoreWin32HandleEXT, (GLuint, GLenum, void *))
+#define FG_PLATFORM_VK_FUNCS(X) X(vkGetMemoryWin32HandleKHR) X(vkGetSemaphoreWin32HandleKHR)
+#else
+typedef int FgHandle;
+#define FG_NO_HANDLE (-1)
+#define FG_HANDLE_GL 0x9586 // GL_HANDLE_TYPE_OPAQUE_FD_EXT
+#define FG_MEMORY_HANDLE VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT
+#define FG_SEMAPHORE_HANDLE VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT
+#define FG_MEMORY_EXTENSION VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME
+#define FG_SEMAPHORE_EXTENSION VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME
+#define FG_PLATFORM_GL_FUNCS(X) \
+    X(void, ImportMemoryFdEXT, (GLuint, GLuint64, GLenum, int)) \
+    X(void, ImportSemaphoreFdEXT, (GLuint, GLenum, int))
+#define FG_PLATFORM_VK_FUNCS(X) X(vkGetMemoryFdKHR) X(vkGetSemaphoreFdKHR)
+#endif
+
 #define HF_GL_FUNCS(X) \
+    FG_PLATFORM_GL_FUNCS(X) \
     X(void, CreateMemoryObjectsEXT, (GLsizei, GLuint *)) \
     X(void, DeleteMemoryObjectsEXT, (GLsizei, const GLuint *)) \
     X(void, MemoryObjectParameterivEXT, (GLuint, GLenum, const GLint *)) \
-    X(void, ImportMemoryFdEXT, (GLuint, GLuint64, GLenum, int)) \
     X(void, TexStorageMem2DEXT, (GLenum, GLsizei, GLenum, GLsizei, GLsizei, GLuint, GLuint64)) \
     X(void, GenSemaphoresEXT, (GLsizei, GLuint *)) \
     X(void, DeleteSemaphoresEXT, (GLsizei, const GLuint *)) \
-    X(void, ImportSemaphoreFdEXT, (GLuint, GLenum, int)) \
     X(void, SignalSemaphoreEXT, (GLuint, GLuint, const GLuint *, GLuint, const GLuint *, const GLenum *)) \
     X(void, WaitSemaphoreEXT, (GLuint, GLuint, const GLuint *, GLuint, const GLuint *, const GLenum *)) \
     X(void, GetUnsignedBytei_vEXT, (GLenum, GLuint, unsigned char *)) \
@@ -136,7 +164,7 @@ HF_GL_FUNCS(HF_GL_DECL)
     X(vkCreateImage) X(vkDestroyImage) X(vkGetImageMemoryRequirements) \
     X(vkAllocateMemory) X(vkFreeMemory) X(vkBindImageMemory) \
     X(vkCreateImageView) X(vkDestroyImageView) \
-    X(vkGetMemoryFdKHR) X(vkGetSemaphoreFdKHR) \
+    FG_PLATFORM_VK_FUNCS(X) \
     X(vkCmdPipelineBarrier) X(vkCmdBlitImage) X(vkCmdCopyImage) \
     X(vkSetLatencySleepModeNV) X(vkLatencySleepNV) X(vkSetLatencyMarkerNV)
 
@@ -285,19 +313,64 @@ static uint32_t fg_local_memory(uint32_t allowed)
     return UINT32_MAX;
 }
 
+static int fg_export_memory(VkDeviceMemory memory, FgHandle *handle)
+{
+    *handle = FG_NO_HANDLE;
+#ifdef _WIN32
+    const VkMemoryGetWin32HandleInfoKHR wanted = {VK_STRUCTURE_TYPE_MEMORY_GET_WIN32_HANDLE_INFO_KHR, NULL, memory, FG_MEMORY_HANDLE};
+    VkResult result = hf_vkGetMemoryWin32HandleKHR(fg_device, &wanted, handle);
+#else
+    const VkMemoryGetFdInfoKHR wanted = {VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, NULL, memory, FG_MEMORY_HANDLE};
+    VkResult result = hf_vkGetMemoryFdKHR(fg_device, &wanted, handle);
+#endif
+    return fg_vk_ok(result, "share an image") && *handle != FG_NO_HANDLE;
+}
+
+static int fg_export_semaphore(VkSemaphore semaphore, FgHandle *handle)
+{
+    *handle = FG_NO_HANDLE;
+#ifdef _WIN32
+    const VkSemaphoreGetWin32HandleInfoKHR wanted = {VK_STRUCTURE_TYPE_SEMAPHORE_GET_WIN32_HANDLE_INFO_KHR, NULL, semaphore, FG_SEMAPHORE_HANDLE};
+    VkResult result = hf_vkGetSemaphoreWin32HandleKHR(fg_device, &wanted, handle);
+#else
+    const VkSemaphoreGetFdInfoKHR wanted = {VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR, NULL, semaphore, FG_SEMAPHORE_HANDLE};
+    VkResult result = hf_vkGetSemaphoreFdKHR(fg_device, &wanted, handle);
+#endif
+    return fg_vk_ok(result, "share a semaphore") && *handle != FG_NO_HANDLE;
+}
+
+// OpenGL closes a file descriptor itself; a handle stays ours.
+static void fg_import_memory(GLuint object, VkDeviceSize bytes, FgHandle handle)
+{
+#ifdef _WIN32
+    hf_glImportMemoryWin32HandleEXT(object, bytes, FG_HANDLE_GL, handle);
+    CloseHandle(handle);
+#else
+    hf_glImportMemoryFdEXT(object, bytes, FG_HANDLE_GL, handle);
+#endif
+}
+
+static void fg_import_semaphore(GLuint name, FgHandle handle)
+{
+#ifdef _WIN32
+    hf_glImportSemaphoreWin32HandleEXT(name, FG_HANDLE_GL, handle);
+    CloseHandle(handle);
+#else
+    hf_glImportSemaphoreFdEXT(name, FG_HANDLE_GL, handle);
+#endif
+}
+
 // Gives OpenGL a texture over the memory of a Vulkan image.
 static int fg_share_image(FgImage *im, VkDeviceSize bytes, GLenum glFormat)
 {
-    int fd = -1;
-    const VkMemoryGetFdInfoKHR wanted = {.sType = VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, .memory = im->memory,
-                                         .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
-    if (!fg_vk_ok(hf_vkGetMemoryFdKHR(fg_device, &wanted, &fd), "share an image") || fd < 0) return 0;
+    FgHandle handle;
+    if (!fg_export_memory(im->memory, &handle)) return 0;
     const GLint yes = 1;
     GLint bound = 0;
     hf_glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
     hf_glCreateMemoryObjectsEXT(1, &im->memoryObject);
     hf_glMemoryObjectParameterivEXT(im->memoryObject, GL_DEDICATED_MEMORY_OBJECT_EXT, &yes);
-    hf_glImportMemoryFdEXT(im->memoryObject, bytes, GL_HANDLE_TYPE_OPAQUE_FD_EXT, fd); // closes fd
+    fg_import_memory(im->memoryObject, bytes, handle);
     hf_glGenTextures(1, &im->texture);
     hf_glBindTexture(GL_TEXTURE_2D, im->texture);
     hf_glTexStorageMem2DEXT(GL_TEXTURE_2D, 1, glFormat, im->width, im->height, im->memoryObject, 0);
@@ -311,8 +384,8 @@ static int fg_share_image(FgImage *im, VkDeviceSize bytes, GLenum glFormat)
 static int fg_create_image(FgImage *im, int width, int height, VkFormat format, GLenum glFormat)
 {
     *im = (FgImage){.format = format, .width = width, .height = height};
-    const VkExternalMemoryHandleTypeFlags fdType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
-    const VkExternalMemoryImageCreateInfo outside = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, NULL, fdType};
+    const VkExternalMemoryHandleTypeFlags handleType = FG_MEMORY_HANDLE;
+    const VkExternalMemoryImageCreateInfo outside = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, NULL, handleType};
     const VkImageCreateInfo image = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .pNext = glFormat ? &outside : NULL,
         .imageType = VK_IMAGE_TYPE_2D, .format = format, .extent = {(uint32_t)width, (uint32_t)height, 1},
@@ -323,7 +396,7 @@ static int fg_create_image(FgImage *im, int width, int height, VkFormat format, 
     VkMemoryRequirements needs;
     hf_vkGetImageMemoryRequirements(fg_device, im->image, &needs);
     const VkMemoryDedicatedAllocateInfo own = {.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, .image = im->image};
-    const VkExportMemoryAllocateInfo export = {VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO, &own, fdType};
+    const VkExportMemoryAllocateInfo export = {VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO, &own, handleType};
     const VkMemoryAllocateInfo memory = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, glFormat ? (const void *)&export : &own,
                                          needs.size, fg_local_memory(needs.memoryTypeBits)};
     if (memory.memoryTypeIndex == UINT32_MAX) return fg_vk_ok(VK_ERROR_OUT_OF_DEVICE_MEMORY, "find video memory");
@@ -338,16 +411,13 @@ static int fg_create_image(FgImage *im, int width, int height, VkFormat format, 
 
 static int fg_shared_semaphore(VkSemaphore *semaphore, GLuint *name)
 {
-    int fd = -1;
-    const VkExportSemaphoreCreateInfo export = {VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO, NULL,
-                                                VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT};
+    FgHandle handle;
+    const VkExportSemaphoreCreateInfo export = {VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO, NULL, FG_SEMAPHORE_HANDLE};
     const VkSemaphoreCreateInfo info = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &export, 0};
     if (!fg_vk_ok(hf_vkCreateSemaphore(fg_device, &info, NULL, semaphore), "create a shared semaphore")) return 0;
-    const VkSemaphoreGetFdInfoKHR wanted = {VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR, NULL, *semaphore,
-                                            VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT};
-    if (!fg_vk_ok(hf_vkGetSemaphoreFdKHR(fg_device, &wanted, &fd), "share a semaphore") || fd < 0) return 0;
+    if (!fg_export_semaphore(*semaphore, &handle)) return 0;
     hf_glGenSemaphoresEXT(1, name);
-    hf_glImportSemaphoreFdEXT(*name, GL_HANDLE_TYPE_OPAQUE_FD_EXT, fd); // closes fd
+    fg_import_semaphore(*name, handle);
     return 1;
 }
 
@@ -570,12 +640,21 @@ static void fg_sleep_until(int64_t targetNs)
     if (targetNs <= now) return;
     // Cap sleep to 60 ms to avoid stalling on hitches.
     if (targetNs - now > 60000000LL) targetNs = now + 60000000LL;
+#ifdef _WIN32
+    // Sleep() is too coarse to space pictures evenly.
+    static HANDLE timer; // of the one thread that shows pictures
+    if (!timer) timer = CreateWaitableTimerExW(NULL, NULL, 0x2 /* high resolution, Windows 10 1803 */, TIMER_ALL_ACCESS);
+    LARGE_INTEGER due = {.QuadPart = -((targetNs - now) / 100)};
+    if (timer && SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE)) WaitForSingleObject(timer, 100);
+    else Sleep((DWORD)((targetNs - now) / 1000000));
+#else
     struct timespec ts;
     ts.tv_sec = targetNs / 1000000000LL;
     ts.tv_nsec = targetNs % 1000000000LL;
     while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {
         if (fg_dispStop) break;
     }
+#endif
 }
 
 static void *fg_display_main(void *unused)
@@ -714,6 +793,11 @@ static int fg_transition_all_general(void)
 
 static void fg_wide(wchar_t *to, size_t room, const char *from)
 {
+#ifdef _WIN32
+    if (!MultiByteToWideChar(CP_UTF8, 0, from, -1, to, (int)room)) *to = 0;
+    for (; *to; to++)
+        if (*to == '/') *to = '\\';
+#else
     const unsigned char *at = (const unsigned char *)from;
     while (*at && room-- > 1) {
         int more = *at < 0xC0 ? 0 : *at < 0xE0 ? 1 : *at < 0xF0 ? 2 : 3;
@@ -722,6 +806,7 @@ static void fg_wide(wchar_t *to, size_t room, const char *from)
         *to++ = letter;
     }
     *to = 0;
+#endif
 }
 
 // Tells how many pictures can be generated; stays at none when anything is missing.
@@ -775,7 +860,11 @@ static int hf_init(HfLog log, HfGetProc getProc, const char *runtimeDirectory, v
     HF_GL_FUNCS(HF_GL_LOAD)
 #undef HF_GL_LOAD
 
+#ifdef _WIN32
+    fg_vkLib = (void *)LoadLibraryExW(L"vulkan-1.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+#else
     fg_vkLib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+#endif
     if (!fg_vkLib) {
         snprintf(fg_statusText, sizeof(fg_statusText), "Vulkan is missing");
         return 0;
@@ -863,9 +952,9 @@ static int hf_init(HfLog log, HfGetProc getProc, const char *runtimeDirectory, v
     const char *reqDev[] = {
         VK_KHR_SWAPCHAIN_EXTENSION_NAME,
         VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME,
-        VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
+        FG_MEMORY_EXTENSION,
         VK_KHR_EXTERNAL_SEMAPHORE_EXTENSION_NAME,
-        VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME,
+        FG_SEMAPHORE_EXTENSION,
         "VK_NVX_binary_import",
         "VK_NVX_image_view_handle",
         "VK_KHR_push_descriptor",
@@ -1445,7 +1534,12 @@ static int hf_max_generated(void) { return fg_maxGenerated; }
 static unsigned hf_shown(void) { return fg_swapchain ? fg_presentedFrames : 1; }
 static const char *hf_status(void) { return fg_statusText; }
 
-__attribute__((visibility("default"))) const FrameGenerator *horizon_framegen(void)
+#ifdef _WIN32
+__declspec(dllexport)
+#else
+__attribute__((visibility("default")))
+#endif
+const FrameGenerator *horizon_framegen(void)
 {
     static const FrameGenerator part = {
         .version = HF_VERSION,

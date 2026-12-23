@@ -17,7 +17,7 @@ $owner = '11111111-2222-3333-4444-555555555555'
 [void](New-Item -ItemType Directory -Force $client, $logs, $Out)
 $Out = (Resolve-Path $Out).ProviderPath
 Copy-Item "$built\game.exe" "$client\HytaleClient.exe"
-Copy-Item "$built\menu.exe" $client
+Copy-Item "$built\menu.exe", "$built\overlay.exe" $client
 Copy-Item $Sdl $library
 if ($Mesa) { Copy-Item "$Mesa\*.dll" $client }
 [IO.File]::WriteAllLines("$logs\2026-01-01_10-00-00_client.log", [string[]]@(
@@ -32,8 +32,8 @@ $world = Join-Path $stage 'UserData\Saves\Test\universe\worlds\default'
 
 function Check($ok, [string]$what) { if (-not $ok) { throw "FAIL: $what" }; Write-Host "ok: $what" }
 function Hash($path) { (Get-FileHash -LiteralPath $path).Hash }
-function Run([string]$bat, [int]$expected = 0, [string]$folder = $client) {
-    $text = & "$package\$bat" -Client $folder | Out-String
+function Run([string]$bat, [int]$expected = 0, [string]$folder = $client, [string[]]$more = @()) {
+    $text = & "$package\$bat" -Client $folder @more | Out-String
     Write-Host $text.Trim()
     Check ($LASTEXITCODE -eq $expected) "$bat ends with $expected"
     $text
@@ -42,17 +42,34 @@ $sdlHash = Hash $Sdl
 $record = 176 # bytes, of a Record in src/horizons/world.c
 $modHash = Hash "$built\SDL3.dll"
 
+$part = Join-Path $client '.horizon\framegen'
+
 [void](Run 'Install.bat' 1 $stage) # not the game's folder
 [void](Run 'Install.bat')
 Check ((Hash $library) -eq $modHash -and (Hash $original) -eq $sdlHash) 'installed'
 [void](Run 'Install.bat')
 Check ((Hash $library) -eq $modHash -and (Hash $original) -eq $sdlHash) 'installed again'
+Check (-not (Test-Path -LiteralPath $part)) 'frame generation is left out unless asked for'
+[void](Run 'Install.bat' 1 $client '-FrameGeneration') # not in the download for players
+$plain = $package
+$package = "$package-framegen"
+[void](Run 'Install.bat')
+Check (-not (Test-Path -LiteralPath $part)) 'frame generation is left out unless asked for, when it is there'
+[void](Run 'Install.bat' 0 $client '-FrameGeneration')
+Check ((Get-Item -LiteralPath "$part\nvngx_dlssg.dll").Length -eq 7506544) 'frame generation is added'
+[void](Run 'Install.bat' 0 $client '-NoFrameGeneration')
+Check (-not (Test-Path -LiteralPath $part)) 'frame generation is taken away'
+[void](Run 'Install.bat' 0 $client '-FrameGeneration')
+Check (-not ((Run 'Install.bat') -match 'Downloading')) 'frame generation is kept without another download'
+Check (Test-Path -LiteralPath "$part\horizon-framegen.dll") 'frame generation is kept'
 
 Push-Location $client
 try {
     & .\menu.exe .horizon $Out
     Check ($LASTEXITCODE -eq 0) 'menu'
     Remove-Item .horizon\settings.txt -ErrorAction SilentlyContinue
+    & .\overlay.exe
+    Check ($LASTEXITCODE -eq 0) 'surface for generated pictures'
     foreach ($way in 'normal', 'gl41') {
         if ($way -eq 'gl41') { # an empty file of an older version, which the start brings up to date
             $old = Join-Path (Get-ChildItem .horizon\horizons -Directory)[0].FullName 'v1.900.900.bin'
@@ -68,12 +85,17 @@ try {
         Copy-Item .horizon\horizon.log "$Out\$way.log"
         Get-Content "$Out\$way.log"
         Check ($game.ExitCode -eq 0) "game, $way"
+        Check ((Get-Content "$Out\$way.log" -Raw) -match 'framegen: not for this graphics card') "no frame generation without an NVIDIA card, $way"
     }
     $env:HORIZON_GL41 = $null
     Check ([IO.File]::ReadAllBytes($old)[4] -eq 5) 'older terrain is brought up to date'
     $folders = @(Get-ChildItem .horizon\horizons -Directory -Filter 'solo-Test-default-*')
     Check ($folders.Count -eq 1) 'terrain has a folder for the world'
 } finally { Pop-Location }
+
+$package = $plain
+[void](Run 'Install.bat')
+Check (-not (Test-Path -LiteralPath $part)) 'a download without frame generation takes it away'
 
 # An update of the game puts a new SDL3.dll there.
 [IO.File]::WriteAllBytes($library, [IO.File]::ReadAllBytes($Sdl) + [byte[]](1, 2, 3))
