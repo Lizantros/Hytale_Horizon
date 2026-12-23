@@ -368,7 +368,10 @@ int main(int argc, char **argv)
     gl.EndQuery(GL_PRIMITIVES_GENERATED);
     getQuery(drawn, GL_QUERY_RESULT, &primitives);
     printf("%u triangles behind a wall, error %x\n", primitives, error());
-    assert(count_pixels() == 0 && primitives <= 1); // that of the cover
+    assert(count_pixels() == 0);
+#ifndef __APPLE__ // whose software renderer goes through them all the same, for the same picture
+    assert(primitives <= 1); // that of the cover
+#endif
     static float hole[H][W];
     hole[H / 4][W / 2] = 1;
     bindTexture(GL_TEXTURE_2D, depth);
