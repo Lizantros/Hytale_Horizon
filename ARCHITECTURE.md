@@ -38,6 +38,7 @@ struct, and its header says what others may do with it.
 | `recorder.c`, `atlas.c` | copy meshes and block textures from the GPU, without waiting for it | render |
 | `world.c` | owns all nodes, their files and levels; recognises worlds that servers do not name | worker |
 | `voxels.c`, `lakes.c` | meshes to surfels, eight nodes to a coarser one, water that was lost; no OpenGL | worker |
+| `falls.c` | the sides of falling water and lava, for land recorded when only their tops were kept; no OpenGL | worker |
 | `gaps.c` | ground for places that were never recorded, guessed from their edges; no OpenGL | worker |
 | `crowns.c` | leaves for trees that were seen without: learns their shape and color from whole trees | worker |
 | `glow.c` | the light of lava on the land around it, for terrain recorded before light was kept | worker |
@@ -67,9 +68,19 @@ It does not hand over what it never drew either, such as the floor of a valley b
 fills holes of up to 40,000 blocks that have known land all around: `HW_MENDED` in `childMask`, and
 `hv_guessed` for the faces. Real ground removes the guess in its chunk. Land that just ends stays open.
 
-Slopes, such as the roofs of tents, become steps: each part of them gives its block a face towards both
-sides it leans to. Falling water and lava keep their sides as faces (`hv_falls`), solid from afar. Both
-need the shapes of the game, so land from before that shows them once it was seen again.
+Whatever is no plain cube comes as a model: stairs, roofs, fences, statues, and what players make. There is no
+list of them. `hv_chunk` looks at the model of each block from its six sides, on a grid of 8 x 8, and lays one flat
+piece over what shows there (`HV_PATCH` in `voxels.h`): a slope stays a slope and a post stays thin. This is
+for level 0 alone, and `voxel.vert` draws it. Coarser levels only take those that fill much of their block.
+Land from before that has whole blocks in their place until it is seen again.
+
+A chunk can have several transparent meshes, for water, lava and crystals. `recorder.c` records them together,
+as soon as a whole picture has shown which there are, and the worker takes meshes in the order they were recorded.
+The game does not tell when a mesh is gone: `gone` in `recorder.c` sees that it is not drawn any more. Falling
+water and lava keep their sides as faces (`hv_falls`), solid from afar.
+
+Where the game's terrain turns into the distant one, its water goes last: first the bottom under it, then the
+water itself, or one would see through both. The mask in `native.c` also tells where the game has no water yet.
 
 The worker owns the nodes. The render thread reads them under `hw_lock`, and only tries to take it: when
 the worker is busy, the last view serves again.
@@ -106,7 +117,7 @@ does the writing, so a line costs the game some microseconds.
 - OpenGL functions above 4.1 need a replacement in `gl/gl41.c`, and Cairo functions one in `src/canvas`.
 - The library must load with the glibc of the Flatpak runtime; `build.sh` checks that.
 - Prefixes: `hz_` distant terrain, `hw_` its worker, `hv_` voxels, `hc_` crowns, `hg_` glow, `hl_` lakes,
-  `hm_` gaps, `hp_` place,
+  `hs_` the sides of falls, `hm_` gaps, `hp_` place,
   `hf_` frame generation.
 - Run `tests/all.sh` before each push. GitHub runs it too, and the tests for Windows and macOS.
 - A bug that is fixed gets a test that fails without the fix.

@@ -153,7 +153,7 @@ static void drop_water(void)
     for (int x = 0; x < 2; x++)
         for (int y = 0; y < 2; y++)
             cliff_[x][y].surfels = list[x][y], cliff_[x][y].total = total[x][y];
-    hf_fill(0, 0, 2, cliff_node, cliff_put);
+    hs_fill(0, 0, 2, cliff_node, cliff_put);
     printf("%d sides for falls without any, %d of them wrong\n", fallen_, wrong_);
     // 32 high, 2 wide: the front, both ends, and the row above the edge of the cliff toward it.
     assert(fallen_ == 32 * 4 + 2 && !wrong_);

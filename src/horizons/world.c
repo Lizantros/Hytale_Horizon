@@ -1005,7 +1005,7 @@ static void renew_one(void)
     hw.renewed = hw.outdated[best];
     hw.outdated[best] = hw.outdated[--hw.outdatedCount];
     fill_lakes(hw.renewed.x * WIDE, hw.renewed.z * WIDE, WIDE);
-    hf_fill(hw.renewed.x * WIDE, hw.renewed.z * WIDE, WIDE, finest, put_falls);
+    hs_fill(hw.renewed.x * WIDE, hw.renewed.z * WIDE, WIDE, finest, put_falls);
     fill_gaps(hw.renewed.x, hw.renewed.z);
     hw.unlit = WIDE * WIDE;
 }

@@ -41,6 +41,16 @@ def source(name):
 
 
 @unittest.skipUnless(shutil.which('glslangValidator') and SHADERS.is_dir(), 'needs glslangValidator and HYTALE_SHADERS')
+class Pieces(unittest.TestCase):
+    def test_the_same_quarters_on_both_sides(self):
+        """What the worker writes for a piece of a model is what the shader reads."""
+        table = [re.search(r'span\[10\].*?;', (ROOT / name).read_text())[0].split('=', 1)[1]
+                 for name in ('src/horizons/voxels.c', 'files/horizons/voxel.vert')]
+        mine, shader = (re.findall(r'(\d), ?(\d)', text) for text in table)
+        self.assertEqual(len(mine), 10)
+        self.assertEqual(mine, shader)
+
+
 class Shaders(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

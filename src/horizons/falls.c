@@ -105,7 +105,7 @@ static void add_sides(Falls *f, const HvSurfel *top, int x, int y, int z)
     }
 }
 
-void hf_fill(int x, int z, int side, const HvNode *(*node)(int, int, int), void (*put)(int, int, int, const HvSurfel *, int))
+void hs_fill(int x, int z, int side, const HvNode *(*node)(int, int, int), void (*put)(int, int, int, const HvSurfel *, int))
 {
     Falls f = {.node = node, .kept = calloc(KEPT, sizeof *f.kept)};
     HvSurfel *one = NULL;
