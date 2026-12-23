@@ -638,20 +638,22 @@ int main(int argc, char **argv)
     // A frame can begin with a mesh that does not name the texture: what is known of it stays.
     assert(!atlas_read(0) && atlas.texture == blockTextures && atlas.ready && !error());
     // Where the game's terrain ends is followed as fast with few frames as with many.
-    float ends[2];
+    float ends[2], expected[2];
     for (int few = 0; few < 2; few++) {
         native_reset();
         ends_at(300);
         native_update_edge(200);
-        for (double from = seconds(); seconds() - from < 1;) {
+        const double begun = seconds();
+        while (seconds() - begun < 1) {
             usleep(few ? 100000 : 5000);
             ends_at(120);
             native_update_edge(200);
         }
         ends[few] = native_edge()[1];
+        expected[few] = 120 + 180 * expf(-0.6f * (float)(seconds() - begun)); // a slow machine sleeps longer than told
     }
     printf("the end of the terrain from 300 to 120 blocks: at %.0f after a second, at %.0f with few frames\n", ends[0], ends[1]);
-    assert(ends[0] > 205 && ends[0] < 235 && fabsf(ends[0] - ends[1]) < 10);
+    assert(fabsf(ends[0] - expected[0]) < 10 && fabsf(ends[1] - expected[1]) < 10);
     native_reset();
     render();
     before = recorder.recorded;
