@@ -1,0 +1,34 @@
+# Measures a long journey on Windows. Only on this branch and by hand.
+name: Long session
+on:
+  push:
+    branches: [long-session]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq gcc-mingw-w64-x86-64
+      - run: ./build-windows.sh && ./build-windows.sh tests
+      - uses: actions/upload-artifact@v4
+        with: {name: session, path: build/windows/session.exe, retention-days: 3}
+  measure:
+    needs: build
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        case: ["100 1080", "100 1440", "150 1440", "200 1440"]
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: session}
+      - shell: pwsh
+        timeout-minutes: 12
+        run: |
+          $detail, $height = '${{ matrix.case }}'.Split(' ')
+          .\session.exe known $detail $height 300
+          "exit $LASTEXITCODE"
+          if ($LASTEXITCODE) { exit 1 }
