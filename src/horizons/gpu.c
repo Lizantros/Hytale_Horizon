@@ -151,7 +151,9 @@ void gpu_restore(const State *g)
     gl.ColorMaski(0, g->mask[0], g->mask[1], g->mask[2], g->mask[3]);
     gl.DepthMask(g->depthMask);
     gl.DepthFunc(g->func);
-    if (!g->depth)
+    if (g->depth) // on for the terrain, off for the map
+        gl.Enable(GL_DEPTH_TEST);
+    else
         gl.Disable(GL_DEPTH_TEST);
     if (g->cull)
         gl.Enable(GL_CULL_FACE);

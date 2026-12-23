@@ -742,8 +742,11 @@ int main(int argc, char **argv)
     for (int i = 0; i < 3 || (i < 500 && !map.done); i++) { // the map takes several frames
         render();
         clear(windowTexture, CW, CH, GL_RGBA, GL_UNSIGNED_BYTE, &blue);
-        assert(hz_compare(window, frame - 1, scene, CW, CH, 96, 4096) && !error());
+        const GLboolean deep = i % 2 == 0;
+        (deep ? gl.Enable : gl.Disable)(GL_DEPTH_TEST);
+        assert(hz_compare(window, frame - 1, scene, CW, CH, 96, 4096) && !error() && gl.IsEnabled(GL_DEPTH_TEST) == deep);
     }
+    gl.Disable(GL_DEPTH_TEST);
     gl.GetIntegeri_v(GL_TEXTURE_BINDING_2D, 1, &after);
     gl.GetIntegerv(GL_VIEWPORT, port);
     assert(after == bound && port[2] == W && port[3] == H);
