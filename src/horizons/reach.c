@@ -75,16 +75,18 @@ static void measure(void)
     }
 }
 
-static void upload(void)
+// The rows from `first` on, each of which also has the corners of the one after it.
+static void upload(int first, int rows)
 {
-    for (int z = 0; z < WINDOW; z++) {
+    for (int z = first; z < first + rows; z++) {
         const uint8_t *a = reach.shown + z * WINDOW, *b = reach.shown + ((z + 1) & (WINDOW - 1)) * WINDOW;
         for (int x = 0; x < WINDOW; x++) {
             int east = (x + 1) & (WINDOW - 1);
             reach.corners[z * WINDOW + x] = a[x] | (uint32_t)b[x] << 8 | (uint32_t)a[east] << 16 | (uint32_t)b[east] << 24;
         }
     }
-    gl.NamedBufferSubData(reach.buffer, 0, sizeof reach.corners, reach.corners);
+    const int size = WINDOW * (int)sizeof *reach.corners;
+    gl.NamedBufferSubData(reach.buffer, first * size, rows * size, reach.corners + first * WINDOW);
 }
 
 // By time and not by frame, so that new land does not pop out of the fog.
@@ -95,15 +97,28 @@ static void ease(void)
     if (reach.settled || !step)
         return;
     reach.eased = now;
-    int moved = 0;
-    for (int i = 0; i < CELLS; i++) {
-        int gap = reach.target[i] - reach.shown[i], change = gap > step ? step : gap < -step ? -step : gap;
-        reach.shown[i] = (uint8_t)(reach.shown[i] + change);
-        moved |= change;
+    static uint8_t moved[WINDOW]; // the rows to send
+    memset(moved, 0, sizeof moved);
+    reach.settled = 1;
+    for (int z = 0; z < WINDOW; z++) {
+        uint8_t *shown = reach.shown + z * WINDOW;
+        const uint8_t *target = reach.target + z * WINDOW;
+        if (!memcmp(shown, target, WINDOW))
+            continue; // most of them: new land is seen in one place
+        for (int x = 0; x < WINDOW; x++) {
+            int gap = target[x] - shown[x], change = gap > step ? step : gap < -step ? -step : gap;
+            shown[x] = (uint8_t)(shown[x] + change);
+        }
+        moved[z] = moved[(z - 1) & (WINDOW - 1)] = 1;
+        reach.settled = 0;
     }
-    reach.settled = !moved;
-    if (moved)
-        upload();
+    for (int z = 0; z < WINDOW; z++) {
+        int first = z;
+        while (z < WINDOW && moved[z])
+            z++;
+        if (z > first)
+            upload(first, z - first);
+    }
 }
 
 void reach_update(void)
@@ -142,7 +157,7 @@ void reach_reset(void)
     memset(reach.shown, 0, sizeof reach.shown);
     reach.count = reach.settled = 0;
     if (reach.buffer)
-        upload();
+        upload(0, WINDOW);
 }
 
 int reach_known(void) { return reach.count; }
