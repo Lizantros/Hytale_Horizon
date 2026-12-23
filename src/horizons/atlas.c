@@ -42,6 +42,8 @@ static void request_page(void)
 int atlas_read(GLuint texture)
 {
     if (texture == atlas.texture && !atlas.fence && hz.frame < atlas.next)
+    if (!texture) // the frame began with a mesh that says nothing about it
+        return 0;
         return 0;
     GLint w = atlas.width, h = atlas.height, pages = atlas.pages;
     if (texture != atlas.texture || !atlas.fence) {
