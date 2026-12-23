@@ -58,6 +58,8 @@ int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas, in
 // The node with the part that comes from one kind of mesh replaced. Water and crystals are separate
 // meshes of the same kind: they leave each other alone.
 int hv_merge(HvNode *out, const HvNode *old, const HvNode *fresh, int mesh);
+// The node with `count` guessed faces instead of those it has.
+int hv_guess(HvNode *out, const HvNode *node, const HvSurfel *guess, int count);
 // Finds the bushes among the leaves of a node of the finest level, and the objects that lie in water.
 void hv_bushes(HvNode *node);
 // A chunk with leaves in the cells (x + 32y + 1024z) that have a color with 1 above it, instead of its own.
@@ -68,6 +70,9 @@ int hv_parent(HvNode *out, const HvNode *const part[8], int finest);
 int hv_water_top(int y, int top);
 void hv_free(HvNode *node);
 
+// Ground that is only a guess, see gaps.h: at the finest level, where nothing else is a little lower.
+#define HV_GUESS (1u << 23)
+static inline int hv_guessed(const HvSurfel *s) { return (s->place >> 15 & 7) < HV_LEAF && s->place >> 22 == HV_GUESS >> 22; }
 static inline int hv_lowered(const HvSurfel *s) { return s->place >> 23 & 255; } // faces
 static inline int hv_x(const HvSurfel *s) { return s->place & 31; }
 static inline int hv_y(const HvSurfel *s) { return s->place >> 5 & 31; }

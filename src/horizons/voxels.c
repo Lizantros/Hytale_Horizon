@@ -415,13 +415,28 @@ int hv_merge(HvNode *out, const HvNode *old, const HvNode *fresh, int mesh)
     for (int i = 0; i < old->total; i++) {
         const HvSurfel *s = &old->surfels[i];
         int kind = hv_kind(s);
-        int from = kind == HV_WATER ? HV_MESH_FLUIDS : kind == HV_LEAF || s->place >> 22 ? HV_MESH_MODELS : HV_MESH_BLOCKS;
+        int from = kind == HV_WATER ? HV_MESH_FLUIDS : kind == HV_LEAF || s->place >> 22 & 1 ? HV_MESH_MODELS : HV_MESH_BLOCKS;
         if (from != mesh || (kind == HV_WATER && is_crystal(s) != crystal))
             list.list[list.count++] = *s;
     }
     if (fresh->total)
         memcpy(list.list + list.count, fresh->surfels, (size_t)fresh->total * sizeof *list.list);
     list.count += fresh->total;
+    return finish(out, &list);
+}
+
+int hv_guess(HvNode *out, const HvNode *node, const HvSurfel *guess, int count)
+{
+    List list = {.capacity = node->total + count + 1};
+    list.list = malloc((size_t)list.capacity * sizeof *list.list);
+    if (!list.list)
+        return 0;
+    for (int i = 0; i < node->total; i++)
+        if (!hv_guessed(&node->surfels[i]))
+            list.list[list.count++] = node->surfels[i];
+    if (count)
+        memcpy(list.list + list.count, guess, (size_t)count * sizeof *guess);
+    list.count += count;
     return finish(out, &list);
 }
 

@@ -2,6 +2,7 @@
 #include "core/clock.h"
 #include "core/log.h"
 #include "horizons/crowns.h"
+#include "horizons/gaps.h"
 #include "horizons/lakes.h"
 #include <dirent.h>
 #include <errno.h>
@@ -42,6 +43,12 @@ typedef struct {
 } Column;
 
 enum { HW_REFUSED = 1024 };
+// An area of 16 by 16 chunks, and when ground was last recorded there.
+typedef struct {
+    int x, z;
+    double changed;
+} Patch;
+
 static struct {
     pthread_mutex_t lock; // the nodes, for whoever does not own them; the queue; the focus
     pthread_cond_t wake;
@@ -72,6 +79,9 @@ static struct {
     int refusedCount;
     Column *outdated;
     int outdatedCount, outdatedCapacity, filled;
+    // Where ground was recorded: there may be gaps to fill, or to fill in another way.
+    Patch *patchy;
+    int patchyCount, patchyCapacity;
     // Trees without leaves, see crowns.h: chunks whose wood is to be looked at, then those it reaches.
     struct {
         HwNode **node;
@@ -297,14 +307,14 @@ static void welcome(HwNode *n)
     pthread_mutex_lock(&hw.lock);
     hv_bushes(&n->data);
     pthread_mutex_unlock(&hw.lock);
-    for (int i = 0; !n->childMask && i < n->data.total; i++) {
+    for (int i = 0; !(n->childMask & (HW_OWN | HW_GROWN)) && i < n->data.total; i++) {
         const HvSurfel *s = &n->data.surfels[i];
         if (hv_kind(s) == HV_LEAF || (hv_kind(s) < HV_LEAF && s->place >> 22 & 1))
-            n->childMask = HW_OWN;
+            n->childMask |= HW_OWN;
     }
     if (n->childMask & HW_OWN)
         hw.kinds = hc_learn(&n->data);
-    else if (!n->childMask)
+    else if (!(n->childMask & HW_GROWN))
         queue_wood(n, LOADED);
 }
 
@@ -530,16 +540,20 @@ static void replace(HwNode *n, HvNode data, const uint32_t columns[HV_SIDE], uin
 
 static void store(HwNode *n, HvNode data, uint8_t leaves)
 {
+    int guessed = 0;
     uint32_t columns[HV_SIDE] = {0};
     for (int i = 0; i < data.total; i++) {
         const HvSurfel *s = &data.surfels[i];
         int kind = hv_kind(s);
         if (kind == HV_YP || kind >= HV_LEAF)
             columns[hv_z(s)] |= 1u << hv_x(s);
+        guessed |= hv_guessed(s);
     }
-    replace(n, data, columns, leaves);
+    replace(n, data, columns, (uint8_t)((leaves & ~HW_MENDED) | (guessed ? HW_MENDED : 0)));
     mark(n);
 }
+
+static void ground_seen(const HwNode *n);
 
 static void take(HwJob *job)
 {
@@ -576,17 +590,19 @@ static void take(HwJob *job)
     if (!ok)
         return;
     hv_bushes(&merged);
-    uint8_t leaves = job->kind == HV_MESH_MODELS ? HW_OWN : n->childMask;
-    if (leaves == n->childMask && merged.total == n->data.total &&
+    uint8_t leaves = job->kind == HV_MESH_MODELS ? HW_OWN : n->childMask & (HW_OWN | HW_GROWN);
+    if (leaves == (n->childMask & (HW_OWN | HW_GROWN)) && merged.total == n->data.total &&
         (!merged.total || !memcmp(merged.surfels, n->data.surfels, (size_t)merged.total * sizeof *merged.surfels))) {
         hv_free(&merged);
         return;
     }
     store(n, merged, leaves);
-    if (leaves & HW_OWN)
+    if (leaves & HW_OWN && job->kind != HV_MESH_FLUIDS)
         hw.kinds = hc_learn(&n->data);
     if (job->kind != HV_MESH_FLUIDS)
         queue_wood(n, CHANGED);
+    if (job->kind == HV_MESH_BLOCKS)
+        ground_seen(n);
 }
 
 // ---- Leaves for bare trees
@@ -890,6 +906,68 @@ static void fill_lakes(int x, int z, int side)
     hl_fill(x, z, side, finest, put_water);
 }
 
+// ---- Ground for gaps
+
+static void put_ground(int x, int y, int z, const HvSurfel *ground, int count)
+{
+    static const HvNode nothing;
+    HwNode *n = find(0, x, y, z);
+    HvNode data;
+    if (!hv_guess(&data, n ? &n->data : &nothing, ground, count))
+        return;
+    if (!n) {
+        pthread_mutex_lock(&hw.lock);
+        n = insert(0, x, y, z);
+        pthread_mutex_unlock(&hw.lock);
+    }
+    if (n && (data.total != n->data.total || memcmp(data.surfels, n->data.surfels, (size_t)data.total * sizeof *data.surfels)))
+        store(n, data, n->childMask);
+    else
+        hv_free(&data);
+}
+
+static void fill_gaps(int x, int z)
+{
+    enum { AREA = REGION * 2 };
+    for (int bz = z * AREA - HG_MARGIN; bz < (z + 1) * AREA + HG_MARGIN; bz += REGION)
+        for (int bx = x * AREA - HG_MARGIN; bx < (x + 1) * AREA + HG_MARGIN; bx += REGION)
+            block_of(0, bx, bz);
+    hg_fill(x * AREA, z * AREA, AREA, finest, put_ground);
+}
+
+// The real ground of a chunk: what was guessed above or below it goes.
+static void ground_seen(const HwNode *seen)
+{
+    for (int y = 0; y < HV_SIDE / 2; y++) {
+        HwNode *n = find(0, seen->x, y, seen->z);
+        HvNode data;
+        if (n && n->childMask & HW_MENDED && hv_guess(&data, &n->data, NULL, 0))
+            store(n, data, n->childMask);
+    }
+    Patch p = {seen->x >> 4, seen->z >> 4, seconds()};
+    for (int i = 0; i < hw.patchyCount; i++)
+        if (hw.patchy[i].x == p.x && hw.patchy[i].z == p.z) {
+            hw.patchy[i].changed = p.changed;
+            return;
+        }
+    if (grow(&hw.patchy, hw.patchyCount, &hw.patchyCapacity, sizeof *hw.patchy))
+        hw.patchy[hw.patchyCount++] = p;
+}
+
+// One area that nothing came for since that time. What a visit leaves undone is not found again by the next one.
+static int mend_one(double since)
+{
+    for (int i = 0; i < hw.patchyCount; i++) {
+        Patch p = hw.patchy[i];
+        if (p.changed > since)
+            continue;
+        hw.patchy[i] = hw.patchy[--hw.patchyCount];
+        fill_gaps(p.x, p.z);
+        return 1;
+    }
+    return 0;
+}
+
 // The nearest one. Its nodes pull in the finer ones, and the coarser ones follow.
 static void renew_one(void)
 {
@@ -900,6 +978,7 @@ static void renew_one(void)
     Column c = hw.outdated[best];
     hw.outdated[best] = hw.outdated[--hw.outdatedCount];
     fill_lakes(c.x * REGION * 2, c.z * REGION * 2, REGION * 2);
+    fill_gaps(c.x, c.z);
     Block *b = block_of(1, c.x * REGION, c.z * REGION);
     if (!b)
         return;
@@ -965,8 +1044,13 @@ static void *work(void *unused)
             renew_one();
             more = 1;
         }
-        if (quit)
+        else if (!quit && !more && !waiting && !rebuilds())
+            more |= mend_one(now - 5);
+        if (quit) {
+            while (seconds() - now < 1 && mend_one(now))
+                ;
             rebuild_some(1 << 30);
+        }
         else if ((!waiting && !growing) || now - lastRebuild > 2) {
             // More than the meshes ask for, or the coarse levels, the files and the memory never get their turn.
             more |= rebuild_some(waiting || growing ? 64 : 8);
@@ -1069,7 +1153,7 @@ static void clean_up(void)
             drop(hw.list[l]);
         hw.rebuildCount[l] = 0;
     }
-    hw.wood.count = hw.bare.count = 0;
+    hw.wood.count = hw.bare.count = hw.patchyCount = 0;
     hw.jobCount = hw.blockCount = hw.candidates = 0;
     pthread_mutex_unlock(&hw.lock);
     forget_guesses();

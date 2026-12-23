@@ -6,13 +6,14 @@
 enum { HW_LEVELS = 6, HW_TOP = HW_LEVELS - 1, HW_CANDIDATES = 8 }; // the coarsest node covers 1,024 blocks
 
 // Where the leaves of a chunk come from: the game, or crowns.c, until the game shows its own.
-enum { HW_OWN = 1, HW_GROWN = 2 };
+// HW_MENDED: some of its ground is guessed, see gaps.h.
+enum { HW_OWN = 1, HW_GROWN = 2, HW_MENDED = 4 };
 
 typedef struct HwNode {
     int level, x, y, z; // position in nodes of this level
     HvNode data;
     uint32_t columns[HV_SIDE]; // rows of z: where something has been seen from above
-    uint8_t childMask;         // children with surfels, whether they are in memory or not; HW_OWN or HW_GROWN of a chunk
+    uint8_t childMask;         // children with surfels, whether they are in memory or not; HW_* of a chunk
     uint8_t queued;            // worker: waits to be rebuilt; for a chunk: for its wood to be looked at
     uint8_t bare;              // worker: a chunk that waits for leaves
     struct HwNode *parent, *child[8];

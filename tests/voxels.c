@@ -1,6 +1,7 @@
 // What must not get lost or go wrong between a mesh and the coarsest level.
 #include "../src/horizons/crowns.h"
 #include "../src/horizons/lakes.h"
+#include "../src/horizons/gaps.h"
 #include "../src/horizons/voxels.h"
 #include "trees.h"
 #include <assert.h>
@@ -48,6 +49,41 @@ static void pour(int x, int y, int z, const HvSurfel *water, int count)
         assert(hv_y(&water[i]) == 10 && hv_x(&water[i]) < 31 && hv_z(&water[i]) > 0 && hv_z(&water[i]) < 31 && water[i].color == 0xe0ffff00u);
     poured += count;
 }
+
+// Ground 3 by 3 nodes wide that climbs to the east, with a hole in the middle, or one open to the south.
+static HvSurfel land[9][32 * 32];
+static HvNode lands[9];
+static int guessed[96][96], guesses, sides;
+static int climb(int x) { return 40 + x / 4; }
+static const HvNode *land_node(int x, int y, int z) { return y == 1 && x >= 0 && x < 3 && z >= 0 && z < 3 ? &lands[z * 3 + x] : NULL; }
+static void lay(int fromX, int toX, int fromZ, int toZ)
+{
+    memset(lands, 0, sizeof lands);
+    for (int i = 0; i < 96 * 96; i++) {
+        int x = i % 96, z = i / 96, k = z / 32 * 3 + x / 32;
+        if (x >= fromX && x < toX && z >= fromZ && z < toZ)
+            continue;
+        land[k][lands[k].total++] = (HvSurfel){(uint32_t)((x & 31) | (climb(x) - 33) << 5 | (z & 31) << 10 | HV_YP << 15 | 15 << 18), 0x55204060u};
+        lands[k].surfels = land[k];
+        lands[k].count[HV_YP]++;
+    }
+    memset(guessed, 0, sizeof guessed);
+    guesses = sides = 0;
+}
+static void lay_guess(int x, int y, int z, const HvSurfel *ground, int count)
+{
+    for (int i = 0; i < count; i++) {
+        const HvSurfel *s = &ground[i];
+        assert(hv_guessed(s) && s->color == 0x55204060u && (s->place >> 18 & 15) == 15);
+        if (hv_kind(s) != HV_YP) {
+            sides++;
+            continue;
+        }
+        guessed[z * 32 + hv_z(s)][x * 32 + hv_x(s)] = y * 32 + hv_y(s) + 1;
+        guesses++;
+    }
+}
+
 static void dig(int k, int water)
 {
     int count = 0;
@@ -205,6 +241,18 @@ int main(void)
     dig(0, 0), dig(1, 0);
     hl_fill(0, 0, 2, basin_node, pour);
     assert(!poured);
+
+
+    // Ground that was never recorded is guessed from what is around it, but not where the land just ends.
+    lay(20, 76, 30, 70);
+    hg_fill(0, 0, 3, land_node, lay_guess);
+    assert(guesses == 56 * 40 && sides > 0);
+    for (int z = 30; z < 70; z++)
+        for (int x = 20; x < 76; x++)
+            assert(abs(guessed[z][x] - climb(x)) <= 3 && abs(guessed[z][x] - (x > 20 ? guessed[z][x - 1] : climb(19))) <= 2);
+    lay(20, 76, 30, 96);
+    hg_fill(0, 0, 3, land_node, lay_guess);
+    assert(!guesses && !sides);
 
     // A banner high in the air has no underside. It stays as small as it is, at every level.
     HvSurfel cloth[8];

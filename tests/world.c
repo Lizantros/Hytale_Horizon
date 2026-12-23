@@ -148,6 +148,41 @@ static void forest(const char *path)
     printf("forest: %d leaves for trees seen from afar\n", guessed);
 }
 
+// Chunks around one that was never recorded: it gets ground that is only a guess, and loses it to the real one.
+static void gap(const char *path)
+{
+    snprintf(hw.path, sizeof hw.path, "%s", path);
+    for (int i = 0; i < 9; i++)
+        if (i != 4) {
+            HvNode flat = {.surfels = malloc(1024 * sizeof(HvSurfel)), .total = 1024, .count = {[HV_YP] = 1024}};
+            for (int k = 0; k < 1024; k++)
+                flat.surfels[k] = (HvSurfel){(uint32_t)((k & 31) | 9 << 5 | (k >> 5) << 10 | HV_YP << 15 | 15 << 18), 0x55204060u};
+            block_of(0, i % 3, i / 3);
+            HwNode *n = insert(0, i % 3, 3, i / 3);
+            store(n, flat, 0);
+            ground_seen(n);
+        }
+    assert(!mend_one(seconds() - 5) && hw.patchyCount == 1); // more may come
+    assert(mend_one(seconds()) && !hw.patchyCount);
+    HwNode *n = find(0, 1, 3, 1);
+    assert(n && n->childMask == HW_MENDED && n->data.count[HV_YP] == 1024 && n->data.total == 1024);
+    assert(hv_y(&n->data.surfels[0]) == 9);
+    rebuild_some(1 << 30);
+    HwNode *up = find(1, 0, 1, 0);
+    assert(up && up->data.count[HV_YP] == 1024);
+
+    // The real ground lies higher up.
+    HvNode real = {.surfels = malloc(sizeof(HvSurfel)), .total = 1, .count = {[HV_YP] = 1}};
+    real.surfels[0] = (HvSurfel){4u << 5 | HV_YP << 15, 0};
+    HwNode *seen = insert(0, 1, 4, 1);
+    store(seen, real, 0);
+    ground_seen(seen);
+    n = find(0, 1, 3, 1);
+    assert((!n || !n->data.total) && seen->data.total == 1);
+    clean_up();
+    puts("gap: filled, and given up for the real ground");
+}
+
 // Changes the version in the head of every file, to that of an earlier version of the mod.
 static int age(const char *path, int version)
 {
@@ -224,6 +259,7 @@ int main(int argc, char **argv)
     const char *world = in(root, "world"), *file = in(root, "world/v0.0.0.bin"), *aside = in(root, "world/v0.0.0.bin.damaged");
 
     forest(in(root, "forest"));
+    gap(in(root, "gap"));
     woods(in(root, "woods"));
 
     // Three chunks, saved and read again.
