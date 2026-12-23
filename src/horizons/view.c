@@ -1,5 +1,6 @@
 // See view.h.
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include "horizons/native.h"
 #include "horizons/pool.h"
@@ -84,14 +85,53 @@ static void visit(HwNode *n)
             if (n->childMask >> i & 1)
                 ready &= n->child[i] && (pool_resident(n->child[i]) || !n->child[i]->data.total);
         if (ready || !pool_resident(n)) {
+            // Near ones first: what they hide then costs little.
+            int nearest = 0;
+            for (int i = 0; i < 3; i++)
+                nearest |= (view.eye[i] > lo[i] + side / 2) << i;
             for (int i = 0; i < 8; i++)
-                if (n->child[i])
-                    visit(n->child[i]);
+                if (n->child[i ^ nearest])
+                    visit(n->child[i ^ nearest]);
             return;
         }
     }
     if (pool_resident(n) && visible(lo, side))
         emit(n, lo, side, 0);
+}
+
+typedef struct {
+    HwNode *node;
+    float distance;
+} Top;
+
+static int nearer(const void *a, const void *b)
+{
+    float x = ((const Top *)a)->distance, y = ((const Top *)b)->distance;
+    return (x > y) - (x < y);
+}
+
+// All the coarsest nodes, from the nearest to the farthest.
+static void visit_all(void)
+{
+    enum { MOST = 1024 };
+    static Top top[MOST];
+    int count = 0;
+    for (HwNode *n = hw_nodes(HW_TOP); n; n = n->next) {
+        if (count == MOST) { // never mind their order
+            visit(n);
+            continue;
+        }
+        float side = (float)(32 << HW_TOP), d = 0;
+        const int at[3] = {n->x, n->y, n->z};
+        for (int i = 0; i < 3; i++) {
+            float gap = ((float)at[i] + 0.5f) * side - view.eye[i];
+            d += gap * gap;
+        }
+        top[count++] = (Top){n, d};
+    }
+    qsort(top, (size_t)count, sizeof *top, nearer);
+    for (int i = 0; i < count; i++)
+        visit(top[i].node);
 }
 
 void view_choose(const float *scene, int height, int nativeRadius, int farRadius, int detail, int all)
@@ -114,8 +154,7 @@ void view_choose(const float *scene, int height, int nativeRadius, int farRadius
     view.x = (int)floorf(view.eye[0] / 32) * 32 - WINDOW * 16;
     view.z = (int)floorf(view.eye[2] / 32) * 32 - WINDOW * 16;
     pool_begin();
-    for (HwNode *n = hw_nodes(HW_TOP); n; n = n->next)
-        visit(n);
+    visit_all();
     pool_evict();
     reach_update();
     hw_unlock();
