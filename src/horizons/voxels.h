@@ -73,7 +73,7 @@ int hv_parent(HvNode *out, const HvNode *const part[8], int finest);
 // Height of water in a voxel, in 1/255, from that of the voxel of the finer level at y.
 int hv_water_top(int y, int top);
 // Changes a node out of a file of an earlier version to what is described above.
-void hv_modernize(HvNode *node);
+void hv_modernize(HvNode *node, int version);
 // Lets lamps shine on it: red, green and blue from 0 to 1.
 void hv_light(HvSurfel *s, const float light[3]);
 void hv_free(HvNode *node);

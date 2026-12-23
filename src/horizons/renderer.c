@@ -162,8 +162,12 @@ void renderer_draw(const float *scene, int depthUnit)
 void hz_looks(const HzLooks *looks) { renderer.looks = *looks; }
 void hz_water(const float tint[3]) { memcpy(renderer.waterTint, tint, sizeof renderer.waterTint); }
 
+static double spentInAll;
+double hz_spent(void) { return spentInAll; }
+
 static void note_health(double spent)
 {
+    spentInAll += spent;
     HzHealth *h = &hz.health;
     h->pictures++;
     h->spent += spent;

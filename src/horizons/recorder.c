@@ -24,15 +24,16 @@ typedef struct {
 
 // What was last recorded of each chunk mesh, to notice changes.
 typedef struct {
-    int x, y, z, kind, count, frame, used, blank; // used: last drawn, 0 = free; blank: tries without textures
-    int watched;                                  // pictures in a row with all of the chunk in view, see gone()
+    int x, y, z, kind, count, frame, used, blank, taken; // used: last drawn, 0 = free; blank: tries without textures
+    int watched;                                         // pictures in a row with all of the chunk in view, see gone()
 } Seen;
 
 // The transparent meshes of a chunk: water, lava and crystals may each have their own. They are known by
 // what all of them together were in the last picture, and recorded as one.
 typedef struct {
     int x, y, z, used, frame; // frame: when they were recorded
-    int count, parts, blank;  // in this picture and the one before; tries without textures
+    int count, parts;         // in this picture and the one before
+    int blank, taken;         // as in Seen
     unsigned sum, whole, recorded; // of the sizes: so far in this picture, of the one before, when recorded
 } Liquids;
 
@@ -42,7 +43,7 @@ static struct {
     int before;              // the frame before this one
     Seen seen[1 << 15];
     Liquids liquids[1 << 13];
-    int recorded;                // since the start
+    int recorded;                // since the start, without those looked at again
     int large, refused, largest; // so far in this world
 } recorder = {.filling = -1};
 
@@ -245,7 +246,6 @@ static int record(int x, int y, int z, int kind, int count, int last, int part)
         s->fence = gl.FenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
         s->age = ++recorder.age;
     }
-    recorder.recorded++;
     return 1;
 }
 
@@ -319,6 +319,16 @@ void recorder_reset(void)
     recorder.filling = -1;
 }
 
+// Edits nearly always change the number of indices, but light does not, and it often comes after the mesh.
+// So a new one is looked at again soon, and any of them now and then. Without a change that costs little.
+static int rest(int taken, const int chunk[3])
+{
+    static const int again[] = {120, 600, 1800};
+    enum { AGAIN = sizeof again / sizeof *again };
+    int frames = again[taken < AGAIN ? taken : AGAIN - 1];
+    return frames + native_bit(chunk[0], chunk[1], chunk[2]) % (frames / 3); // not all at once
+}
+
 // One of the transparent meshes of a chunk.
 static void liquid(const int at[3], int frame, int count)
 {
@@ -335,11 +345,15 @@ static void liquid(const int at[3], int frame, int count)
     int part = l->count++;
     l->sum += mix((unsigned)count);
     if (!l->whole || (l->blank && frame < l->frame) ||
-        (l->whole == l->recorded && frame - l->frame < 1800 + (native_bit(at[0], at[1], at[2]) & 511)))
+        (l->whole == l->recorded && frame - l->frame < rest(l->taken, at)))
         return;
-    if (!record(at[0], at[1], at[2], HV_MESH_FLUIDS, count, l->blank >= TRIES_BLANK, part))
+    if (!record(at[0], at[1], at[2], HV_MESH_FLUIDS, count, l->blank >= TRIES_BLANK, part)) {
         l->whole = 0; // no room: all of them again in the next picture
-    else if (l->count == l->parts && l->sum == l->whole) {
+        return;
+    }
+    recorder.recorded += l->whole != l->recorded;
+    if (l->count == l->parts && l->sum == l->whole) {
+        l->taken = l->whole == l->recorded ? l->taken + 1 : 0;
         l->recorded = l->whole;
         l->frame = frame;
     }
@@ -427,10 +441,11 @@ void hz_mesh(int frame, int kind, const float *scene, const float *model, unsign
     Seen *s = seen(chunk[0], chunk[1], chunk[2], kind);
     if (s && kind == HV_MESH_BLOCKS && s->frame && s->count > 0)
         gone(s, scene, &model[12], frame);
-    // Edits nearly always change the number of indices. The rest is caught by a slow refresh.
-    if (!s || (s->count == count && frame - s->frame < 1800 + (native_bit(chunk[0], chunk[1], chunk[2]) & 511)) || (s->count < 0 && frame < s->frame))
+    if (!s || (s->count == count && frame - s->frame < rest(s->taken, chunk)) || (s->count < 0 && frame < s->frame))
         return;
     if (record(chunk[0], chunk[1], chunk[2], kind, count, s->blank >= TRIES_BLANK, 0)) {
+        s->taken = s->count == count ? s->taken + 1 : 0;
+        recorder.recorded += !s->taken;
         s->count = count;
         s->frame = frame;
     }

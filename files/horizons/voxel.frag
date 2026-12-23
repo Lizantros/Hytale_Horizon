@@ -23,7 +23,8 @@ void main() {
     vec3 rgb = color, n = normal;
     if ((info&65536u) != 0u) rgb *= 0.9+0.2*hash(seed); // a post
     else if (kind == 6u) {
-        // A ragged clump of about eight leaves across, solid once it is only some pixels wide.
+        // A ragged clump of about eight leaves across, solid once it is only some pixels wide. On average it
+        // is as bright as its color: what is left of it has an h of 0.6.
         vec2 p = uv*2.0-1.0;
         float pixel = max(length(dFdx(uv)),length(dFdy(uv)));
         ivec2 leaf = ivec2(floor(uv*8.0));
@@ -31,7 +32,7 @@ void main() {
         float rough = clamp(1.6-pixel*6.0,0.0,1.0);
         if (dot(p,p) > mix(0.8,0.35+1.0*h,rough)) discard;
         bool plant = detail == 0u;
-        rgb *= plant ? 0.9+0.2*h : mix(0.85,0.5+0.7*h,rough)*(0.9+0.2*hash(seed));
+        rgb *= plant ? 0.9+0.2*h : mix(1.0,0.58+0.7*h,rough)*(0.9+0.2*hash(seed));
         if (!plant) n = normalize(n+0.5*rough*(vec3(h,hash(seed+uint(leaf.x*57+leaf.y*131)),0.5)-0.5));
     } else {
         uint face = kind == 7u ? 3u : kind;

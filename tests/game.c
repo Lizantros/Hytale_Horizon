@@ -28,8 +28,20 @@ static const char *terrainVS =
     "FogBackColor.rgb, FogParams, FogMoodParamsA, FogHeightDensityAtViewer, uFogNoiseTexture, SceneBrightness.r) + vec4(vertTexCoords + vertDataPacked) * 1e-12;\n"
     "gl_Position = ViewProjectionMatrix * vec4(positionFromCameraWS, 1.0);\nview = gl_Position.w; }\n";
 static const char *terrainFS = "#version 410 core\nuniform sampler2DArray uTexture;\nin vec4 fragStaticLight;\nin float view;\n"
+    "const vec2 fragTexCoords = vec2(0.5), fragAtlasPages = vec2(0.0);\n"
     "layout(location=0) out vec4 color;\nlayout(location=1) out float depth;\nvoid main() {\n"
-    "color = texture(uTexture, vec3(0.5, 0.5, 0.0)) * vec4(0.5, 0.0, 0.0, 1.0);\ndepth = view / 1000.0 + fragStaticLight.x * 1e-12; }\n";
+    "color = texture(uTexture, vec3(fragTexCoords, fragAtlasPages.x)) * vec4(0.5, 0.0, 0.0, 1.0);\ndepth = view / 1000.0 + fragStaticLight.x * 1e-12; }\n";
+static const char *screenVS = "#version 410 core\nout vec2 fragTexCoords;\nvoid main() {\nfragTexCoords = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0;\n"
+    "gl_Position = vec4(fragTexCoords * 2.0 - 1.0, 0.0, 1.0); }\n";
+static const char *lightingFS =
+    "#version 410 core\n#define USE_FOG 1\nuniform sampler2D uTopDownProjectionTexture, uDepthTexture, uColorTexture, uFogNoiseTexture;\n" BLOCK
+    "in vec2 fragTexCoords;\nout vec4 outColor;\nfloat packGBufferMeta(bool a, bool b) { return 1.0; }\n"
+    "float getSSAOValue(vec2 uv);\nvoid main() {\nvec2 texCoords = fragTexCoords;\nfloat depth = texture(uDepthTexture, texCoords).r;\n"
+    "if (depth < 1.0) {\nvec4 color = texture(uColorTexture, texCoords) * getSSAOValue(texCoords);\n"
+    "vec4 p = InvViewProjectionMatrix * vec4(texCoords * 2.0 - 1.0, 0.5, 1.0);\nvec3 positionFromCameraWS = p.xyz / dot(p.xyz, normalize(CameraDirection.xyz)) * depth * 1000.0;\n"
+    "vec4 fog = computeFog(positionFromCameraWS, CameraPosition, SunPositionWS, FogTopColor.rgb, FogFrontColor.rgb, FogBackColor.rgb, FogParams, "
+    "FogMoodParamsA, FogHeightDensityAtViewer, uFogNoiseTexture, SceneBrightness.r);\n"
+    "outColor = mix(color, fog, fog.a * 0.2);\n} else {\ndiscard;\n}\n}\nfloat getSSAOValue(vec2 uv) { return 1.0; }\n";
 static const char *interfaceFS = "#version 410 core\nuniform sampler2DArray uMaskTextureAtlas;\nconst vec4 fragScissor = vec4(1.0);\n"
     "out vec4 outColor;\nvoid main() { outColor = fragScissor + texture(uMaskTextureAtlas, vec3(0.0)) * 1e-9; }\n";
 
@@ -57,6 +69,10 @@ int main(int argc, char **argv)
     proc = (void *(*)(const char *))dlsym(library, "SDL_GL_GetProcAddress");
     if (!Init(0x20)) { printf("no video: %s\n", GetError()); return 77; }
     GL_SetAttribute(17, 4); GL_SetAttribute(18, 1); GL_SetAttribute(20, 1); // 4.1 core, as Hytale asks for
+    if (getenv("SAMPLES")) { // as when a driver forces antialiasing
+        GL_SetAttribute(13, 1);
+        GL_SetAttribute(14, 4);
+    }
     void *window = CreateWindow("Hytale Horizon test", W, H, 2 | 8); // hidden at first, as Hytale's
     void *context = window ? GL_CreateContext(window) : NULL;
     if (!context) { printf("no OpenGL: %s\n", GetError()); return 77; }
@@ -184,7 +200,7 @@ int main(int argc, char **argv)
             event.room[36] = 1;
             PushEvent(&event);
         }
-        if (frames == 45 && GetWindowRelativeMouseMode(window)) { puts("FAIL: the menu did not get the mouse"); return 1; }
+        if (frames == 45 && !getenv("NO_MENU") && GetWindowRelativeMouseMode(window)) { puts("FAIL: the menu did not get the mouse"); return 1; }
 
         // Last, the page of the data in the menu: copies the log, then clears the terrain, with CLEAR.
         static int cleared;
@@ -308,6 +324,11 @@ int main(int argc, char **argv)
         glScissor(W - 80 - frames % 200, 30, 60, 20);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         glDisable(GL_SCISSOR_TEST);
+        // Black pictures, which the log must tell: one, and ten in a row. Not where pixels are read.
+        if (getenv("BLACK") && (frames == 60 || (frames >= 80 && frames < 90))) {
+            glClearColor(0, 0, 0, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+        }
         glBlendFunci(0, GL_ONE, GL_ONE); // each target blends in its own way, and must be found like that
         glBlendFunci(1, GL_ZERO, GL_ONE_MINUS_SRC_COLOR);
         GLenum error = glGetError();

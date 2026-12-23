@@ -20,7 +20,7 @@
 #include <sys/syscall.h>
 #endif
 
-enum { REGION = 8, MAGIC = 0x56485541, VERSION = 7, SAVE_SECONDS = 20 };
+enum { REGION = 8, MAGIC = 0x56485541, VERSION = 8, SAVE_SECONDS = 20 };
 
 enum { WIDE = REGION * 2 }; // chunks along a file of level 1
 enum { GUESS_BLOCKS = 32 };
@@ -261,14 +261,14 @@ static void save_block(Block *b)
     }
 }
 
-// Opens a file and tells how many nodes it holds, and whether they are of an earlier version.
-static FILE *open_block(const char *path, uint32_t *count, int *old)
+// Opens a file and tells how many nodes it holds, and of which version.
+static FILE *open_block(const char *path, uint32_t *count, int *version)
 {
     FILE *f = fopen(path, "rb");
     uint32_t head[4];
     if (f && fread(head, sizeof head, 1, f) == 1 && head[0] == MAGIC && head[1] >= 1 && head[1] <= VERSION && head[2] == sizeof(Record)) {
         *count = head[3];
-        *old = head[1] < VERSION;
+        *version = (int)head[1];
         return f;
     }
     if (f)
@@ -276,7 +276,7 @@ static FILE *open_block(const char *path, uint32_t *count, int *old)
     return NULL;
 }
 
-static int read_node(FILE *f, int old, int blockX, int blockZ, Record *r, HvNode *data)
+static int read_node(FILE *f, int version, int blockX, int blockZ, Record *r, HvNode *data)
 {
     memset(data, 0, sizeof *data);
     if (fread(r, sizeof *r, 1, f) != 1 || r->x >> 3 != blockX || r->z >> 3 != blockZ)
@@ -288,8 +288,8 @@ static int read_node(FILE *f, int old, int blockX, int blockZ, Record *r, HvNode
     }
     data->surfels = malloc((size_t)data->total * sizeof *data->surfels + 1);
     if (data->surfels && fread(data->surfels, sizeof *data->surfels, (size_t)data->total, f) == (size_t)data->total) {
-        if (old)
-            hv_modernize(data);
+        if (version < VERSION)
+            hv_modernize(data, version);
         return 1;
     }
     hv_free(data);
@@ -337,12 +337,12 @@ static void read_block(Block *b)
     char path[4300];
     block_path(path, sizeof path, b->level, b->x, b->z);
     uint32_t count = 0;
-    int old = 0;
-    FILE *f = open_block(path, &count, &old);
+    int version = 0;
+    FILE *f = open_block(path, &count, &version);
     Record r;
     HvNode data;
     uint32_t i = 0;
-    for (; f && i < count && read_node(f, old, b->x, b->z, &r, &data); i++) {
+    for (; f && i < count && read_node(f, version, b->x, b->z, &r, &data); i++) {
         pthread_mutex_lock(&hw.lock);
         HwNode *n = find(b->level, r.x, r.y, r.z) ? NULL : insert(b->level, r.x, r.y, r.z);
         if (n) {
@@ -427,12 +427,12 @@ static const HvNode *guess_node(int candidate, int x, int y, int z)
         char path[4300];
         snprintf(path, sizeof path, "%s/v0.%d.%d.bin", hw.candidate[candidate], g->x, g->z);
         uint32_t count = 0;
-        int old = 0;
-        FILE *f = open_block(path, &count, &old);
+        int version = 0;
+        FILE *f = open_block(path, &count, &version);
         Record r;
         HvNode data;
         int capacity = 0;
-        for (uint32_t i = 0; f && i < count && read_node(f, old, g->x, g->z, &r, &data); i++) {
+        for (uint32_t i = 0; f && i < count && read_node(f, version, g->x, g->z, &r, &data); i++) {
             if (!grow(&g->node, g->count, &capacity, sizeof *g->node)) {
                 hv_free(&data);
                 break;

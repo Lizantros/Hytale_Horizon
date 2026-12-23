@@ -77,6 +77,7 @@ static char *load(const char *name, size_t *size)
 }
 
 static uint32_t groundEffect; // 18 and more: a fluid
+static uint32_t groundLight;  // of lamps
 
 // A chunk whose ground is `rows` rows of blocks deep, at height y.
 static void ground(int mesh, int y, int rows)
@@ -90,7 +91,7 @@ static void ground(int mesh, int y, int rows)
             v[i * 4 + k] = (HvVertex){.position = {(int16_t)((i % 32 + corner[k][0]) * 512), (int16_t)(y * 512),
                                                    (int16_t)((i / 32 % 32 + corner[k][1]) * 512)},
                                       .uv = {(uint16_t)(corner[k][0] * 32), (uint16_t)(corner[k][1] * 32)},
-                                      .normal = 0x80ff80, .tint = 0x0000ff /* red */ | groundEffect << 24, .light = 0xff000000u};
+                                      .normal = 0x80ff80, .tint = 0x0000ff /* red */ | groundEffect << 24, .light = 0xff000000u | groundLight};
         for (int k = 0; k < 6; k++)
             index[i * 6 + k] = (uint32_t)(i * 4 + order[k]);
     }
@@ -682,6 +683,25 @@ int main(int argc, char **argv)
     }
     assert(recorder.recorded == before + 1);
     settle();
+
+    // The light of a lamp comes into a mesh that has been seen already, and changes nothing else of it.
+    groundLight = 0x0080ff;
+    ground(1, 4, 16);
+    groundLight = 0;
+    int bright = 0, waited = 0;
+    for (; waited < 400 && !bright; waited++) {
+        chunk(1, 0, 1, -9, 0);
+        render();
+        usleep(2000);
+        hw_lock();
+        const HwNode *seen = hw_find(0, 0, 1, -9);
+        for (int i = 0; i < seen->data.total; i++)
+            bright += hv_lit(&seen->data.surfels[i]);
+        hw_unlock();
+    }
+    printf("a new light is seen after %d pictures\n", waited);
+    assert(bright == 512 && waited < 200 && recorder.recorded == before + 1);
+    ground(1, 4, 16);
     hw_lock();
     HwNode *edited = NULL;
     for (HwNode *n = hw_nodes(0); n; n = n->next)

@@ -180,7 +180,13 @@ void horizonShade(vec2 uv, out vec4 result, out vec3 ray)
     ray = point.xyz / point.w;
     ray *= surface.a / max(dot(ray, normalize(CameraDirection.xyz)), 0.0001);
     float sun = horizonSun(ray);
-    vec3 light = max(SunLightColor.rgb * SunLightColor.a * sky * sun, lamps) * (0.6 + max(0.4 * clamp(normal.y, 0.0, 1.0), 0.2 * abs(normal.z)));
+    float exposition = 0.6 + max(0.4 * clamp(normal.y, 0.0, 1.0), 0.2 * abs(normal.z));
+    if ((info & (1u << 21)) != 0u) { // leaves are as bright on all sides, and light comes through them
+        exposition = 1.0;
+        sun = mix(1.0, sun, 0.4);
+    }
+    // The game keeps this light in a texture that ends at 1.
+    vec3 light = min(vec3(1.0), max(SunLightColor.rgb * SunLightColor.a * sky * sun, lamps) * exposition);
 #ifdef HORIZON_HAS_AMBIENT
     light += computeSkyAmbient(normal, SunPositionWS, AmbientBackColor, AmbientFrontColor, AmbientIntensity, sky);
 #endif

@@ -61,4 +61,5 @@ typedef struct {
 HzDisk hz_disk(void);
 unsigned hz_visit(void); // tells one stay in a world from the next; 0 while no world is open
 int hz_clear(void);      // deletes the terrain of the open world, which then starts anew; 0 when none is open
+double hz_spent(void); // seconds of the game's thread for terrain since the start
 void hz_leave(void); // the game ends: waits until the terrain is saved

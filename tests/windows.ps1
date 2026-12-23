@@ -92,6 +92,8 @@ try {
             $old = Join-Path (Get-ChildItem .horizon\horizons -Directory)[0].FullName 'v1.900.900.bin'
             [IO.File]::WriteAllBytes($old, [byte[]](@(0x56485541, 1, $record, 0) | ForEach-Object { [BitConverter]::GetBytes([int]$_) }))
         }
+        $env:BLACK = '1'
+        [IO.File]::WriteAllText("$client\.horizon\settings.txt", "check = 2`n")
         $env:HORIZON_GL41 = if ($way -eq 'gl41') { '1' } else { $null }
         $game = Start-Process .\HytaleClient.exe -PassThru -NoNewWindow -RedirectStandardOutput "$Out\$way.txt" -RedirectStandardError "$Out\$way-errors.txt" `
             -ArgumentList 'SDL3.dll', '20', '--user-dir', "`"$(Join-Path $stage 'UserData')`""
@@ -109,9 +111,43 @@ try {
         Check ((Get-Content "$Out\$way.log" -Tail 1) -match 'ended, problems: ') "the log has its end, $way"
         Check ((Get-Content "$Out\$way.log" -Raw) -notmatch "$([regex]::Escape($stage))|solo-Test") "no names in the log, $way"
     }
-    $env:HORIZON_GL41 = $env:CLEAR = $null
+    $env:HORIZON_GL41 = $env:CLEAR = $env:BLACK = $null
     Check (-not (Test-Path -LiteralPath $old)) 'the terrain is cleared from the menu'
     Check (Test-Path .horizon\horizons\solo-other\v0.0.0.bin) 'other worlds are not'
+    $text = Get-Content "$Out\normal.log" -Raw
+    Check ($text -match "the game's picture turns black" -and $text -match "the game's picture is back after 1 black frames" -and $text -match "the game's picture is back after 10 black frames") 'black pictures are in the log'
+    Check ($text -notmatch 'check: .*OpenGL error') 'no OpenGL errors'
+    Check ($text -notmatch 'the mod left OpenGL value') 'the state of the game is left as it was'
+    # Each part turned off on its own.
+    $env:NO_MENU = '1'
+    # A window with several samples for each pixel is looked at all the same.
+    $env:SAMPLES = $env:BLACK = '1'
+    [IO.File]::WriteAllText("$client\.horizon\settings.txt", "check = 2`n")
+    $game = Start-Process .\HytaleClient.exe -PassThru -NoNewWindow -RedirectStandardOutput "$Out\samples.txt" -ArgumentList 'SDL3.dll', '20', '--user-dir', "`"$(Join-Path $stage 'UserData')`""
+    $null = $game.Handle
+    if (-not $game.WaitForExit(180000)) { $game.Kill(); throw 'FAIL: samples hangs' }
+    $env:SAMPLES = $env:BLACK = $null
+    Copy-Item .horizon\horizon.log "$Out\samples.log"
+    Get-Content "$Out\samples.txt", "$Out\samples.log"
+    $text = Get-Content "$Out\samples.log" -Raw
+    Check ($text -match 'the window has 4 samples, looking at pictures: yes' -and $text -match 'asked for a window with 4 samples') 'samples are in the log'
+    Check ($text -match "the game's picture is back after 10 black frames" -and $text -notmatch 'check: .*OpenGL error') 'black pictures with samples'
+    foreach ($one in 'hook 0', 'shaders 0', 'overlay 0', 'check 0', 'check 1', 'check 2', 'seams 2') {
+        $switch, $value = $one -split ' '
+        [IO.File]::WriteAllText("$client\.horizon\settings.txt", "$switch = $value`n")
+        $game = Start-Process .\HytaleClient.exe -PassThru -NoNewWindow -RedirectStandardOutput "$Out\$switch.txt" -ArgumentList 'SDL3.dll', '6', '--user-dir', "`"$(Join-Path $stage 'UserData')`""
+        $null = $game.Handle
+        if (-not $game.WaitForExit(120000)) { $game.Kill(); throw "FAIL: $switch hangs" }
+        Copy-Item .horizon\horizon.log "$Out\$switch.log"
+        Get-Content "$Out\$switch.txt", "$Out\$switch.log"
+        # The stand-in wants the menu and distant terrain, and says FAIL without them. It must get to its end.
+        Check ((Get-Content "$Out\$switch.txt" -Raw) -match '\d+ frames, .* GL error 0\b') "$switch = $value"
+        Check ((Get-Content "$Out\$switch.log" -Raw) -match "setting: $switch = $value") "$switch = $value is in the log"
+        if ($one -eq 'check 1') { Check ((Get-Content "$Out\$switch.log" -Raw) -notmatch 'check: [1-9]\d* pictures looked at|OpenGL error') 'pictures are left alone unless asked for' }
+        if ($switch -eq 'seams') { Check ((Get-Content "$Out\$switch.log" -Raw) -match 'block textures are read without') 'block shader changed' }
+    }
+    $env:NO_MENU = $null
+    Remove-Item .horizon\settings.txt
 } finally { Pop-Location }
 
 # An update of the game puts a new SDL3.dll there.

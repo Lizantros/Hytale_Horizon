@@ -10,6 +10,7 @@
 #include "hook/generator.h"
 #include "hook/shaders.h"
 #include "hook/terrain.h"
+#include "hook/watch.h"
 #include "horizons/horizons.h"
 #include "horizons/voxels.h"
 #include "menu/menu.h"
@@ -29,7 +30,7 @@ static void follow_world(void)
     followed = frame;
     hidden = menu_hides(); // for the whole frame
     static int ready;
-    if (!ready) {
+    if (!ready && setting[SET_TERRAIN]) { // without it nothing is taken from the graphics card
         char directory[4200];
         snprintf(directory, sizeof directory, "%s/files", mod_directory());
         hz_setup(gl_function, read_file, log_line, directory);
@@ -83,7 +84,10 @@ static void before_draw(GLsizei count, GLenum type, const void *indices, int ele
         static int atlasFrame;
         if (atlasFrame != frame && p->textureUnit >= 0) {
             r_glGetIntegeri_v(GL_TEXTURE_BINDING_2D_ARRAY, (GLuint)p->textureUnit, &atlas);
-            if (atlas) atlasFrame = frame;
+            if (atlas) {
+                atlasFrame = frame;
+                if (frame == 30 || frame % 600 == 0) watch_texture(p->textureUnit);
+            }
         }
         if (atlas || atlasFrame == frame)
             hz_mesh(frame, p->mesh, camera_scene(), p->matrix, (GLuint)atlas, count, (size_t)indices);
@@ -164,6 +168,7 @@ int terrain_dropped(void)
     return count;
 }
 void terrain_detail(int percent) { detail = percent; }
+int terrain_drawn(void) { return litFrame == frame && horizonImage; }
 int terrain_lit(void) { return litFrame == frame; }
 const char *terrain_world(void) { return worldName; }
 

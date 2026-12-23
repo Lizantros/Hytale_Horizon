@@ -26,7 +26,7 @@ enum { W = 960, H = 540, SCENE = 256, SHORE = W / 4, LAMP = W / 8, LAVA = 8, UP 
 ALL(GL)
 
 typedef float Picture[H][W][4];
-static Picture surface, plain, waves, later, dark, shaded, both;
+static Picture surface, plain, waves, later, dark, shaded, both, night, moon;
 static float scene[SCENE];
 static GLuint program;
 
@@ -190,6 +190,12 @@ int main(int argc, char **argv)
     light(100, 1, waves);
     light(101, 1, later);
     light(100, 0, dark);
+    scene[179] = 0.1f; // the same at night
+    glBufferData(GL_UNIFORM_BUFFER, sizeof scene, scene, GL_STATIC_DRAW);
+    light(-1, 1, night);
+    light(-1, 0, moon);
+    scene[179] = 1;
+    glBufferData(GL_UNIFORM_BUFFER, sizeof scene, scene, GL_STATIC_DRAW);
     GLint at = glGetUniformLocation(program, "uHookHorizonShadeAt");
     assert(at >= 0);
     glUniform4f(at + 1, -4096, -4096, 2, 1);
@@ -231,8 +237,11 @@ int main(int argc, char **argv)
                 const float *lit = plain[y][x], *ground = dark[y][LAMP];
                 for (int i = 0; i < 3; i++)
                     assert(fabsf(dark[y][x][i] - ground[i]) < 0.02f);
-                if (x < LAMP && y < H / 4)
-                    assert(lit[0] > ground[0] * 1.5f && lit[0] / ground[0] > lit[2] / ground[2] * 1.2f);
+                if (x < LAMP && y < H / 4) { // by day no brighter than the sun makes it, as in the game
+                    assert(lit[0] < ground[0] * 1.1f);
+                    lit = night[y][x], ground = moon[y][LAMP];
+                    assert(lit[0] > ground[0] * 5 && lit[0] / ground[0] > lit[2] / ground[2] * 1.2f);
+                }
                 continue;
             }
             for (int i = 0; i < 3; i++)
