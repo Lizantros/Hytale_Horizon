@@ -1,0 +1,149 @@
+// See terrain.h.
+#include <stdio.h>
+#include <string.h>
+#include "core/files.h"
+#include "core/settings.h"
+#include "hook/camera.h"
+#include "hook/frame.h"
+#include "hook/generator.h"
+#include "hook/shaders.h"
+#include "hook/terrain.h"
+#include "horizons/horizons.h"
+#include "horizons/voxels.h"
+#include "menu/menu.h"
+
+enum { NATIVE_RADIUS = 384 }; // of the game's terrain, where its fog does not tell
+
+static unsigned horizonImage;
+static int hidden; // distant terrain, for a look at the game alone
+static int litFrame, followed, nearRadius;
+static char worldName[160];
+
+// Which world this is, before anything of the frame is recorded or drawn.
+static void follow_world(void)
+{
+    if (followed == frame) return;
+    followed = frame;
+    hidden = menu_hides(); // for the whole frame
+    static int ready;
+    if (!ready) {
+        char directory[4200];
+        snprintf(directory, sizeof directory, "%s/files", mod_directory());
+        hz_setup(gl_function, read_file, log_line, directory);
+        ready = 1;
+    }
+    const HpPlace *place = hp_poll();
+    if (strcmp(worldName, place->ready ? place->name : "")) snprintf(worldName, sizeof worldName, "%s", place->ready ? place->name : "");
+    hz_select(setting[SET_TERRAIN]);
+    hz_detail(setting[SET_DETAIL]);
+    hz_place(place);
+}
+
+static void lighting(Program *p)
+{
+    if (litFrame == frame || !camera_read(p, 1)) return;
+    const float *scene = camera_scene();
+    GLint viewport[4];
+    r_glGetIntegerv(GL_VIEWPORT, viewport);
+    if (viewport[2] < 320 || viewport[3] < 200) return; // a picture in the interface
+    litFrame = frame;
+    float end = scene[205]; // the fog ends where the game's own terrain does
+    nearRadius = end >= 32 && end <= 2048 ? (int)end : NATIVE_RADIUS;
+    static char fogWorld[sizeof worldName];
+    if (frame % 512 == 0 && strcmp(fogWorld, worldName)) {
+        strcpy(fogWorld, worldName);
+        log_line("fog of the game: from %.0f to %.0f, depth %.0f ^ %.1f, eye at %.0f", scene[204], scene[205], scene[206], scene[207],
+                 scene[133]);
+    }
+    horizonImage = setting[SET_TERRAIN] ? hz_render(frame, scene, p->depthUnit, nearRadius, setting[SET_DISTANCE]) : 0;
+    if (hidden) horizonImage = 0; // drawn all the same, so that it is back at once
+    if (!menu_compares()) generator_scene(viewport[2], viewport[3], p->depthUnit, horizonImage);
+}
+
+static void before_draw(GLsizei count, GLenum type, const void *indices, int elements)
+{
+    Program *p = programs_current();
+    if (!p) return;
+    if (p->kind == SHADER_INTERFACE) {
+        if (litFrame == frame) generator_before_interface();
+        return;
+    }
+    if (p->mesh >= 0 || p->kind == SHADER_LIGHTING) {
+        follow_world();
+        generator_render_begins();
+    }
+    if (p->mesh >= 0 && elements && type == GL_UNSIGNED_INT && p->moved && setting[SET_TERRAIN] && camera_read(p, 0)) {
+        GLint atlas = 0;
+        static int atlasFrame;
+        if (atlasFrame != frame && p->textureUnit >= 0) {
+            r_glGetIntegeri_v(GL_TEXTURE_BINDING_2D_ARRAY, (GLuint)p->textureUnit, &atlas);
+            if (atlas) atlasFrame = frame;
+        }
+        if (atlas || atlasFrame == frame)
+            hz_mesh(frame, p->mesh, camera_scene(), p->matrix, (GLuint)atlas, count, (size_t)indices);
+    }
+    static int tintFrame;
+    if (p->tint >= 0 && tintFrame != frame) {
+        float tint[3] = {0};
+        tintFrame = frame;
+        r_glGetUniformfv(programs_current_id(), p->tint, tint);
+        if (tint[0] + tint[1] + tint[2] > 0) hz_water(tint);
+    }
+    if (p->kind == SHADER_LIGHTING) lighting(p);
+    if (p->reach >= 0 && p->reachFrame != frame) {
+        static const float none[HZ_SECTORS];
+        int on = setting[SET_TERRAIN] && !hidden;
+        p->reachFrame = frame;
+        if (on || p->reachSet) r_glProgramUniform1fv(programs_current_id(), p->reach, HZ_SECTORS, on ? hz_reach() : none);
+        p->reachSet = on;
+    }
+    if (p->valid >= 0) {
+        int valid = litFrame == frame && horizonImage;
+        r_glProgramUniform1i(programs_current_id(), p->valid, valid);
+        if (!valid) return;
+        // The game uses fewer than 32 units: nothing to put back but the active one.
+        GLint unit;
+        r_glGetIntegerv(GL_ACTIVE_TEXTURE, &unit);
+        r_glActiveTexture(GL_TEXTURE0 + HORIZON_UNIT);
+        r_glBindTexture(GL_TEXTURE_2D, horizonImage);
+        r_glBindSampler(HORIZON_UNIT, 0);
+        r_glActiveTexture((GLenum)unit);
+    }
+}
+
+static void APIENTRY my_glDrawElements(GLenum mode, GLsizei count, GLenum type, const void *indices)
+{
+    before_draw(count, type, indices, 1);
+    r_glDrawElements(mode, count, type, indices);
+}
+static void APIENTRY my_glDrawElementsInstanced(GLenum mode, GLsizei count, GLenum type, const void *indices, GLsizei instances)
+{
+    before_draw(count, type, indices, 0);
+    r_glDrawElementsInstanced(mode, count, type, indices, instances);
+}
+static void APIENTRY my_glDrawArrays(GLenum mode, GLint first, GLsizei count)
+{
+    before_draw(count, 0, NULL, 0);
+    r_glDrawArrays(mode, first, count);
+}
+static void APIENTRY my_glDrawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLsizei instances)
+{
+    before_draw(count, 0, NULL, 0);
+    r_glDrawArraysInstanced(mode, first, count, instances);
+}
+
+int terrain_lit(void) { return litFrame == frame; }
+const char *terrain_world(void) { return worldName; }
+
+int terrain_compare(int width, int height)
+{
+    if (!menu_compares() || !setting[SET_TERRAIN] || litFrame != frame) return 0;
+    hz_compare(0, frame, camera_scene(), width, height, nearRadius, setting[SET_DISTANCE]);
+    return 1;
+}
+
+Proc terrain_hook(const char *name, Proc found)
+{
+    GL_HOOK(DrawElements) GL_HOOK(DrawElementsInstanced) GL_HOOK(DrawArrays) GL_HOOK(DrawArraysInstanced)
+    return NULL;
+}

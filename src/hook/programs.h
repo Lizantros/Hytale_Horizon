@@ -1,0 +1,18 @@
+// The game's shader programs: which of them draw terrain, light it or draw the interface, and the
+// uniforms they were last given. Changes the shaders that distant terrain needs changed.
+#pragma once
+#include "hook/gl.h"
+
+enum { HORIZON_UNIT = 32 }; // texture unit of distant terrain; the game uses fewer
+
+typedef struct {
+    int kind, mesh; // SHADER_*, HV_MESH_* or -1
+    int model, texture, depth, horizon, valid, reach, tint; // uniform locations
+    int textureUnit, depthUnit, reachFrame, reachSet, block;
+    float matrix[16];
+    int moved; // matrix holds something
+} Program;
+
+Program *programs_current(void); // the one in use, NULL for those that do not matter here
+GLuint programs_current_id(void);
+Proc programs_hook(const char *name, Proc found);
