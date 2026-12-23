@@ -918,6 +918,27 @@ int main(int argc, char **argv)
                 *((unsigned)pixels[i][j][1] >> 16 & 1 ? &wet : &dry) += 1;
     printf("lake drawn by the game: %d pixels of water behind it, %d of ground, error %x\n", wet, dry, error());
     assert(wet > 1000);
+    // Where the game has no water yet, toward the end of its terrain, this one is there as a whole.
+    int whole[2] = {0};
+    for (int late = 0; late < 2; late++) {
+        for (int i = 0; i < 3; i++) {
+            for (int z = -20; z < 0; z++)
+                for (int x = -6; x < 6; x++) {
+                    chunk(0, x, 1, z, 0);
+                    chunkKind = HV_MESH_FLUIDS;
+                    if (!late)
+                        chunk(3, x, 1, z, 0);
+                    chunkKind = HV_MESH_BLOCKS;
+                }
+            render();
+        }
+        readTexture(hz.color, GL_FLOAT, pixels);
+        for (int i = 0; i < H; i++)
+            for (int j = 0; j < W; j++)
+                whole[late] += pixels[i][j][3] > 0 && (unsigned)pixels[i][j][1] >> 16 & 1 && pixels[i][j][2] == 1;
+    }
+    printf("water as a whole: %d pixels behind that of the game, %d where it has none\n", whole[0], whole[1]);
+    assert(whole[1] > whole[0] + 500);
     scene[133] = 36; // below its surface, nothing is in the way of the sky
     render(), render();
     readTexture(hz.color, GL_FLOAT, pixels);

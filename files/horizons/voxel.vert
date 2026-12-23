@@ -52,8 +52,9 @@ void main() {
     // Chunks that Hytale draws in this frame, 64x64 around the camera and 32 high.
     ivec3 chunk = block>>5;
     ivec2 from = abs(chunk.xz-ivec2(floor(eye.xz/32.0)));
-    bool hidden = max(from.x,from.y) < 32 && chunk.y >= 0 && chunk.y < 32
-        && (native[((chunk.z+wrap.y)&63)*64+((chunk.x+wrap.x)&63)] & (1u<<chunk.y)) != 0u;
+    bool close = max(from.x,from.y) < 32 && chunk.y >= 0 && chunk.y < 32;
+    int place = ((chunk.z+wrap.y)&63)*64+((chunk.x+wrap.x)&63);
+    bool hidden = close && (native[place] & (1u<<chunk.y)) != 0u;
     share = 1.0;
     vec2 way = p.xz+scale*0.5;
     // Most surfels are far from there, and need not know.
@@ -66,6 +67,8 @@ void main() {
     if (hidden || water) {
         share = smoothstep(min(end*fade,end-48.0),end-24.0,length(way));
         hidden = water ? p.y+top > 0.0 : share <= 0.0;
+        // Toward the end the game may have the ground of a chunk and not its water yet.
+        if (water && length(way) > end*0.5 && close && (native[4096+place] & (1u<<chunk.y)) == 0u) share = 1.0;
         info |= 1u<<17;
     }
     if (kind == 6u && s.x>>22 == 1023u) {
