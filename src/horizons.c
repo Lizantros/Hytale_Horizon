@@ -611,7 +611,10 @@ static int record(int x, int y, int z, int kind, int count, int last)
     if (hz.stageAt < 0)
         return 0;
     Stage *s = &hz.stage[hz.stageAt];
-    if (s->count == STAGE_MESHES || s->used > STAGE_BYTES / 4)
+    // The game draws its water last. On a fast journey the ground alone would fill every batch, and
+    // rivers would stay dry: some room is kept.
+    int fluid = kind == HV_MESH_FLUIDS;
+    if (s->count >= (fluid ? STAGE_MESHES : STAGE_MESHES * 3 / 4) || s->used > (fluid ? STAGE_BYTES / 2 : STAGE_BYTES / 4))
         return 0;
     static const char *names[3] = {"vertPositionAndDoubleSidedAndBlockId", "vertTexCoords", "vertDataPacked"};
     GLint current = 0, elements = 0, buffer[3], bytes = 0, indexBytes = 0;

@@ -377,6 +377,29 @@ int main(int argc, char **argv)
     settle();
     assert(count_pixels() == all);
 
+    // Water comes last in a frame. However much new ground there is, it gets its turn.
+    here = (HpPlace){.known = 1, .ready = 1, .visit = 4, .name = "solo-river"};
+    hz_place(&here);
+    groundEffect = 18;
+    ground(3, 12, 32);
+    groundEffect = 0;
+    for (int i = 0; i < 300 && !hz.atlasReady; i++)
+        chunk(0, 0, 1, 0, 0), render(), usleep(1000);
+    for (int i = 0; i < 100; i++)
+        render(), usleep(1000);
+    for (int x = 0; x < 100; x++)
+        chunk(0, x, 1, 5, 0);
+    int ashore = hz.recorded;
+    chunkKind = HV_MESH_FLUIDS;
+    chunk(3, 0, 1, 5, 0);
+    chunkKind = HV_MESH_BLOCKS;
+    assert(hz.recorded == ashore + 1);
+    render();
+    assert(hw_flush(60));
+    here = (HpPlace){.known = 1, .ready = 1, .visit = 5, .name = "solo-one"};
+    hz_place(&here);
+    settle();
+
     // An edit replaces the ground: half of the chunk is gone, the rest lies lower.
     // The textures are read again for every world, before anything is recorded there: the game
     // uses the same texture for all.
