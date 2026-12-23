@@ -84,7 +84,13 @@ static void glow_of(const HvSurfel *s, float glow[GLOW])
 
 void hv_light(HvSurfel *s, const float light[3])
 {
-    s->color = with_glow(s->color, (float[GLOW]){light[0], light[1], light[2], 0});
+    float glow[GLOW];
+    if (hv_lit(s) && hv_shines(s))
+        return;
+    glow_of(s, glow);
+    for (int i = 0; i < 3; i++)
+        glow[i] = fmaxf(glow[i], light[i]);
+    s->color = with_glow(s->color, glow);
 }
 
 static void scale(Sum *s, float by)

@@ -102,7 +102,7 @@ static void APIENTRY my_glLinkProgram(GLuint id)
     pthread_mutex_lock(&programLock);
     if (count > 0 && count <= 4 && !attached[0]) memcpy(attached, attachedTo[id], sizeof attachedTo[id]);
     memset(attachedTo[id], 0, sizeof attachedTo[id]);
-    Program found = {.mesh = -1, .block = -1};
+    Program found = {.mesh = -1, .block = -1, .lightBlock = -1};
     int patched = 0;
     for (int i = 0; i < count; i++) {
         Shader *shader = attached[i] < IDS ? shaders[attached[i]] : NULL;
@@ -142,8 +142,10 @@ static void APIENTRY my_glLinkProgram(GLuint id)
             found.fog = r_glGetUniformLocation(id, "uHookHorizonFog");
             found.fogAt = r_glGetUniformLocation(id, "uHookHorizonFogAt");
             found.tint = found.mesh == HV_MESH_FLUIDS ? r_glGetUniformLocation(id, "uWaterTintColor") : -1;
-            GLuint block = r_glGetUniformBlockIndex(id, "uboSceneDataBlock");
+            found.lights = found.kind == SHADER_LIGHTS ? r_glGetUniformLocation(id, "uLightIndicesOrDataBufferTexture") : -1;
+            GLuint block = r_glGetUniformBlockIndex(id, "uboSceneDataBlock"), lights = r_glGetUniformBlockIndex(id, "uboPointLightBlock");
             if (block != GL_INVALID_INDEX) found.block = (int)block;
+            if (lights != GL_INVALID_INDEX) found.lightBlock = (int)lights;
             // Never the unit of another kind of texture, not even while there is no terrain.
             if (found.horizon >= 0) r_glProgramUniform1i(id, found.horizon, HORIZON_UNIT);
             if (found.shade >= 0) r_glProgramUniform1i(id, found.shade, SHADE_UNIT);
@@ -192,6 +194,7 @@ static void note_unit(Program *p, GLint at, GLint value)
     if (!p || at < 0) return;
     if (at == p->texture) p->textureUnit = value;
     if (at == p->depth) p->depthUnit = value;
+    if (at == p->lights) p->lightUnit = value;
 }
 static void APIENTRY my_glUniformMatrix4fv(GLint at, GLsizei count, GLboolean turned, const GLfloat *value)
 {

@@ -1,6 +1,7 @@
 // Horizons: the terrain known in one world slot, as a tree of nodes six levels deep. A worker
 // thread turns captured meshes into nodes, builds the coarser ones and keeps them on disk.
 #pragma once
+#include "horizons/horizons.h"
 #include "horizons/voxels.h"
 
 enum { HW_LEVELS = 6, HW_TOP = HW_LEVELS - 1, HW_CANDIDATES = 8 }; // the coarsest node covers 1,024 blocks
@@ -53,6 +54,8 @@ typedef struct {
 } HwSaved;
 HwSaved hw_saved(void);
 void hw_atlas(HvAtlas atlas); // takes the texels
+enum { HW_LAMPS = 64 };
+void hw_lamps(const HzLamp *lamps, int count); // all there are, see hz_lamps; may be told again and again
 int hw_busy(void);
 int hw_flush(double seconds); // waits for the queue; for tests
 

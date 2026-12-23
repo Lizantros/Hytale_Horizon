@@ -64,12 +64,16 @@ static struct {
     HwRange *released;
     int releasedCount, releasedCapacity;
     HvAtlas atlas, nextAtlas;
+    HzLamp lamp[HW_LAMPS]; // see hw_lamps
+    int lampCount, lampsChanged;
     float x, z;
     int nativeRadius, farRadius, base, focused;
     // Folders of worlds that this one may be.
     char candidate[HW_CANDIDATES][4200];
     int candidates, match;
     // Worker only.
+    HzLamp shining[HW_LAMPS];
+    int shiningCount;
     Guess guess[GUESS_BLOCKS];
     HwSaved saved; // under the lock
     int guessAt, compared, same[HW_CANDIDATES], different[HW_CANDIDATES];
@@ -600,6 +604,7 @@ static void take(HwJob *job)
     if (!ok)
         return;
     hv_bushes(&merged);
+    hg_lamps(&merged, job->x, job->y, job->z, hw.shining, hw.shiningCount);
     uint8_t leaves = job->kind == HV_MESH_MODELS ? HW_OWN : n->childMask & (HW_OWN | HW_GROWN);
     if (leaves == (n->childMask & (HW_OWN | HW_GROWN)) && merged.total == n->data.total &&
         (!merged.total || !memcmp(merged.surfels, n->data.surfels, (size_t)merged.total * sizeof *merged.surfels))) {
@@ -977,6 +982,38 @@ static int mend_one(double since)
     return 0;
 }
 
+// Lamps that were not there before shine on the chunks around them. What one that is gone has left there goes
+// when the game shows the place again.
+static void shine(const HzLamp *lamps, int count)
+{
+    for (int l = 0; l < count; l++) {
+        const HzLamp *lamp = &lamps[l];
+        int known = 0, from[3], to[3];
+        for (int i = 0; i < hw.shiningCount; i++)
+            known |= !memcmp(&hw.shining[i], lamp, sizeof *lamp);
+        for (int c = 0; c < 3; c++) {
+            from[c] = (int)floorf((lamp->at[c] - hg_reach(lamp)) / HV_SIDE);
+            to[c] = (int)floorf((lamp->at[c] + hg_reach(lamp)) / HV_SIDE);
+        }
+        for (int z = from[2]; !known && z <= to[2]; z++)
+            for (int y = from[1]; y <= to[1]; y++)
+                for (int x = from[0]; x <= to[0]; x++) {
+                    HwNode *n = find(0, x, y, z);
+                    HvNode lit = n ? n->data : (HvNode){0};
+                    if (!lit.total || !(lit.surfels = malloc((size_t)lit.total * sizeof *lit.surfels)))
+                        continue;
+                    memcpy(lit.surfels, n->data.surfels, (size_t)lit.total * sizeof *lit.surfels);
+                    if (hg_lamps(&lit, x, y, z, lamp, 1))
+                        store(n, lit, n->childMask);
+                    else
+                        hv_free(&lit);
+                }
+    }
+    if (count)
+        memcpy(hw.shining, lamps, (size_t)count * sizeof *lamps);
+    hw.shiningCount = count;
+}
+
 static void light_chunk(int x, int y, int z)
 {
     HwNode *n = find(0, x, y, z);
@@ -1064,8 +1101,15 @@ static void *work(void *unused)
         }
         while (hw.atlas.texels && hw.jobCount && count < 8 && !quit)
             batch[count++] = hw.jobs[--hw.jobCount];
-        int waiting = hw.jobCount;
+        int waiting = hw.jobCount, lamps = !quit && hw.lampsChanged ? hw.lampCount : -1;
+        HzLamp lamp[HW_LAMPS];
+        if (lamps >= 0) {
+            memcpy(lamp, hw.lamp, sizeof lamp);
+            hw.lampsChanged = 0;
+        }
         pthread_mutex_unlock(&hw.lock);
+        if (lamps >= 0)
+            shine(lamp, lamps);
         for (int i = 0; i < count; i++)
             take(&batch[i]);
         double now = seconds();
@@ -1165,6 +1209,7 @@ void hw_start(const char *directory, int fresh, char (*candidate)[4200], int can
     if (fresh)
         clear_folder();
     hw.quit = hw.focused = hw.discard = hw.compared = hw.refusedCount = 0;
+    hw.lampCount = hw.lampsChanged = hw.shiningCount = 0;
     memset(hw.same, 0, sizeof hw.same);
     memset(hw.different, 0, sizeof hw.different);
     hw.match = -1;
@@ -1271,6 +1316,20 @@ void hw_atlas(HvAtlas atlas)
     free(hw.nextAtlas.texels);
     hw.nextAtlas = atlas;
     pthread_mutex_unlock(&hw.lock);
+}
+
+void hw_lamps(const HzLamp *lamps, int count)
+{
+    count = count < HW_LAMPS ? count : HW_LAMPS;
+    if (!hw_try_lock()) // the next time, then
+        return;
+    if (count != hw.lampCount || (count && memcmp(hw.lamp, lamps, (size_t)count * sizeof *lamps))) {
+        if (count)
+            memcpy(hw.lamp, lamps, (size_t)count * sizeof *lamps);
+        hw.lampCount = count;
+        hw.lampsChanged = 1;
+    }
+    hw_unlock();
 }
 
 int hw_busy(void)

@@ -16,6 +16,7 @@ int shader_kind(const char *source, int vertex)
         {SHADER_QUAD, 0, {"uniform int uMipLevel", "USE_COLOR_AND_OPACITY"}},
         {SHADER_INTERFACE, 0, {"uMaskTextureAtlas", "fragScissor"}},
         {SHADER_FLUID, 0, {"#define ALPHA_BLEND 1", "vec3 baseRefractedColor"}},
+        {SHADER_LIGHTS, 0, {"uniform vec3 uLightGridResolution;", "uLightIndicesOrDataBufferTexture"}},
     };
     for (unsigned i = 0; i < sizeof known / sizeof *known; i++)
         if (known[i].vertex == vertex && strstr(source, known[i].has[0]) && strstr(source, known[i].has[1])) return known[i].kind;
@@ -90,6 +91,7 @@ char *shader_seams(const char *source)
 
 char *shader_patch(const char *source, int kind, const char *extra)
 {
+    if (kind == SHADER_LIGHTS) return NULL;
     static const char fogOld[] = "FogBackColor.rgb, FogParams, FogMoodParamsA,", sky[] = "discard;",
                       ready[] = "#if ALPHA_BLEND && USE_OIT";
     const char *entry = last(source, "void main()"), *open = entry ? strchr(entry, '{') : NULL;

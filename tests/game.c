@@ -31,6 +31,9 @@ static const char *terrainFS = "#version 410 core\nuniform sampler2DArray uTextu
     "const vec2 fragTexCoords = vec2(0.5), fragAtlasPages = vec2(0.0);\n"
     "layout(location=0) out vec4 color;\nlayout(location=1) out float depth;\nvoid main() {\n"
     "color = texture(uTexture, vec3(fragTexCoords, fragAtlasPages.x)) * vec4(0.5, 0.0, 0.0, 1.0);\ndepth = view / 1000.0 + fragStaticLight.x * 1e-12; }\n";
+// The pass that adds the lights of objects, one of them here.
+static const char *lightsFS = "#version 410 core\nuniform vec3 uLightGridResolution;\nuniform samplerBuffer uLightIndicesOrDataBufferTexture;\n"
+    "out vec4 outColor;\nvoid main() { outColor = texelFetch(uLightIndicesOrDataBufferTexture, 1) * 0.001 + uLightGridResolution.xyzz * 1e-9; }\n";
 static const char *interfaceFS = "#version 410 core\nuniform sampler2DArray uMaskTextureAtlas;\nconst vec4 fragScissor = vec4(1.0);\n"
     "out vec4 outColor;\nvoid main() { outColor = fragScissor + texture(uMaskTextureAtlas, vec3(0.0)) * 1e-9; }\n";
 
@@ -81,13 +84,13 @@ int main(int argc, char **argv)
     GL(PFNGLBINDFRAMEBUFFERPROC, glBindFramebuffer); GL(PFNGLFRAMEBUFFERTEXTURE2DPROC, glFramebufferTexture2D); GL(PFNGLDRAWBUFFERSPROC, glDrawBuffers);
     GL(PFNGLCHECKFRAMEBUFFERSTATUSPROC, glCheckFramebufferStatus); GL(PFNGLCLEARBUFFERFVPROC, glClearBufferfv); GL(PFNGLCLEARCOLORPROC, glClearColor); GL(PFNGLCLEARPROC, glClear);
     GL(PFNGLENABLEPROC, glEnable); GL(PFNGLDISABLEPROC, glDisable); GL(PFNGLVIEWPORTPROC, glViewport); GL(PFNGLDRAWELEMENTSPROC, glDrawElements); GL(PFNGLDRAWARRAYSPROC, glDrawArrays);
-    GL(PFNGLREADPIXELSPROC, glReadPixels); GL(PFNGLGETERRORPROC, glGetError); GL(PFNGLSCISSORPROC, glScissor); GL(PFNGLGETUNIFORMBLOCKINDEXPROC, glGetUniformBlockIndex);
+    GL(PFNGLTEXBUFFERPROC, glTexBuffer); GL(PFNGLREADPIXELSPROC, glReadPixels); GL(PFNGLGETERRORPROC, glGetError); GL(PFNGLSCISSORPROC, glScissor); GL(PFNGLGETUNIFORMBLOCKINDEXPROC, glGetUniformBlockIndex);
     GL(PFNGLUNIFORMBLOCKBINDINGPROC, glUniformBlockBinding); GL(PFNGLPIXELSTOREIPROC, glPixelStorei);
     GL(PFNGLBLENDFUNCIPROC, glBlendFunci); GL(PFNGLGETINTEGERI_VPROC, glGetIntegeri_v); GL(PFNGLISENABLEDIPROC, glIsEnabledi);
 
-    const char *source[3][2] = {{terrainVS, terrainFS}, {screenVS, lightingFS}, {screenVS, interfaceFS}};
-    GLuint program[3];
-    for (int i = 0; i < 3; i++) {
+    const char *source[4][2] = {{terrainVS, terrainFS}, {screenVS, lightingFS}, {screenVS, interfaceFS}, {screenVS, lightsFS}};
+    GLuint program[4];
+    for (int i = 0; i < 4; i++) {
         program[i] = glCreateProgram();
         for (int k = 0; k < 2; k++) {
             GLuint shader = glCreateShader(k ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
@@ -162,6 +165,16 @@ int main(int argc, char **argv)
     glUniform1i(glGetUniformLocation(program[1], "uDepthTexture"), 2);
     glUseProgram(program[2]);
     glUniform1i(glGetUniformLocation(program[2], "uMaskTextureAtlas"), 5);
+    glUseProgram(program[3]);
+    glUniform1i(glGetUniformLocation(program[3], "uLightIndicesOrDataBufferTexture"), 7);
+    GLuint lights, lightList;
+    glGenBuffers(1, &lights);
+    glGenTextures(1, &lightList);
+    glBindBuffer(GL_TEXTURE_BUFFER, lights);
+    glBufferData(GL_TEXTURE_BUFFER, 64, NULL, GL_DYNAMIC_DRAW);
+    glActiveTexture(GL_TEXTURE7);
+    glBindTexture(GL_TEXTURE_BUFFER, lightList);
+    glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, lights);
     GLint model = glGetUniformLocation(program[0], "uModelMatrix");
 
     struct timespec begin, time;
@@ -263,8 +276,17 @@ int main(int argc, char **argv)
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glClearColor(0, 0, 1, 1); // a blue sky
         glClear(GL_COLOR_BUFFER_BIT);
-        glUseProgram(program[1]);
         glBindVertexArray(array[1]);
+        float from[3] = {70 - scene[132], 50 - scene[133], -40 - scene[134]}, listed[16] = {0}; // a lamp in the world, twice in the list
+        for (int k = 0; k < 16; k += 8) {
+            for (int a = 0; a < 3; a++) listed[k + a] = view[a] * from[0] + view[4 + a] * from[1] + view[8 + a] * from[2];
+            listed[k + 3] = 20;
+            listed[k + 4] = 1;
+        }
+        glBufferSubData(GL_TEXTURE_BUFFER, 0, sizeof listed, listed);
+        glUseProgram(program[3]);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glUseProgram(program[1]);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         if (hidden && !cleared && frames % 4 == 0) { // the ground 250 blocks away, where only the near chunks (112) are drawn
             static unsigned char pixel[W * 4];

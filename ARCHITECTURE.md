@@ -28,6 +28,8 @@ struct, and its header says what others may do with it.
 2. `camera.c` keeps copies of the scene data the game uploads.
 3. `terrain.c` hands each terrain mesh the game draws to `hz_mesh`, and calls `hz_render` right before
    the lighting, which then mixes both by depth.
+   `lights.c` reads the list of lights that belong to objects, `lamps.c` finds those that stand still, and
+   `hz_lamps` lets them shine on the recorded land.
 4. `hook.c`, at the swap: draws the compare view and the menu (`overlay.c`), then lets `generator.c`
    show the frame, or the game when frame generation is off.
 
@@ -40,7 +42,7 @@ struct, and its header says what others may do with it.
 | `voxels.c`, `lakes.c` | meshes to surfels, eight nodes to a coarser one, water that was lost; no OpenGL | worker |
 | `gaps.c` | ground for places that were never recorded, guessed from their edges; no OpenGL | worker |
 | `crowns.c` | leaves for trees that were seen without: learns their shape and color from whole trees | worker |
-| `glow.c` | the light of lava on the land around it, for terrain recorded before light was kept | worker |
+| `glow.c` | light that is not in the recorded terrain: of lava, for terrain from before light was kept, and of objects | worker |
 | `view.c`, `native.c` | what to draw: finer nearby, nothing where the game draws | render |
 | `reach.c` | where the land is known, so that the game's fog stays off it | render |
 | `pool.c`, `renderer.c`, `gpu.c` | surfels on the GPU, and the picture of them | render |
