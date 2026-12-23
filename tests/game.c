@@ -298,7 +298,7 @@ int main(int argc, char **argv)
         glDrawArrays(GL_TRIANGLES, 0, 3);
         glDisable(GL_SCISSOR_TEST);
         // Black pictures, which the log must tell: one, and ten in a row. Not where pixels are read.
-        if (getenv("BLACK") && (frames == 200 || (frames >= 260 && frames < 270))) {
+        if (getenv("BLACK") && (frames == 60 || (frames >= 80 && frames < 90))) {
             glClearColor(0, 0, 0, 1);
             glClear(GL_COLOR_BUFFER_BIT);
         }
