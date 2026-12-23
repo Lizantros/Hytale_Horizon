@@ -1,6 +1,7 @@
 // See atlas.h.
 #include <stdlib.h>
 #include <string.h>
+#include "core/log.h"
 #include "horizons/atlas.h"
 
 static struct {
@@ -41,9 +42,9 @@ static void request_page(void)
 // Hytale may still be filling them when a world opens, so they are read again later.
 int atlas_read(GLuint texture)
 {
-    if (texture == atlas.texture && !atlas.fence && hz.frame < atlas.next)
     if (!texture) // the frame began with a mesh that says nothing about it
         return 0;
+    if (texture == atlas.texture && !atlas.fence && hz.frame < atlas.next)
         return 0;
     GLint w = atlas.width, h = atlas.height, pages = atlas.pages;
     if (texture != atlas.texture || !atlas.fence) {
@@ -70,6 +71,8 @@ int atlas_read(GLuint texture)
         atlas.ready = 0;
         atlas.mapped = gpu_read_buffer(&atlas.buffer, (GLsizeiptr)w * h * 4);
         atlas.copy = calloc((size_t)(w / 4) * (h / 4) * pages, 4);
+        if (!atlas.mapped || !atlas.copy)
+            hz.log(PROBLEM "horizons: no memory to read block textures of %dx%d, nothing is recorded", w, h);
     }
     if (!atlas.mapped || !atlas.copy || hz.frame < atlas.next)
         return 0;
