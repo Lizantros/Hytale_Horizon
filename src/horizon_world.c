@@ -14,7 +14,7 @@
 #include <sys/syscall.h>
 #endif
 
-enum { BUCKETS = 1 << 14, REGION = 8, MAGIC = 0x56485541, VERSION = 2, SAVE_SECONDS = 20 };
+enum { BUCKETS = 1 << 14, REGION = 8, MAGIC = 0x56485541, VERSION = 3, SAVE_SECONDS = 20 };
 
 enum { GUESS_BLOCKS = 32 };
 
@@ -32,6 +32,10 @@ typedef struct {
     int level, x, z, unsaved;
     double changed;
 } Block;
+
+typedef struct {
+    int x, z;
+} Column;
 
 enum { HW_REFUSED = 1024 };
 static struct {
@@ -61,6 +65,8 @@ static struct {
     int rebuildCount[HW_LEVELS], rebuildCapacity[HW_LEVELS];
     HwJob refused[HW_REFUSED];
     int refusedCount;
+    Column *outdated;
+    int outdatedCount, outdatedCapacity;
 } hw = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER};
 
 static double seconds(void)
@@ -213,144 +219,13 @@ static FILE *open_block(const char *path, uint32_t *count)
 {
     FILE *f = fopen(path, "rb");
     uint32_t head[4];
-    if (f && fread(head, sizeof head, 1, f) == 1 && head[0] == MAGIC && (head[1] == VERSION || head[1] == 1) && head[2] == sizeof(Record)) {
+    if (f && fread(head, sizeof head, 1, f) == 1 && head[0] == MAGIC && head[1] >= 1 && head[1] <= VERSION && head[2] == sizeof(Record)) {
         *count = head[3];
         return f;
     }
     if (f)
         fclose(f);
     return NULL;
-}
-
-static int read_node(FILE *f, int blockX, int blockZ, Record *r, HvNode *data);
-
-// Files of version 1 have the water of coarse levels rounded up to whole voxels. Takes its height
-// from the next finer level, which has to be right already. A file that cannot be read stays.
-static void level_water(int level, int x, int z)
-{
-    enum { WIDE = REGION * 2, HIGH = 64, NODES = WIDE * WIDE * HIGH };
-    char path[4300], temp[4320];
-    block_path(path, sizeof path, level, x, z);
-    FILE *f = fopen(path, "rb"), *out = NULL;
-    uint32_t head[4];
-    if (!f || fread(head, sizeof head, 1, f) != 1 || head[0] != MAGIC || head[1] != 1 || head[2] != sizeof(Record)) {
-        if (f)
-            fclose(f);
-        return;
-    }
-    // The water of the 16x16 columns of finer nodes below this file.
-    HvNode *fine = calloc(NODES, sizeof *fine);
-    for (int i = 0; fine && i < 4; i++) {
-        char part[4300];
-        int bx = x * 2 + (i & 1), bz = z * 2 + (i >> 1);
-        block_path(part, sizeof part, level - 1, bx, bz);
-        uint32_t count = 0;
-        FILE *g = open_block(part, &count);
-        Record r;
-        for (uint32_t k = 0; g && k < count && fread(&r, sizeof r, 1, g) == 1; k++) {
-            long before = 0;
-            int water = r.count[HV_WATER], bad = 0;
-            for (int c = 0; c < HV_KINDS; c++)
-                bad |= r.count[c] < 0 || r.count[c] > HV_SIDE * HV_SIDE * HV_SIDE * 2, before += c < HV_WATER ? r.count[c] : 0;
-            if (bad || r.x >> 3 != bx || r.z >> 3 != bz || fseek(g, before * (long)sizeof(HvSurfel), SEEK_CUR))
-                break;
-            HvNode *n = r.y >= 0 && r.y < HIGH ? &fine[((r.z & 15) * WIDE + (r.x & 15)) * HIGH + r.y] : NULL;
-            if (!n || !water || n->surfels || !(n->surfels = malloc((size_t)water * sizeof *n->surfels))) {
-                if (fseek(g, (long)water * (long)sizeof(HvSurfel), SEEK_CUR))
-                    break;
-            } else if (fread(n->surfels, sizeof *n->surfels, (size_t)water, g) == (size_t)water)
-                n->total = water;
-            else
-                break;
-        }
-        if (g)
-            fclose(g);
-    }
-    snprintf(temp, sizeof temp, "%s.XXXXXX", path);
-    int fd = fine ? mkstemp(temp) : -1, ok = 0;
-    if (fd >= 0 && !(out = fdopen(fd, "wb"))) {
-        close(fd);
-        unlink(temp);
-    }
-    if (out) {
-        head[1] = VERSION;
-        ok = fwrite(head, sizeof head, 1, out) == 1;
-        for (uint32_t i = 0; ok && i < head[3]; i++) {
-            Record r;
-            HvNode data;
-            if (!read_node(f, x, z, &r, &data)) {
-                ok = 0;
-                break;
-            }
-            HvSurfel *water = data.surfels + data.total - data.count[HV_WATER];
-            static _Thread_local uint8_t top[HV_SIDE * HV_SIDE * HV_SIDE];
-            memset(top, 0, sizeof top);
-            for (int c = 0; data.count[HV_WATER] && c < 8; c++) {
-                int y = r.y * 2 + (c >> 1 & 1);
-                const HvNode *n = y >= 0 && y < HIGH ? &fine[(((r.z * 2 + (c >> 2)) & 15) * WIDE + ((r.x * 2 + (c & 1)) & 15)) * HIGH + y] : NULL;
-                for (int k = 0; n && k < n->total; k++) {
-                    const HvSurfel *s = &n->surfels[k];
-                    int at = (hv_x(s) + (c & 1) * 32) / 2 | (hv_y(s) + (c >> 1 & 1) * 32) / 2 << 5 | (hv_z(s) + (c >> 2) * 32) / 2 << 10;
-                    int height = hv_water_top(hv_y(s), (int)(s->color >> 24));
-                    top[at] = (uint8_t)(height > top[at] ? height : top[at]);
-                }
-            }
-            for (int k = 0; k < data.count[HV_WATER]; k++) {
-                int height = top[hv_x(&water[k]) | hv_y(&water[k]) << 5 | hv_z(&water[k]) << 10];
-                if (height)
-                    water[k].color = (water[k].color & 0xffffff) | (uint32_t)height << 24;
-            }
-            ok = fwrite(&r, sizeof r, 1, out) == 1 &&
-                 fwrite(data.surfels, sizeof *data.surfels, (size_t)data.total, out) == (size_t)data.total;
-            hv_free(&data);
-        }
-        ok = fclose(out) == 0 && ok;
-        fclose(f); // Windows does not replace a file that is open
-        f = NULL;
-        if (!ok || rename(temp, path))
-            unlink(temp);
-    }
-    if (f)
-        fclose(f);
-    for (int i = 0; fine && i < NODES; i++)
-        free(fine[i].surfels);
-    free(fine);
-}
-
-// All files of version 1 in the folder, finer levels first. Once done there are none left.
-static void level_waters(void)
-{
-    typedef struct { int level, x, z; } Name;
-    Name *name = NULL;
-    int count = 0, capacity = 0, done = 0;
-    double from = seconds();
-    DIR *d = opendir(hw.path);
-    for (struct dirent *e; d && (e = readdir(d));) {
-        Name n;
-        int end = 0;
-        if (sscanf(e->d_name, "v%d.%d.%d.bin%n", &n.level, &n.x, &n.z, &end) == 3 && end && !e->d_name[end] && n.level > 0 &&
-            n.level <= HW_TOP && grow(&name, count, &capacity, sizeof *name))
-            name[count++] = n;
-    }
-    if (d)
-        closedir(d);
-    for (int level = 1; level <= HW_TOP; level++)
-        for (int i = 0; i < count && !__atomic_load_n(&hw.quit, __ATOMIC_ACQUIRE); i++) {
-            char path[4300];
-            uint32_t head[2] = {0};
-            if (name[i].level != level)
-                continue;
-            block_path(path, sizeof path, level, name[i].x, name[i].z);
-            FILE *f = fopen(path, "rb");
-            int old = f && fread(head, sizeof head, 1, f) == 1 && head[0] == MAGIC && head[1] == 1;
-            if (f)
-                fclose(f);
-            if (old)
-                level_water(level, name[i].x, name[i].z), done++;
-        }
-    free(name);
-    if (done)
-        hw.log("horizons: water level corrected in %d files, %.1f s", done, seconds() - from);
 }
 
 static int read_node(FILE *f, int blockX, int blockZ, Record *r, HvNode *data)
@@ -737,11 +612,60 @@ static void stay_behind(void)
 #endif
 }
 
+// Coarse levels of earlier versions have their ground and water rounded up to whole voxels. Their
+// files are still good to look at, and are made anew from the finest level one after the other.
+static void find_outdated(void)
+{
+    hw.outdatedCount = 0;
+    DIR *d = opendir(hw.path);
+    for (struct dirent *e; d && (e = readdir(d));) {
+        Column c;
+        int end = 0;
+        if (sscanf(e->d_name, "v1.%d.%d.bin%n", &c.x, &c.z, &end) != 2 || !end || e->d_name[end])
+            continue;
+        char path[4300];
+        uint32_t head[2] = {0};
+        block_path(path, sizeof path, 1, c.x, c.z);
+        FILE *f = fopen(path, "rb");
+        if (f && fread(head, sizeof head, 1, f) == 1 && head[0] == MAGIC && head[1] < VERSION &&
+            grow(&hw.outdated, hw.outdatedCount, &hw.outdatedCapacity, sizeof *hw.outdated))
+            hw.outdated[hw.outdatedCount++] = c;
+        if (f)
+            fclose(f);
+    }
+    if (d)
+        closedir(d);
+    if (hw.outdatedCount)
+        hw.log("horizons: %d files of an earlier version to bring up to date", hw.outdatedCount);
+}
+
+// The nearest one. Its nodes pull in the finer ones, and the coarser ones follow.
+static void renew_one(void)
+{
+    int best = 0;
+    for (int i = 1; i < hw.outdatedCount; i++)
+        if (block_distance(1, hw.outdated[i].x, hw.outdated[i].z) < block_distance(1, hw.outdated[best].x, hw.outdated[best].z))
+            best = i;
+    Column c = hw.outdated[best];
+    hw.outdated[best] = hw.outdated[--hw.outdatedCount];
+    Block *b = block_of(1, c.x * REGION, c.z * REGION);
+    if (!b)
+        return;
+    b->unsaved = 1;
+    b->changed = seconds();
+    Block block = *b;
+    for (HwNode *n = hw.list[1]; n; n = n->next)
+        if (in_block(n, &block))
+            queue_rebuild(n);
+    if (!hw.outdatedCount)
+        hw.log("horizons: the last file of an earlier version is being brought up to date");
+}
+
 static void *work(void *unused)
 {
     (void)unused;
     stay_behind();
-    level_waters();
+    find_outdated();
     double lastRebuild = seconds();
     int more = 0;
     for (;;) {
@@ -777,6 +701,10 @@ static void *work(void *unused)
         double now = seconds();
         more = quit ? 0 : focused && load_one();
         // Meshes come in bursts, several for one parent: wait for the end of the burst.
+        if (focused && !quit && !more && !waiting && hw.outdatedCount && !rebuilds()) {
+            renew_one();
+            more = 1;
+        }
         if (quit)
             rebuild_some(1 << 30);
         else if (!waiting || now - lastRebuild > 2) {
