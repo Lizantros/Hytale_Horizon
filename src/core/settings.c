@@ -1,4 +1,5 @@
 // See settings.h.
+#include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
@@ -30,10 +31,13 @@ void settings_load(void)
     int value;
     snprintf(path, sizeof path, "%s/settings.txt", mod_directory());
     FILE *file = fopen(path, "r");
-    while (file && fgets(line, sizeof line, file))
-        if (sscanf(line, " %63[a-z_] = %d", name, &value) == 2)
-            for (int i = 0; i < SETTINGS; i++)
-                if (!strcmp(name, settingInfo[i].name) && allowed(&settingInfo[i], value)) setting[i] = value;
+    while (file && fgets(line, sizeof line, file)) {
+        if (sscanf(line, " %63[a-z_] = %d", name, &value) != 2) continue;
+        int i = 0;
+        while (i < SETTINGS && strcmp(name, settingInfo[i].name)) i++;
+        if (i < SETTINGS && allowed(&settingInfo[i], value)) setting[i] = value;
+        else log_line("setting: %s = %d is not known and left out", name, value);
+    }
     if (file) fclose(file);
 }
 
@@ -43,7 +47,8 @@ void settings_save(void)
     snprintf(path, sizeof path, "%s/settings.txt", mod_directory());
     snprintf(fresh, sizeof fresh, "%s.new", path);
     FILE *file = fopen(fresh, "w");
-    if (!file) return;
-    for (int i = 0; i < SETTINGS; i++) fprintf(file, "%s = %d\n", settingInfo[i].name, setting[i]);
-    if (!fclose(file)) rename(fresh, path);
+    int ok = file != NULL;
+    for (int i = 0; ok && i < SETTINGS; i++) ok = fprintf(file, "%s = %d\n", settingInfo[i].name, setting[i]) > 0;
+    if (file) ok = !fclose(file) && ok;
+    if (!ok || rename(fresh, path)) log_line(PROBLEM "the settings cannot be saved: %s", strerror(errno));
 }
