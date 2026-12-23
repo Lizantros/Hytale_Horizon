@@ -1,5 +1,5 @@
-// See framegen.h. NVIDIA's NGX runtime for Linux generates the pictures, a thread shows them evenly
-// spaced on a Wayland subsurface (or an X11 child window), and VK_NV_low_latency2 is Reflex.
+// See framegen.h. NVIDIA's NGX runtime generates the pictures (ngx.h), a thread shows them evenly
+// spaced on a surface above the game's window (overlay.h), and VK_NV_low_latency2 is Reflex.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
@@ -16,69 +16,10 @@
 #include <wchar.h>
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
-#include "nvsdk_ngx_defs.h"
-#include "nvsdk_ngx_defs_vk.h"
-#include "nvsdk_ngx_defs_dlssg.h"
-#include "framegen/framegen.h"
-
-
-// ----------------------------------------------------------------------------------------
-// Minimal Wayland / X11 / Vulkan WSI ABI definitions (loaded dynamically via dlopen)
-
-#define VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME "VK_KHR_wayland_surface"
-#define VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR ((VkStructureType)1000006000)
-typedef struct VkWaylandSurfaceCreateInfoKHR {
-    VkStructureType sType;
-    const void *pNext;
-    VkFlags flags;
-    void *display;
-    void *surface;
-} VkWaylandSurfaceCreateInfoKHR;
-typedef VkResult (*PFN_vkCreateWaylandSurfaceKHR)(VkInstance, const VkWaylandSurfaceCreateInfoKHR *, const VkAllocationCallbacks *, VkSurfaceKHR *);
-
-#define VK_KHR_XLIB_SURFACE_EXTENSION_NAME "VK_KHR_xlib_surface"
-#define VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR ((VkStructureType)1000004000)
-typedef struct VkXlibSurfaceCreateInfoKHR {
-    VkStructureType sType;
-    const void *pNext;
-    VkFlags flags;
-    void *dpy;
-    unsigned long window;
-} VkXlibSurfaceCreateInfoKHR;
-typedef VkResult (*PFN_vkCreateXlibSurfaceKHR)(VkInstance, const VkXlibSurfaceCreateInfoKHR *, const VkAllocationCallbacks *, VkSurfaceKHR *);
-
-// Wayland core opcodes (verified against wayland-client-protocol.h)
-#define WL_DISPLAY_GET_REGISTRY        1
-#define WL_REGISTRY_BIND               0
-#define WL_COMPOSITOR_CREATE_SURFACE   0
-#define WL_COMPOSITOR_CREATE_REGION    1
-#define WL_SURFACE_DESTROY             0
-#define WL_SURFACE_ATTACH              1
-#define WL_SURFACE_SET_INPUT_REGION    5
-#define WL_SURFACE_COMMIT              6
-#define WL_SURFACE_SET_BUFFER_SCALE    8
-#define WL_REGION_DESTROY              0
-#define WL_SUBCOMPOSITOR_GET_SUBSURFACE 1
-#define WL_SUBSURFACE_DESTROY          0
-#define WL_SUBSURFACE_SET_POSITION     1
-#define WL_SUBSURFACE_PLACE_ABOVE      2
-#define WL_SUBSURFACE_SET_DESYNC       5
-#define WL_MARSHAL_FLAG_DESTROY        (1u << 0)
-
-typedef void *(*PFN_wl_proxy_marshal_flags)(void *proxy, uint32_t opcode, const void *interface, uint32_t version, uint32_t flags, ...);
-typedef int (*PFN_wl_proxy_add_listener)(void *proxy, void (**impl)(void), void *data);
-typedef void (*PFN_wl_proxy_destroy)(void *proxy);
-typedef uint32_t (*PFN_wl_proxy_get_version)(void *proxy);
-typedef void (*PFN_wl_proxy_set_queue)(void *proxy, void *queue);
-typedef void *(*PFN_wl_display_create_queue)(void *display);
-typedef void (*PFN_wl_event_queue_destroy)(void *queue);
-typedef int (*PFN_wl_display_roundtrip_queue)(void *display, void *queue);
-typedef int (*PFN_wl_display_flush)(void *display);
-
-typedef struct {
-    void (*global)(void *data, void *registry, uint32_t name, const char *interface, uint32_t version);
-    void (*global_remove)(void *data, void *registry, uint32_t name);
-} WlRegistryListener;
+#include "framegen/camera.h"
+#include "framegen/log.h"
+#include "framegen/ngx.h"
+#include "framegen/overlay.h"
 
 // ----------------------------------------------------------------------------------------
 // GL types & entry points
@@ -202,38 +143,6 @@ HF_GL_FUNCS(HF_GL_DECL)
 #define HF_VK_DECL(n) static PFN_##n hf_##n;
 HF_VK_FUNCS(HF_VK_DECL)
 static PFN_vkGetInstanceProcAddr hf_vkGetInstanceProcAddr;
-static PFN_vkCreateWaylandSurfaceKHR hf_vkCreateWaylandSurfaceKHR;
-static PFN_vkCreateXlibSurfaceKHR hf_vkCreateXlibSurfaceKHR;
-
-typedef NVSDK_NGX_Result (*PFN_FG_NGX_RequiredExtensions)(unsigned int *, const char ***, unsigned int *, const char ***);
-typedef NVSDK_NGX_Result (*PFN_FG_NGX_Init_ProjectID_Ext)(const char *, NVSDK_NGX_EngineType, const char *, const wchar_t *,
-                                                          VkInstance, VkPhysicalDevice, VkDevice, PFN_vkGetInstanceProcAddr,
-                                                          PFN_vkGetDeviceProcAddr, NVSDK_NGX_Version, const NVSDK_NGX_FeatureCommonInfo *);
-typedef void (*PFN_FG_NGX_Shutdown1)(VkDevice, NVSDK_NGX_Result *);
-typedef NVSDK_NGX_Result (*PFN_FG_NGX_GetParams)(NVSDK_NGX_Parameter **);
-typedef NVSDK_NGX_Result (*PFN_FG_NGX_DestroyParameters)(NVSDK_NGX_Parameter *);
-typedef NVSDK_NGX_Result (*PFN_FG_NGX_CreateFeature1)(VkDevice, VkCommandBuffer, NVSDK_NGX_Feature, NVSDK_NGX_Parameter *, NVSDK_NGX_Handle **);
-typedef NVSDK_NGX_Result (*PFN_FG_NGX_EvaluateFeature)(VkCommandBuffer, const NVSDK_NGX_Handle *, const NVSDK_NGX_Parameter *, void *);
-typedef NVSDK_NGX_Result (*PFN_FG_NGX_ReleaseFeature)(NVSDK_NGX_Handle *);
-
-static PFN_FG_NGX_RequiredExtensions fg_ngxRequiredExtensions;
-static PFN_FG_NGX_Init_ProjectID_Ext fg_ngxInit;
-static PFN_FG_NGX_Shutdown1 fg_ngxShutdown1;
-static PFN_FG_NGX_GetParams fg_ngxGetCapabilityParameters, fg_ngxAllocateParameters;
-static PFN_FG_NGX_DestroyParameters fg_ngxDestroyParameters;
-static PFN_FG_NGX_CreateFeature1 fg_ngxCreateFeature1;
-static PFN_FG_NGX_EvaluateFeature fg_ngxEvaluateFeature;
-static PFN_FG_NGX_ReleaseFeature fg_ngxReleaseFeature;
-
-// Linux C++ ABI vtable for NVSDK_NGX_Parameter (declaration order in nvsdk_ngx_params.h)
-#define FG_NGX_VT(p) (*(void ***)(p))
-static void fg_ngx_set_ull(NVSDK_NGX_Parameter *p, const char *n, unsigned long long v) { ((void (*)(void *, const char *, unsigned long long))FG_NGX_VT(p)[0])(p, n, v); }
-static void fg_ngx_set_f(NVSDK_NGX_Parameter *p, const char *n, float v) { ((void (*)(void *, const char *, float))FG_NGX_VT(p)[1])(p, n, v); }
-static void fg_ngx_set_ui(NVSDK_NGX_Parameter *p, const char *n, unsigned v) { ((void (*)(void *, const char *, unsigned))FG_NGX_VT(p)[3])(p, n, v); }
-static void fg_ngx_set_i(NVSDK_NGX_Parameter *p, const char *n, int v) { ((void (*)(void *, const char *, int))FG_NGX_VT(p)[4])(p, n, v); }
-static void fg_ngx_set_ptr(NVSDK_NGX_Parameter *p, const char *n, void *v) { ((void (*)(void *, const char *, void *))FG_NGX_VT(p)[7])(p, n, v); }
-static NVSDK_NGX_Result fg_ngx_get_ui(NVSDK_NGX_Parameter *p, const char *n, unsigned *v) { return ((NVSDK_NGX_Result (*)(void *, const char *, unsigned *))FG_NGX_VT(p)[11])(p, n, v); }
-static NVSDK_NGX_Result fg_ngx_get_i(NVSDK_NGX_Parameter *p, const char *n, int *v) { return ((NVSDK_NGX_Result (*)(void *, const char *, int *))FG_NGX_VT(p)[12])(p, n, v); }
 
 // ----------------------------------------------------------------------------------------
 // State
@@ -275,8 +184,7 @@ typedef struct {
     uint64_t reflexId;  // VK_NV_low_latency2 presentID for this game frame
 } FgSet;
 
-static HfLog fg_logger;
-#define FG_LOG(...) do { if (fg_logger) fg_logger(__VA_ARGS__); } while (0)
+HfLog fg_logger;
 
 static char fg_statusText[160] = "Off";
 static unsigned fg_presentedFrames;
@@ -287,7 +195,7 @@ static int fg_renderW, fg_renderH, fg_outputW, fg_outputH;
 static uint64_t fg_sequence;
 static int64_t fg_lastSubmitNs, fg_smoothFrameNs;
 
-static void *fg_vkLib, *fg_ngxLib, *fg_sdlWindow;
+static void *fg_vkLib, *fg_sdlWindow;
 static VkInstance fg_instance;
 static VkPhysicalDevice fg_phys;
 static VkDevice fg_device;
@@ -316,12 +224,6 @@ static GLuint fg_glReadyName, fg_vkReadyName;
 static GLuint fg_passProgram, fg_passVao, fg_copyFbo, fg_passFbo;
 
 static FgImage fg_images[FG_IMG_COUNT];
-static struct {
-    int valid;
-    float toPrevious[16]; // column by column, for OpenGL; the others row by row, for NGX
-    float viewToClip[16], clipToView[16], lens[16], clipToPrevious[16], previousToClip[16];
-    float position[3], axes[12], near, far, fov, aspect;
-} fg_camera;
 static int fg_generated, fg_reflex, fg_rendering, fg_skipped, fg_presentIds;
 static unsigned fg_intervalUs;
 static FgSet fg_sets[FG_SETS];
@@ -337,35 +239,6 @@ static pthread_mutex_t fg_dispMu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t fg_dispCv = PTHREAD_COND_INITIALIZER;
 static int fg_dispQueue[FG_SETS];
 static int fg_dispHead, fg_dispTail, fg_dispCount, fg_dispStop, fg_dispSwapLost;
-
-// Wayland subsurface state
-static void *fg_wlLib;
-static void *fg_wlDisplay, *fg_wlParentSurface, *fg_wlCompositor, *fg_wlSubcompositor;
-static void *fg_wlSurface, *fg_wlSubsurface;
-static PFN_wl_proxy_marshal_flags fg_wl_marshal_flags;
-static PFN_wl_proxy_add_listener fg_wl_add_listener;
-static PFN_wl_proxy_destroy fg_wl_proxy_destroy;
-static PFN_wl_proxy_get_version fg_wl_get_version;
-static PFN_wl_proxy_set_queue fg_wl_set_queue;
-static PFN_wl_display_create_queue fg_wl_create_queue;
-static PFN_wl_event_queue_destroy fg_wl_destroy_queue;
-static PFN_wl_display_roundtrip_queue fg_wl_roundtrip_queue;
-static PFN_wl_display_flush fg_wl_flush;
-static const void *fg_wl_registry_iface, *fg_wl_compositor_iface, *fg_wl_subcompositor_iface;
-static const void *fg_wl_surface_iface, *fg_wl_subsurface_iface, *fg_wl_region_iface;
-
-// X11 child window fallback state
-static void *fg_x11Lib;
-static void *fg_x11Display;
-static unsigned long fg_x11Parent, fg_x11Child;
-static int fg_backend; // 1 = Wayland, 2 = X11
-
-// SDL3 dynamic helpers
-static uint32_t (*fg_sdl_get_props)(void *);
-static void *(*fg_sdl_get_ptr_prop)(uint32_t, const char *, void *);
-static int64_t (*fg_sdl_get_num_prop)(uint32_t, const char *, int64_t);
-static uint64_t (*fg_sdl_get_flags)(void *);
-static bool (*fg_sdl_get_size)(void *, int *, int *);
 
 static int64_t fg_now_ns(void)
 {
@@ -392,177 +265,7 @@ static void fg_ngx_log(const char *msg, NVSDK_NGX_Logging_Level level, NVSDK_NGX
 }
 
 // ----------------------------------------------------------------------------------------
-// Wayland subsurface / X11 child window management
-
-static void wl_on_global(void *data, void *registry, uint32_t name, const char *iface, uint32_t version)
-{
-    (void)data;
-    if (!strcmp(iface, "wl_compositor") && !fg_wlCompositor) {
-        uint32_t v = version < 4 ? version : 4;
-        fg_wlCompositor = fg_wl_marshal_flags(registry, WL_REGISTRY_BIND, fg_wl_compositor_iface, v, 0, name, iface, v, NULL);
-    } else if (!strcmp(iface, "wl_subcompositor") && !fg_wlSubcompositor) {
-        fg_wlSubcompositor = fg_wl_marshal_flags(registry, WL_REGISTRY_BIND, fg_wl_subcompositor_iface, 1, 0, name, iface, 1, NULL);
-    }
-}
-
-static void wl_on_global_remove(void *data, void *registry, uint32_t name) { (void)data; (void)registry; (void)name; }
-
-static int fg_wayland_init(void *wlDisplay, void *wlParentSurface)
-{
-    fg_wlLib = dlopen("libwayland-client.so.0", RTLD_NOW | RTLD_LOCAL);
-    if (!fg_wlLib) { FG_LOG("framegen: libwayland-client.so.0 not found"); return 0; }
-#define WL_SYM(var, name) var = dlsym(fg_wlLib, name); if (!var) { FG_LOG("framegen: missing Wayland symbol %s", name); return 0; }
-    WL_SYM(fg_wl_marshal_flags, "wl_proxy_marshal_flags")
-    WL_SYM(fg_wl_add_listener, "wl_proxy_add_listener")
-    WL_SYM(fg_wl_proxy_destroy, "wl_proxy_destroy")
-    WL_SYM(fg_wl_get_version, "wl_proxy_get_version")
-    WL_SYM(fg_wl_set_queue, "wl_proxy_set_queue")
-    WL_SYM(fg_wl_create_queue, "wl_display_create_queue")
-    WL_SYM(fg_wl_destroy_queue, "wl_event_queue_destroy")
-    WL_SYM(fg_wl_roundtrip_queue, "wl_display_roundtrip_queue")
-    WL_SYM(fg_wl_flush, "wl_display_flush")
-    WL_SYM(fg_wl_registry_iface, "wl_registry_interface")
-    WL_SYM(fg_wl_compositor_iface, "wl_compositor_interface")
-    WL_SYM(fg_wl_subcompositor_iface, "wl_subcompositor_interface")
-    WL_SYM(fg_wl_surface_iface, "wl_surface_interface")
-    WL_SYM(fg_wl_subsurface_iface, "wl_subsurface_interface")
-    WL_SYM(fg_wl_region_iface, "wl_region_interface")
-#undef WL_SYM
-
-    fg_wlDisplay = wlDisplay;
-    fg_wlParentSurface = wlParentSurface;
-
-    void *queue = fg_wl_create_queue(wlDisplay);
-    if (!queue) return 0;
-    void *registry = fg_wl_marshal_flags(wlDisplay, WL_DISPLAY_GET_REGISTRY, fg_wl_registry_iface, 1, 0, NULL);
-    if (!registry) { fg_wl_destroy_queue(queue); return 0; }
-    fg_wl_set_queue(registry, queue);
-    static const WlRegistryListener listener = {wl_on_global, wl_on_global_remove};
-    fg_wl_add_listener(registry, (void (**)(void))&listener, NULL);
-    fg_wl_roundtrip_queue(wlDisplay, queue);
-    // Detach bound globals from the temporary queue before destroying it.
-    if (fg_wlCompositor) fg_wl_set_queue(fg_wlCompositor, NULL);
-    if (fg_wlSubcompositor) fg_wl_set_queue(fg_wlSubcompositor, NULL);
-    fg_wl_proxy_destroy(registry);
-    fg_wl_destroy_queue(queue);
-
-    if (!fg_wlCompositor || !fg_wlSubcompositor) {
-        FG_LOG("framegen: Wayland compositor or subcompositor unavailable");
-        return 0;
-    }
-
-    uint32_t compVer = fg_wl_get_version(fg_wlCompositor);
-    fg_wlSurface = fg_wl_marshal_flags(fg_wlCompositor, WL_COMPOSITOR_CREATE_SURFACE, fg_wl_surface_iface, compVer, 0, NULL);
-    if (!fg_wlSurface) return 0;
-
-    // Empty input region so mouse/keyboard events pass straight through to Hytale.
-    void *emptyRegion = fg_wl_marshal_flags(fg_wlCompositor, WL_COMPOSITOR_CREATE_REGION, fg_wl_region_iface, compVer, 0, NULL);
-    if (emptyRegion) {
-        fg_wl_marshal_flags(fg_wlSurface, WL_SURFACE_SET_INPUT_REGION, NULL, compVer, 0, emptyRegion);
-        fg_wl_marshal_flags(emptyRegion, WL_REGION_DESTROY, NULL, fg_wl_get_version(emptyRegion), WL_MARSHAL_FLAG_DESTROY);
-    }
-
-    fg_wlSubsurface = fg_wl_marshal_flags(fg_wlSubcompositor, WL_SUBCOMPOSITOR_GET_SUBSURFACE, fg_wl_subsurface_iface, 1, 0,
-                                          NULL, fg_wlSurface, fg_wlParentSurface);
-    if (!fg_wlSubsurface) return 0;
-    fg_wl_marshal_flags(fg_wlSubsurface, WL_SUBSURFACE_SET_POSITION, NULL, 1, 0, 0, 0);
-    fg_wl_marshal_flags(fg_wlSubsurface, WL_SUBSURFACE_PLACE_ABOVE, NULL, 1, 0, fg_wlParentSurface);
-    fg_wl_marshal_flags(fg_wlSubsurface, WL_SUBSURFACE_SET_DESYNC, NULL, 1, 0);
-    fg_wl_marshal_flags(fg_wlSurface, WL_SURFACE_COMMIT, NULL, compVer, 0);
-    fg_wl_marshal_flags(fg_wlParentSurface, WL_SURFACE_COMMIT, NULL, fg_wl_get_version(fg_wlParentSurface), 0);
-    fg_wl_flush(fg_wlDisplay);
-
-    fg_backend = 1;
-    FG_LOG("framegen: Wayland subsurface presentation overlay created");
-    return 1;
-}
-
-static void fg_wayland_update_scale(int pixelW)
-{
-    if (fg_backend != 1 || !fg_wlSurface || !fg_sdl_get_size || !fg_sdlWindow) return;
-    int lw = 0, lh = 0;
-    if (!fg_sdl_get_size(fg_sdlWindow, &lw, &lh) || lw <= 0) return;
-    int scale = (pixelW >= lw && pixelW % lw == 0) ? (pixelW / lw) : 1;
-    uint32_t ver = fg_wl_get_version(fg_wlSurface);
-    if (ver >= 3) fg_wl_marshal_flags(fg_wlSurface, WL_SURFACE_SET_BUFFER_SCALE, NULL, ver, 0, scale);
-}
-
-static void fg_wayland_hide(void)
-{
-    if (fg_backend != 1 || !fg_wlSurface || !fg_wlDisplay) return;
-    uint32_t ver = fg_wl_get_version(fg_wlSurface);
-    fg_wl_marshal_flags(fg_wlSurface, WL_SURFACE_ATTACH, NULL, ver, 0, NULL, 0, 0);
-    fg_wl_marshal_flags(fg_wlSurface, WL_SURFACE_COMMIT, NULL, ver, 0);
-    fg_wl_flush(fg_wlDisplay);
-}
-
-static void fg_wayland_shutdown(void)
-{
-    if (fg_wlSubsurface) {
-        fg_wl_marshal_flags(fg_wlSubsurface, WL_SUBSURFACE_DESTROY, NULL, 1, WL_MARSHAL_FLAG_DESTROY);
-        fg_wlSubsurface = NULL;
-    }
-    if (fg_wlSurface) {
-        fg_wl_marshal_flags(fg_wlSurface, WL_SURFACE_DESTROY, NULL, fg_wl_get_version(fg_wlSurface), WL_MARSHAL_FLAG_DESTROY);
-        fg_wlSurface = NULL;
-    }
-    if (fg_wlSubcompositor) { fg_wl_proxy_destroy(fg_wlSubcompositor); fg_wlSubcompositor = NULL; }
-    if (fg_wlCompositor) { fg_wl_proxy_destroy(fg_wlCompositor); fg_wlCompositor = NULL; }
-    if (fg_wlDisplay && fg_wl_flush) fg_wl_flush(fg_wlDisplay);
-    fg_wlDisplay = fg_wlParentSurface = NULL;
-    if (fg_wlLib) { dlclose(fg_wlLib); fg_wlLib = NULL; }
-}
-
-static int fg_x11_init(void *dpy, unsigned long parent)
-{
-    fg_x11Lib = dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
-    if (!fg_x11Lib) return 0;
-    unsigned long (*createSimple)(void *, unsigned long, int, int, unsigned, unsigned, unsigned, unsigned long, unsigned long) =
-        dlsym(fg_x11Lib, "XCreateSimpleWindow");
-    int (*mapWin)(void *, unsigned long) = dlsym(fg_x11Lib, "XMapWindow");
-    int (*flush)(void *) = dlsym(fg_x11Lib, "XFlush");
-    if (!createSimple || !mapWin || !flush) return 0;
-    fg_x11Display = dpy;
-    fg_x11Parent = parent;
-    fg_x11Child = createSimple(dpy, parent, 0, 0, 64, 64, 0, 0, 0);
-    if (!fg_x11Child) return 0;
-    // Best-effort input pass-through via libXext XShapeCombineRectangles(ShapeInput).
-    void *xext = dlopen("libXext.so.6", RTLD_NOW | RTLD_LOCAL);
-    if (xext) {
-        void (*shapeRects)(void *, unsigned long, int, int, int, void *, int, int, int) = dlsym(xext, "XShapeCombineRectangles");
-        if (shapeRects) shapeRects(dpy, fg_x11Child, 2 /* ShapeInput */, 0, 0, NULL, 0, 0 /* ShapeSet */, 0);
-        dlclose(xext);
-    }
-    mapWin(dpy, fg_x11Child);
-    flush(dpy);
-    fg_backend = 2;
-    FG_LOG("framegen: X11 child presentation window created");
-    return 1;
-}
-
-static void fg_x11_resize(int w, int h, int map)
-{
-    if (fg_backend != 2 || !fg_x11Lib || !fg_x11Display || !fg_x11Child) return;
-    int (*resizeWin)(void *, unsigned long, unsigned, unsigned) = dlsym(fg_x11Lib, "XResizeWindow");
-    int (*mapWin)(void *, unsigned long) = dlsym(fg_x11Lib, map ? "XMapWindow" : "XUnmapWindow");
-    int (*flush)(void *) = dlsym(fg_x11Lib, "XFlush");
-    if (map && resizeWin && w > 0 && h > 0) resizeWin(fg_x11Display, fg_x11Child, (unsigned)w, (unsigned)h);
-    if (mapWin) mapWin(fg_x11Display, fg_x11Child);
-    if (flush) flush(fg_x11Display);
-}
-
-static void fg_x11_shutdown(void)
-{
-    if (fg_x11Lib && fg_x11Display && fg_x11Child) {
-        int (*destroyWin)(void *, unsigned long) = dlsym(fg_x11Lib, "XDestroyWindow");
-        int (*flush)(void *) = dlsym(fg_x11Lib, "XFlush");
-        if (destroyWin) destroyWin(fg_x11Display, fg_x11Child);
-        if (flush) flush(fg_x11Display);
-    }
-    fg_x11Child = fg_x11Parent = 0;
-    fg_x11Display = NULL;
-    if (fg_x11Lib) { dlclose(fg_x11Lib); fg_x11Lib = NULL; }
-}
+// Pictures shared by OpenGL and Vulkan
 
 static void fg_destroy_image(FgImage *im)
 {
@@ -1007,73 +710,7 @@ static int fg_transition_all_general(void)
 }
 
 // ----------------------------------------------------------------------------------------
-// Camera matrix math (column-major -> NGX row-major)
-
-static void fg_identity(float *m)
-{
-    memset(m, 0, 16 * sizeof(float));
-    m[0] = m[5] = m[10] = m[15] = 1.0f;
-}
-
-static void fg_mul(float *out, const float *a, const float *b)
-{
-    float p[16] = {0};
-    for (int c = 0; c < 4; c++)
-        for (int r = 0; r < 4; r++)
-            for (int k = 0; k < 4; k++) p[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];
-    memcpy(out, p, sizeof(p));
-}
-
-static int fg_invert(float *out, const float *m)
-{
-    float rows[4][8] = {{0}};
-    for (int r = 0; r < 4; r++) {
-        for (int c = 0; c < 4; c++) rows[r][c] = m[c * 4 + r];
-        rows[r][r + 4] = 1.0f;
-    }
-    for (int c = 0; c < 4; c++) {
-        int pivot = c;
-        for (int r = c + 1; r < 4; r++) if (fabsf(rows[r][c]) > fabsf(rows[pivot][c])) pivot = r;
-        if (fabsf(rows[pivot][c]) < 1e-8f) return 0;
-        for (int i = 0; i < 8; i++) { float t = rows[c][i]; rows[c][i] = rows[pivot][i]; rows[pivot][i] = t; }
-        float s = rows[c][c];
-        for (int i = 0; i < 8; i++) rows[c][i] /= s;
-        for (int r = 0; r < 4; r++) if (r != c) {
-            float f = rows[r][c];
-            for (int i = 0; i < 8; i++) rows[r][i] -= f * rows[c][i];
-        }
-    }
-    for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) out[c * 4 + r] = rows[r][c + 4];
-    return 1;
-}
-
-static void fg_transpose_to_rowmajor(float dst[16], const float src[16])
-{
-    for (int r = 0; r < 4; r++)
-        for (int c = 0; c < 4; c++) dst[r * 4 + c] = src[c * 4 + r];
-}
-
-// ----------------------------------------------------------------------------------------
 // Public API
-
-static int fg_ngx_load(void)
-{
-    const struct { void **function; const char *name; } wanted[] = {
-        {(void **)&fg_ngxRequiredExtensions, "NVSDK_NGX_VULKAN_RequiredExtensions"},
-        {(void **)&fg_ngxInit, "NVSDK_NGX_VULKAN_Init_ProjectID_Ext"},
-        {(void **)&fg_ngxShutdown1, "NVSDK_NGX_VULKAN_Shutdown1"},
-        {(void **)&fg_ngxGetCapabilityParameters, "NVSDK_NGX_VULKAN_GetCapabilityParameters"},
-        {(void **)&fg_ngxAllocateParameters, "NVSDK_NGX_VULKAN_AllocateParameters"},
-        {(void **)&fg_ngxDestroyParameters, "NVSDK_NGX_VULKAN_DestroyParameters"},
-        {(void **)&fg_ngxCreateFeature1, "NVSDK_NGX_VULKAN_CreateFeature1"},
-        {(void **)&fg_ngxEvaluateFeature, "NVSDK_NGX_VULKAN_EvaluateFeature"},
-        {(void **)&fg_ngxReleaseFeature, "NVSDK_NGX_VULKAN_ReleaseFeature"}};
-    fg_ngxLib = dlopen("libnvidia-ngx.so.1", RTLD_NOW | RTLD_LOCAL);
-    if (!fg_ngxLib) { FG_LOG("framegen: no NVIDIA NGX library, no generated frames"); return 0; }
-    for (unsigned i = 0; i < sizeof wanted / sizeof *wanted; i++)
-        if (!(*wanted[i].function = dlsym(fg_ngxLib, wanted[i].name))) { FG_LOG("framegen: missing %s", wanted[i].name); return 0; }
-    return 1;
-}
 
 static void fg_wide(wchar_t *to, size_t room, const char *from)
 {
@@ -1125,39 +762,10 @@ static int hf_init(HfLog log, HfGetProc getProc, const char *runtimeDirectory, v
     fg_sdlWindow = window;
     if (!window || !runtimeDirectory) return 0;
 
-    // The window belongs to the game's own SDL3.
-    void *sdl = dlopen("libSDL3.horizon-original.so", RTLD_NOW | RTLD_NOLOAD);
-    if (!sdl) sdl = RTLD_DEFAULT;
-    fg_sdl_get_props = dlsym(sdl, "SDL_GetWindowProperties");
-    fg_sdl_get_ptr_prop = dlsym(sdl, "SDL_GetPointerProperty");
-    fg_sdl_get_num_prop = dlsym(sdl, "SDL_GetNumberProperty");
-    fg_sdl_get_flags = dlsym(sdl, "SDL_GetWindowFlags");
-    fg_sdl_get_size = dlsym(sdl, "SDL_GetWindowSize");
-    if (!fg_sdl_get_props || !fg_sdl_get_ptr_prop || !fg_sdl_get_num_prop) {
-        snprintf(fg_statusText, sizeof(fg_statusText), "SDL3 window properties unavailable");
-        FG_LOG("framegen: %s", fg_statusText);
-        return 0;
-    }
-
-    uint32_t props = fg_sdl_get_props(window);
-    void *wlDisplay = fg_sdl_get_ptr_prop(props, "SDL.window.wayland.display", NULL);
-    void *wlSurface = fg_sdl_get_ptr_prop(props, "SDL.window.wayland.surface", NULL);
-    void *x11Display = fg_sdl_get_ptr_prop(props, "SDL.window.x11.display", NULL);
-    unsigned long x11Window = (unsigned long)fg_sdl_get_num_prop(props, "SDL.window.x11.window", 0);
-
-    if (wlDisplay && wlSurface) {
-        if (!fg_wayland_init(wlDisplay, wlSurface)) {
-            snprintf(fg_statusText, sizeof(fg_statusText), "Wayland subsurface setup failed");
-            return 0;
-        }
-    } else if (x11Display && x11Window) {
-        if (!fg_x11_init(x11Display, x11Window)) {
-            snprintf(fg_statusText, sizeof(fg_statusText), "X11 overlay setup failed");
-            return 0;
-        }
-    } else {
-        snprintf(fg_statusText, sizeof(fg_statusText), "Unsupported SDL3 video backend");
-        FG_LOG("framegen: %s", fg_statusText);
+    const char *wrong = overlay_open(window);
+    if (wrong) {
+        snprintf(fg_statusText, sizeof(fg_statusText), "%s", wrong);
+        FG_LOG("framegen: %s", wrong);
         return 0;
     }
 
@@ -1186,7 +794,7 @@ static int hf_init(HfLog log, HfGetProc getProc, const char *runtimeDirectory, v
     uint32_t nInstExts = 0;
     const char *baseInst[] = {
         VK_KHR_SURFACE_EXTENSION_NAME,
-        fg_backend == 1 ? VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME : VK_KHR_XLIB_SURFACE_EXTENSION_NAME,
+        overlay_extension(),
         VK_KHR_EXTERNAL_MEMORY_CAPABILITIES_EXTENSION_NAME,
         VK_KHR_EXTERNAL_SEMAPHORE_CAPABILITIES_EXTENSION_NAME
     };
@@ -1209,20 +817,8 @@ static int hf_init(HfLog log, HfGetProc getProc, const char *runtimeDirectory, v
 #define VK_LOAD_I(n) hf_##n = (PFN_##n)hf_vkGetInstanceProcAddr(fg_instance, #n);
     HF_VK_FUNCS(VK_LOAD_I)
 #undef VK_LOAD_I
-    hf_vkCreateWaylandSurfaceKHR = (PFN_vkCreateWaylandSurfaceKHR)hf_vkGetInstanceProcAddr(fg_instance, "vkCreateWaylandSurfaceKHR");
-    hf_vkCreateXlibSurfaceKHR = (PFN_vkCreateXlibSurfaceKHR)hf_vkGetInstanceProcAddr(fg_instance, "vkCreateXlibSurfaceKHR");
 
-    if (fg_backend == 1) {
-        if (!hf_vkCreateWaylandSurfaceKHR) { snprintf(fg_statusText, sizeof(fg_statusText), "vkCreateWaylandSurfaceKHR missing"); return 0; }
-        VkWaylandSurfaceCreateInfoKHR sci = {VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR};
-        sci.display = fg_wlDisplay; sci.surface = fg_wlSurface;
-        if (!fg_vk_ok(hf_vkCreateWaylandSurfaceKHR(fg_instance, &sci, NULL, &fg_surface), "create Wayland Vulkan surface")) return 0;
-    } else {
-        if (!hf_vkCreateXlibSurfaceKHR) { snprintf(fg_statusText, sizeof(fg_statusText), "vkCreateXlibSurfaceKHR missing"); return 0; }
-        VkXlibSurfaceCreateInfoKHR sci = {VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR};
-        sci.dpy = fg_x11Display; sci.window = fg_x11Child;
-        if (!fg_vk_ok(hf_vkCreateXlibSurfaceKHR(fg_instance, &sci, NULL, &fg_surface), "create Xlib Vulkan surface")) return 0;
-    }
+    if (!fg_vk_ok(overlay_surface(fg_instance, hf_vkGetInstanceProcAddr, &fg_surface), "create the Vulkan surface")) return 0;
 
     uint32_t np = 8; VkPhysicalDevice physList[8];
     if (!fg_vk_ok(hf_vkEnumeratePhysicalDevices(fg_instance, &np, physList), "enumerate GPUs")) return 0;
@@ -1397,8 +993,7 @@ static int hf_configure(int renderWidth, int renderHeight, int outputWidth, int 
     }
 
     fg_release_sized();
-    fg_wayland_update_scale(outputWidth);
-    fg_x11_resize(outputWidth, outputHeight, 1);
+    overlay_resize(outputWidth, outputHeight);
 
     VkSurfaceCapabilitiesKHR caps;
     if (!fg_vk_ok(hf_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(fg_phys, fg_surface, &caps), "surface capabilities")) return 0;
@@ -1493,42 +1088,6 @@ static int hf_configure(int renderWidth, int renderHeight, int outputWidth, int 
     return 1;
 }
 
-// What the generator is told about the camera, from the scenes of two frames.
-static void fg_camera_of(const float *scene, const float *previous, int width, int height)
-{
-    float projection[16], last[16], flip[16], move[16], now[16], before[16], back[16];
-    fg_camera.valid = 0;
-    memcpy(projection, scene + 48, sizeof projection);
-    memcpy(last, previous + 48, sizeof last);
-    projection[8] = projection[9] = last[8] = last[9] = 0; // no jitter
-    fg_identity(flip); // OpenGL's clip space to Vulkan's
-    flip[5] = -1;
-    flip[10] = flip[14] = 0.5f;
-    fg_mul(projection, flip, projection);
-    fg_mul(last, flip, last);
-    fg_mul(now, projection, scene + 32);
-    fg_mul(before, last, previous + 32);
-    fg_identity(move); // positions are relative to the camera
-    for (int axis = 0; axis < 3; axis++) move[12 + axis] = scene[132 + axis] - previous[132 + axis];
-    float toView[16], fromPrevious[16];
-    if (!fg_invert(back, now) || !fg_invert(toView, projection)) return;
-    fg_mul(fg_camera.toPrevious, move, back);
-    fg_mul(fg_camera.toPrevious, before, fg_camera.toPrevious);
-    if (!fg_invert(fromPrevious, fg_camera.toPrevious)) return;
-    fg_transpose_to_rowmajor(fg_camera.viewToClip, projection);
-    fg_transpose_to_rowmajor(fg_camera.clipToView, toView);
-    fg_transpose_to_rowmajor(fg_camera.clipToPrevious, fg_camera.toPrevious);
-    fg_transpose_to_rowmajor(fg_camera.previousToClip, fromPrevious);
-    fg_identity(fg_camera.lens);
-    memcpy(fg_camera.position, scene + 132, 3 * sizeof(float));
-    memcpy(fg_camera.axes, scene + 80, 12 * sizeof(float));
-    fg_camera.near = scene[144];
-    fg_camera.far = scene[145];
-    fg_camera.fov = 2 * atanf(1 / fabsf(projection[5]));
-    fg_camera.aspect = (float)width / (float)height;
-    fg_camera.valid = isfinite(fg_camera.near) && fg_camera.near > 0 && fg_camera.far > fg_camera.near;
-}
-
 static int hf_inputs(unsigned depth, unsigned horizon, const float *scene, const float *previous)
 {
     fg_inputsCaptured = 0;
@@ -1609,7 +1168,6 @@ static void fg_capture_window(const FgImage *im)
     hf_glBindFramebuffer(0x8ca8, (GLuint)oldRead);
 }
 
-
 static int hf_hudless(void)
 {
     if (!fg_inputsCaptured || fg_hudCaptured) return 0;
@@ -1629,7 +1187,7 @@ static void hf_render_begins(void)
 static int hf_present(int reset)
 {
     if (!fg_swapchain || fg_dispSwapLost) return 0;
-    if (fg_sdl_get_flags && (fg_sdl_get_flags(fg_sdlWindow) & (0x8ULL | 0x40ULL))) return 0; // hidden or minimized
+    if (overlay_window_hidden()) return 0;
     int wantCount = fg_generated && fg_inputsCaptured && fg_hudCaptured ? fg_generated : 0;
     if (!wantCount) fg_skipped = 1;
     else if (fg_skipped) reset = 1, fg_skipped = 0; // the generator has missed frames
@@ -1835,8 +1393,7 @@ static int hf_present(int reset)
 static void hf_stop(void)
 {
     fg_release_sized();
-    fg_wayland_hide();
-    fg_x11_resize(0, 0, 0);
+    overlay_hide();
     fg_lastSubmitNs = fg_smoothFrameNs = 0;
     snprintf(fg_statusText, sizeof(fg_statusText), "Off");
 }
@@ -1869,8 +1426,7 @@ static void hf_shutdown(void)
     }
     if (fg_surface) hf_vkDestroySurfaceKHR(fg_instance, fg_surface, NULL);
     if (fg_instance) hf_vkDestroyInstance(fg_instance, NULL);
-    fg_wayland_shutdown();
-    fg_x11_shutdown();
+    overlay_close();
     fg_device = VK_NULL_HANDLE; fg_instance = VK_NULL_HANDLE; fg_surface = VK_NULL_HANDLE;
     fg_phys = VK_NULL_HANDLE; fg_evalPool = fg_dispPool = VK_NULL_HANDLE;
     fg_glReady = fg_vkReady = fg_acquireSem = fg_reflexSem = VK_NULL_HANDLE;
@@ -1880,8 +1436,8 @@ static void hf_shutdown(void)
     fg_params = NULL;
     fg_dispFence = VK_NULL_HANDLE;
     fg_glReadyName = fg_vkReadyName = fg_passProgram = fg_passVao = fg_copyFbo = fg_passFbo = 0;
-    fg_initialized = fg_ready = fg_ngxReady = fg_backend = 0;
-    if (fg_ngxLib) { dlclose(fg_ngxLib); fg_ngxLib = NULL; }
+    fg_initialized = fg_ready = fg_ngxReady = 0;
+    fg_ngx_unload();
     if (fg_vkLib) { dlclose(fg_vkLib); fg_vkLib = NULL; }
 }
 
