@@ -82,10 +82,12 @@ void pool_reclaim(void)
             give_back(r[i]);
 }
 
+// A part of the nodes for each picture: going through all of them takes longer the more is known.
 static void evict(int olderThan)
 {
-    for (int level = 0; level < HW_LEVELS; level++)
-        for (HwNode *n = hw_nodes(level); n; n = n->next)
+    enum { PARTS = 64 };
+    for (int i = hz.rendered % PARTS; i < HW_BUCKETS; i += PARTS)
+        for (HwNode *n = hw_bucket(i); n; n = n->hashNext)
             if (n->gpuSize && hz.rendered - n->gpuUsed > olderThan) {
                 give_back((HwRange){n->gpuAt, n->gpuSize});
                 n->gpuSize = 0;
@@ -95,10 +97,7 @@ static void evict(int olderThan)
 void pool_evict(void)
 {
     pool.refused += pool.full;
-    if (pool.full)
-        evict(2);
-    else if (hz.rendered % 256 == 0)
-        evict(1200);
+    evict(pool.full ? 2 : 1200);
 }
 
 int pool_resident(HwNode *n)

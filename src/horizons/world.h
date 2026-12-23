@@ -52,5 +52,7 @@ int hw_try_lock(void);
 void hw_lock(void);
 void hw_unlock(void);
 HwNode *hw_nodes(int level);
+enum { HW_BUCKETS = 1 << 14 };
+HwNode *hw_bucket(int i); // every node is in one of them, linked by hashNext
 HwNode *hw_find(int level, int x, int y, int z);
 int hw_released(HwRange *out, int capacity); // pool ranges of nodes that are gone

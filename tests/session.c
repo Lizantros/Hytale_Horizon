@@ -1,7 +1,7 @@
 // A long journey, to see what the game's thread pays for distant terrain as more and more of it is
 // known. There is no graphics card in this: the time is that of the processor alone.
 // Usage: session <new folder> <detail in percent> <height of the window> <seconds> <how rough the ground is>
-//        <threads that keep the processor busy, for each core> <MB/s of the disk, 0: as it is>
+//        <threads that keep the processor busy, for each core> <MB/s of the disk, 0: as it is> <blocks per second>
 // With OLD it is built from the sources of v0.1.0-test.2, to compare.
 #include <assert.h>
 #include <pthread.h>
@@ -126,9 +126,9 @@ static int chunk(struct Batch *b, int which, int cx, int cy, int cz)
     return quads * 6;
 }
 
-static void journey(double at, float eye[3])
+static void journey(double way, float eye[3])
 {
-    double r = 120 * sqrt(at), angle = 1.98 * sqrt(at); // outwards, and never far from what is known
+    double r = sqrt(way * 300 / 3.14159), angle = r * 2 * 3.14159 / 300; // a spiral, 300 blocks between its turns
     eye[0] = (float)(8192 + r * cos(angle));
     eye[1] = 100 + rough * 80;
     eye[2] = (float)(8192 + r * sin(angle));
@@ -138,7 +138,7 @@ int main(int argc, char **argv)
 {
     static uint8_t green[32 * 32 * 4];
     HvAtlas atlas;
-    if (argc != 8)
+    if (argc != 9)
         return 2;
     int detail = atoi(argv[2]), window = atoi(argv[3]), length = atoi(argv[4]);
     rough = (float)atof(argv[5]);
@@ -181,7 +181,7 @@ int main(int argc, char **argv)
     long long sent = 0;
     for (double now = start; now - start < length; now = seconds()) {
         float eye[3];
-        journey(now - start, eye);
+        journey((now - start) * atof(argv[8]), eye);
         memcpy(scene + 132, eye, sizeof eye);
         int ex = (int)eye[0] >> 5, ez = (int)eye[2] >> 5;
         native_begin();

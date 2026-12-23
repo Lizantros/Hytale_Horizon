@@ -15,7 +15,7 @@
 #include <sys/syscall.h>
 #endif
 
-enum { BUCKETS = 1 << 14, REGION = 8, MAGIC = 0x56485541, VERSION = 5, SAVE_SECONDS = 60 };
+enum { REGION = 8, MAGIC = 0x56485541, VERSION = 5, SAVE_SECONDS = 60 };
 
 enum { GUESS_BLOCKS = 32 };
 
@@ -46,7 +46,7 @@ static struct {
     int running, quit, discard, busy;
     char path[4200];
     void (*log)(const char *, ...);
-    HwNode *bucket[BUCKETS], *list[HW_LEVELS];
+    HwNode *bucket[HW_BUCKETS], *list[HW_LEVELS];
     HwJob *jobs;
     int jobCount, jobCapacity;
     HwRange *released;
@@ -110,7 +110,7 @@ static int grow(void *array, int count, int *capacity, size_t size)
 
 static unsigned hash(int level, int x, int y, int z)
 {
-    return ((unsigned)x * 73856093u ^ (unsigned)y * 19349663u ^ (unsigned)z * 83492791u ^ (unsigned)level * 2654435761u) % BUCKETS;
+    return ((unsigned)x * 73856093u ^ (unsigned)y * 19349663u ^ (unsigned)z * 83492791u ^ (unsigned)level * 2654435761u) % HW_BUCKETS;
 }
 
 static HwNode *find(int level, int x, int y, int z)
@@ -768,7 +768,8 @@ static void *work(void *unused)
         if (quit)
             rebuild_some(1 << 30);
         else if (!waiting || now - lastRebuild > 2) {
-            more |= rebuild_some(8);
+            // More than the meshes ask for, or the coarse levels, the files and the memory never get their turn.
+            more |= rebuild_some(waiting ? 64 : 8);
             if (!rebuilds())
                 lastRebuild = now;
         }
@@ -800,6 +801,7 @@ void hw_lock(void) { pthread_mutex_lock(&hw.lock); }
 int hw_try_lock(void) { return pthread_mutex_trylock(&hw.lock) == 0; }
 void hw_unlock(void) { pthread_mutex_unlock(&hw.lock); }
 HwNode *hw_nodes(int level) { return hw.list[level]; }
+HwNode *hw_bucket(int i) { return hw.bucket[i]; }
 HwNode *hw_find(int level, int x, int y, int z) { return find(level, x, y, z); }
 
 int hw_released(HwRange *out, int capacity)
