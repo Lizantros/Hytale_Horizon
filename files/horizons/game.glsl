@@ -1,7 +1,8 @@
 // Hytale Horizon adds this to a few of the game's own shaders. See src/hook/shaders.c.
 uniform sampler2D uHookHorizon;
 uniform int uHookHorizonValid;
-uniform float uHookHorizonReach[32];
+uniform samplerBuffer uHookHorizonFog; // see horizonKnown
+uniform vec2 uHookHorizonFogAt; // the farthest that is drawn, 0 for the game's fog; side of the above
 
 #ifndef HORIZON_VERTEX
 bool horizonCovers()
@@ -32,27 +33,43 @@ float horizonWater()
 #endif
 #ifdef HORIZON_FOG
 #ifdef HORIZON_HAS_FOG
-// The game's fog hides the end of its terrain. Move it to where the known terrain ends.
-float horizonScale(vec3 ray)
+// How well the land around a place is known: 1 inside, 0 where it ends. See HzFog in src/horizons/horizons.h.
+float horizonKnown(vec2 place)
 {
-    float sector = atan(ray.z, ray.x) * (32.0 / 6.28318531) + 31.5;
-    int first = int(floor(sector));
-    float end = mix(uHookHorizonReach[first & 31], uHookHorizonReach[(first + 1) & 31], fract(sector));
-    return max(end / max(FogParams.y, 1.0), 1.0);
+    int side = int(uHookHorizonFogAt.y);
+    vec2 at = place / 32.0 - 0.5, part = fract(at);
+    ivec2 low = ivec2(floor(at)) & (side - 1), high = (low + 1) & (side - 1);
+    vec2 near = vec2(texelFetch(uHookHorizonFog, low.y * side + low.x).r, texelFetch(uHookHorizonFog, low.y * side + high.x).r);
+    vec2 far = vec2(texelFetch(uHookHorizonFog, high.y * side + low.x).r, texelFetch(uHookHorizonFog, high.y * side + high.x).r);
+    vec2 both = mix(near, far, part.y);
+    return mix(both.x, both.y, part.x);
 }
+// How much of the game's fog gives way there: all of it where the land is known, and only if that goes
+// on beyond the game's own.
+float horizonOpen(vec3 ray)
+{
+    if (uHookHorizonFogAt.x <= max(FogParams.y, 1.0)) return 0.0;
+    return clamp(uHookHorizonFogAt.x / max(FogParams.y, 1.0) - 1.0, 0.0, 1.0) * horizonKnown(CameraPosition.xz + ray.xz);
+}
+// The game's fog hides the end of its terrain. It belongs to where the known land ends, whatever the
+// direction, and to the farthest that is drawn. In between stays what the game shows right before the camera.
 vec4 horizonFog(vec3 ray)
 {
-    float scale = horizonScale(ray), far = clamp(scale - 1.0, 0.0, 1.0);
-    // The end is so far away along the ground: from high above, the ground below is not at the end.
-    scale *= mix(1.0, length(ray) / max(length(ray.xz), 1.0), far);
-    // The second fog thickens all the way. Leave little of it: the first one hides the end.
-    return vec4(FogParams.xy * scale, FogParams.z * scale * (1.0 + far), FogParams.w);
+    float open = horizonOpen(ray), distance = length(ray), range = FogParams.y - FogParams.x;
+    if (open <= 0.0 || FogParams.y <= 0.0 || range <= 0.0) return FogParams;
+    // Clear is what the game takes for the way to the end of the fog: 0 for nothing but fog. Along the
+    // ground, as from high above the ground below is not at the end.
+    float clear = clamp((FogParams.y - distance) / range, 0.0, 1.0), end = uHookHorizonFogAt.x;
+    float beyond = min(FogParams.y / range, 1.0) * clamp((end - length(ray.xz)) / (0.4 * end), 0.0, 1.0);
+    clear = max(clear, beyond * open);
+    // A fog of one block that gives just that. The second fog thickens all the way: little of it is left.
+    return vec4(distance + clear - 1.0, distance + clear, FogParams.z * mix(1.0, 2.0 * end / FogParams.y, open), FogParams.w);
 }
 // The fog of the place is made for the few blocks the game shows. Near by it stays as it is, and
 // further away it stops growing.
 vec4 horizonMood(vec3 ray)
 {
-    float far = clamp(horizonScale(ray) - 1.0, 0.0, 1.0), near = max(FogParams.y, 192.0) * 0.25;
+    float far = horizonOpen(ray), near = max(FogParams.y, 192.0) * 0.25;
     float distance = max(length(ray), 0.001), beyond = max(distance - near, 0.0);
     float seen = min(distance, near) + beyond / (1.0 + beyond * far / near);
     return vec4(FogMoodParamsA.x, FogMoodParamsA.y * seen / distance, FogMoodParamsA.zw);

@@ -6,6 +6,7 @@
 #include "horizons/compare.h"
 #include "horizons/native.h"
 #include "horizons/pool.h"
+#include "horizons/reach.h"
 #include "horizons/recorder.h"
 #include "horizons/renderer.h"
 #include "horizons/view.h"
@@ -143,16 +144,12 @@ void hz_water(const float tint[3]) { memcpy(renderer.waterTint, tint, sizeof ren
 static void note_health(double spent)
 {
     HzHealth *h = &hz.health;
-    const float *reach = hz_reach();
     h->pictures++;
     h->spent += spent;
     h->spentMost = fmax(h->spentMost, spent);
     h->kept += view.kept > 0;
     h->keptMost = view.kept > h->keptMost ? view.kept : h->keptMost;
-    for (int i = 0; i < HZ_SECTORS; i++) {
-        h->reachLeast = h->reachLeast ? fminf(h->reachLeast, reach[i]) : reach[i];
-        h->reachMost = fmaxf(h->reachMost, reach[i]);
-    }
+    h->known = reach_known();
 }
 
 unsigned hz_render(int frame, const float *scene, int depthUnit, int nearRadius, int farRadius)

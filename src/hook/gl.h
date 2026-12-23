@@ -26,7 +26,7 @@
     X(GetUniformLocation, PFNGLGETUNIFORMLOCATIONPROC) X(GetUniformfv, PFNGLGETUNIFORMFVPROC)                       \
     X(GetString, PFNGLGETSTRINGPROC) X(IsEnabled, PFNGLISENABLEDPROC)                                               \
     X(LinkProgram, PFNGLLINKPROGRAMPROC) X(MapBufferRange, PFNGLMAPBUFFERRANGEPROC)                                \
-    X(PixelStorei, PFNGLPIXELSTOREIPROC) X(ProgramUniform1fv, PFNGLPROGRAMUNIFORM1FVPROC)                          \
+    X(PixelStorei, PFNGLPIXELSTOREIPROC) X(ProgramUniform2f, PFNGLPROGRAMUNIFORM2FPROC)                            \
     X(ProgramUniform1i, PFNGLPROGRAMUNIFORM1IPROC) \
     X(ProgramUniform1f, PFNGLPROGRAMUNIFORM1FPROC)                                                                 \
     X(ProgramUniformMatrix4fv, PFNGLPROGRAMUNIFORMMATRIX4FVPROC) X(ShaderSource, PFNGLSHADERSOURCEPROC)            \

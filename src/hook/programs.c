@@ -129,12 +129,14 @@ static void APIENTRY my_glLinkProgram(GLuint id)
             found.depth = found.kind == SHADER_LIGHTING ? r_glGetUniformLocation(id, "uDepthTexture") : -1;
             found.horizon = r_glGetUniformLocation(id, "uHookHorizon");
             found.valid = r_glGetUniformLocation(id, "uHookHorizonValid");
-            found.reach = r_glGetUniformLocation(id, "uHookHorizonReach");
+            found.fog = r_glGetUniformLocation(id, "uHookHorizonFog");
+            found.fogAt = r_glGetUniformLocation(id, "uHookHorizonFogAt");
             found.tint = found.mesh == HV_MESH_FLUIDS ? r_glGetUniformLocation(id, "uWaterTintColor") : -1;
             GLuint block = r_glGetUniformBlockIndex(id, "uboSceneDataBlock");
             if (block != GL_INVALID_INDEX) found.block = (int)block;
             // Never the unit of another kind of texture, not even while there is no terrain.
             if (found.horizon >= 0) r_glProgramUniform1i(id, found.horizon, HORIZON_UNIT);
+            if (found.fog >= 0) r_glProgramUniform1i(id, found.fog, FOG_UNIT);
             int used = current && current == programs[id];
             *program = found;
             programs[id] = program;

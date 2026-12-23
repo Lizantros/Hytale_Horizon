@@ -3,12 +3,12 @@
 #pragma once
 #include "hook/gl.h"
 
-enum { HORIZON_UNIT = 32 }; // texture unit of distant terrain; the game uses fewer
+enum { HORIZON_UNIT = 32, FOG_UNIT = 41 }; // texture units of distant terrain; the game and gl41.c use others
 
 typedef struct {
     int kind, mesh; // SHADER_*, HV_MESH_* or -1
-    int model, texture, depth, horizon, valid, reach, tint; // uniform locations
-    int textureUnit, depthUnit, reachFrame, reachSet, block;
+    int model, texture, depth, horizon, valid, fog, fogAt, tint; // uniform locations
+    int textureUnit, depthUnit, fogFrame, block;
     float matrix[16];
     int moved; // matrix holds something
 } Program;
