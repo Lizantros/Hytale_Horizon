@@ -43,30 +43,35 @@ static void widen(uint32_t to[WINDOW][WORDS], uint32_t from[WINDOW][WORDS])
             to[z][i] = row[z][i] | (z ? row[z - 1][i] : 0) | (z < WINDOW - 1 ? row[z + 1][i] : 0);
 }
 
-// Land is open from two and a half chunks before its end. Gaps of one or two chunks are no end.
-static void measure(void)
+// Takes away the chunks at the edge.
+static void narrow(uint32_t to[WINDOW][WORDS], uint32_t from[WINDOW][WORDS])
 {
-    static uint32_t open[WINDOW][WORDS], wide[WINDOW][WORDS];
-    widen(wide, reach.known);
+    static uint32_t other[WINDOW][WORDS];
     for (int z = 0; z < WINDOW; z++)
         for (int i = 0; i < WORDS; i++)
-            wide[z][i] = ~wide[z][i];
-    widen(open, wide);
-    static float far[WINDOW + 2][WINDOW + 2]; // chunks to the next unknown one, with a margin of those
+            other[z][i] = ~from[z][i];
+    widen(to, other);
     for (int z = 0; z < WINDOW; z++)
-        for (int x = 0; x < WINDOW; x++)
-            far[z + 1][x + 1] = open[z][x >> 5] >> (x & 31) & 1 ? 0 : 9;
-    for (int back = 0; back < 2; back++)
-        for (int i = 0; i < CELLS; i++) {
-            int at = back ? CELLS - 1 - i : i, s = back ? 1 : -1;
-            float *f = &far[at / WINDOW + 1][at % WINDOW + 1], *row = f + s * (WINDOW + 2);
-            float straight = fminf(f[s], row[0]) + 1, across = fminf(row[-1], row[1]) + 1.414f;
-            *f = fminf(*f, fminf(straight, across));
+        for (int i = 0; i < WORDS; i++)
+            to[z][i] = ~to[z][i];
+}
+
+// The fog comes in over the last two chunks of the land. Gaps of one or two chunks are no end.
+static void measure(void)
+{
+    static uint32_t land[WINDOW][WORDS], within[WINDOW][WORDS], inside[WINDOW][WORDS];
+    static const uint8_t open[4] = {0, 64, 191, 255}; // for how many of the three a chunk is in
+    widen(inside, reach.known);
+    narrow(land, inside);
+    narrow(within, land);
+    narrow(inside, within);
+    for (int z = 0; z < WINDOW; z++) {
+        uint8_t *row = reach.target + ((z + reach.z) & (WINDOW - 1)) * WINDOW;
+        for (int x = 0; x < WINDOW; x++) {
+            int i = x >> 5, bit = x & 31;
+            row[(x + reach.x) & (WINDOW - 1)] = open[(land[z][i] >> bit & 1) + (within[z][i] >> bit & 1) + (inside[z][i] >> bit & 1)];
         }
-    for (int z = 0; z < WINDOW; z++)
-        for (int x = 0; x < WINDOW; x++)
-            reach.target[((z + reach.z) & (WINDOW - 1)) * WINDOW + ((x + reach.x) & (WINDOW - 1))] =
-                (uint8_t)(fminf(fmaxf((far[z + 1][x + 1] - 0.5f) / 2, 0), 1) * 255);
+    }
 }
 
 // By time and not by frame, so that new land does not pop out of the fog.
