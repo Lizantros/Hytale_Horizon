@@ -28,7 +28,7 @@ int main(int c, char **v) {
     FILE *f = fopen(v[1], "r");
     fread(extra, 1, sizeof extra - 1, f);
     int vertex = atoi(v[2]), kind = shader_kind(text, vertex);
-    char *out = shader_patch(text, kind, extra);
+    char *out = getenv("SEAMS") ? shader_seams(text) : shader_patch(text, kind, extra);
     fprintf(stderr, "%d %d %d", kind, vertex ? shader_mesh(text) : -1, out != NULL);
     fputs(out ? out : text, stdout);
     return c != 3;
@@ -88,6 +88,22 @@ class Shaders(unittest.TestCase):
             self.assertGreater(compiled, 0, name)
             if vertex:
                 self.assertEqual(meshes, {-1, 0, 1, 2})
+
+
+    def test_block_textures_without_anisotropic_filtering(self):
+        os.environ['SEAMS'] = '1'
+        self.addCleanup(os.environ.pop, 'SEAMS')
+        for path in SHADERS.glob('*[FV]S.glsl'):
+            (_, _, patched), _ = self.patch(source(path.name), path.stem.endswith('VS'))
+            self.assertEqual(patched, int(path.stem == 'MapChunkFS'), path.stem)
+        for animated, tested, near in itertools.product((0, 1), repeat=3):
+            flags = {**COMMON, 'DEFERRED': 1, 'ALPHA_BLEND': 0, 'ANIMATED': animated, 'ALPHA_TEST': tested, 'NEAR': near}
+            text = source('MapChunkFS.glsl').replace('#version 410 core', '#version 410 core\n' + ''.join(
+                f'#define {k} {v}\n' for k, v in flags.items()), 1)
+            if self.compiles(text, 0).returncode:
+                continue
+            answer = self.compiles(self.patch(text, 0)[1], 0)
+            self.assertEqual(answer.returncode, 0, (flags, answer.stdout))
 
 
 if __name__ == '__main__':
