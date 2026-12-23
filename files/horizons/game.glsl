@@ -20,7 +20,7 @@ float horizonWater()
 {
     if (uHookHorizonValid == 0) return 0.0;
     vec4 surface = texelFetch(uHookHorizon, ivec2(gl_FragCoord.xy), 0);
-    return surface.a > 0.0 && (uint(surface.g) & 65536u) != 0u ? clamp(surface.b, 0.0, 1.0) : 0.0;
+    return surface.a > 0.0 && (uint(surface.g) & 65536u) != 0u ? smoothstep(0.3, 1.0, surface.b) : 0.0;
 }
 #endif
 // Without fog, as for the blocks shown in menus, the game has no FogParams. macOS takes neither an
@@ -299,6 +299,9 @@ void horizonBlend(vec2 uv, vec3 position, float sky, inout vec4 color)
     vec3 ray;
     horizonShade(uv, other, ray);
     if (horizonInFront(ray, position)) return;
+    // Under the game's water that is the bottom, which has to be gone before the water above it goes
+    // (see horizonWater): in between one would look through both.
+    if ((uint(texelFetch(uHookHorizon, ivec2(gl_FragCoord.xy), 0).g) & 65536u) != 0u) share = smoothstep(0.0, 0.3, share);
     color.rgb = mix(color.rgb, other.rgb, share);
 }
 #endif

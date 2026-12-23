@@ -30,7 +30,7 @@ int renderer_setup(void)
     if (!renderer.terrain || !renderer.cover)
         return 0;
     gl.CreateBuffers(BUFFERS, hz.buffer);
-    const int mask = MASK * MASK * MASK_HIGH / 8;
+    const int mask = 2 * MASK * MASK * MASK_HIGH / 8; // of the ground, then of the water
     int sizes[BUFFERS] = {POOL * (int)sizeof(HvSurfel), mask, mask, MAX_DRAWS * 16, MAX_COMMANDS * 20, COMMAND_QUADS * 12};
     static uint16_t corners[COMMAND_QUADS][6]; // two triangles out of the four corners of each surfel
     for (int i = 0; i < COMMAND_QUADS; i++)
@@ -49,7 +49,7 @@ int renderer_setup(void)
         hz.log("horizons: room for %d of %d surfels", pool, POOL);
     }
     for (int i = 0; i < BUFFERS; i++) {
-        static const uint32_t nothing[MASK * MASK * MASK_HIGH / 32];
+        static const uint32_t nothing[2 * MASK * MASK * MASK_HIGH / 32];
         const void *start = i == NONE ? (const void *)nothing : i == CORNERS ? corners : NULL;
         gl.NamedBufferStorage(hz.buffer[i], sizes[i], start, GL_DYNAMIC_STORAGE_BIT);
         GLint allocated = 0;

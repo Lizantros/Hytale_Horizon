@@ -31,6 +31,8 @@ typedef struct {
     HvMesh mesh;       // must stay valid until *pending drops
     int *pending;      // decremented when done
     int last;          // no further try: take it even where textures are missing
+    int part;          // not 0: more of the same kind for this chunk, on top of what the last job brought
+    int gone;          // the chunk has no mesh of this kind any more
 } HwJob;
 
 typedef struct {

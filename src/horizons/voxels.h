@@ -58,9 +58,10 @@ typedef struct {
 } HvMesh;
 // Returns 0 while the textures of many of its blocks are missing. With `whole` 0 it takes what there is.
 int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas, int whole);
-// The node with the part that comes from one kind of mesh replaced. Water and crystals are separate
-// meshes of the same kind: they leave each other alone.
+// The node with the part that comes from one kind of mesh replaced.
 int hv_merge(HvNode *out, const HvNode *old, const HvNode *fresh, int mesh);
+// The node with what another mesh of the same kind adds to it.
+int hv_add(HvNode *out, const HvNode *old, const HvNode *more);
 // The node with `count` guessed faces instead of those it has.
 int hv_guess(HvNode *out, const HvNode *node, const HvSurfel *guess, int count);
 // Finds the bushes among the leaves of a node of the finest level, and the objects that lie in water.
@@ -72,7 +73,7 @@ int hv_parent(HvNode *out, const HvNode *const part[8], int finest);
 // Height of water in a voxel, in 1/255, from that of the voxel of the finer level at y.
 int hv_water_top(int y, int top);
 // Changes a node out of a file of an earlier version to what is described above.
-void hv_modernize(HvNode *node, int version);
+void hv_modernize(HvNode *node, int version, int finest);
 // Lets one more lamp shine on it: red, green and blue from 0 to 1. Of each color the brightest counts, as in the game.
 void hv_light(HvSurfel *s, const float light[3]);
 void hv_free(HvNode *node);
@@ -88,6 +89,14 @@ static inline int hv_guessed(const HvSurfel *s) { return (s->place >> 15 & 7) < 
 #define HV_FALL (5u << 22)
 static inline int hv_falls(const HvSurfel *s, int finest) { return (s->place >> 15 & 7) < HV_LEAF && (finest ? s->place >> 22 == HV_FALL >> 22 : s->place >> 22 & 1); }
 static inline int hv_lowered(const HvSurfel *s) { return s->place >> 23 & 255; } // faces
+// At the finest level, a face from a model is one flat piece, with the shape of what is there. In place of how
+// far it is lowered stands HV_PATCH and more: which quarters it covers along x (z for the sides along x), 10 times
+// which along y (z for those that look up or down), of the ten ways to do so (see `span` in voxels.c and voxel.vert).
+// In place of its detail stands how deep it lies below that face of the block, in quarters, at three of its corners:
+// the first, 5 times the one along x, and 25 times the one along y.
+enum { HV_PATCH = 3 };
+// How far the surface of any face lies below the top of its voxel, in 1/255.
+int hv_sunk(const HvSurfel *s, int finest);
 static inline int hv_x(const HvSurfel *s) { return s->place & 31; }
 static inline int hv_y(const HvSurfel *s) { return s->place >> 5 & 31; }
 static inline int hv_z(const HvSurfel *s) { return s->place >> 10 & 31; }

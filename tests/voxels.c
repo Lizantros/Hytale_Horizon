@@ -1,5 +1,6 @@
 // What must not get lost or go wrong between a mesh and the coarsest level.
 #include "../src/horizons/crowns.h"
+#include "../src/horizons/falls.h"
 #include "../src/horizons/glow.h"
 #include "../src/horizons/lakes.h"
 #include "../src/horizons/gaps.h"
@@ -100,6 +101,62 @@ static void dig(int k, int water)
             basin[k][count++] = (HvSurfel){(uint32_t)((i & 31) | 10 << 5 | (i >> 5) << 10 | HV_WATER << 15 | 15 << 18) | 19u << 22, 0xe0ffff00u};
     basins[k].count[HV_WATER] = count - basins[k].count[HV_YP];
     basins[k].total = count;
+}
+
+// The same as in voxels.c and voxel.vert.
+static const int span[10][2] = {{0, 1}, {0, 2}, {0, 3}, {0, 4}, {1, 2}, {1, 3}, {1, 4}, {2, 3}, {2, 4}, {3, 4}};
+
+// A cliff up to 40 in the first chunks and ground at 8 beside it, with lava over its edge at (31..32, z 4..5),
+// and a pool in the ground.
+static HvNode cliff_[2][2];
+static int fallen_, wrong_;
+static const HvNode *cliff_node(int x, int y, int z) { return z || x < 0 || x > 1 || y < 0 || y > 1 || !cliff_[x][y].total ? NULL : &cliff_[x][y]; }
+static void cliff_put(int x, int y, int z, const HvSurfel *sides, int count)
+{
+    assert(!z);
+    for (int i = 0; i < count; i++) {
+        const HvSurfel *s = &sides[i];
+        int height = y * 32 + hv_y(s);
+        fallen_++;
+        // It flows over the first column of the low land, in front of the cliff.
+        wrong_ += !hv_falls(s, 1) || !hv_shines(s) || x != 1 || hv_x(s) != 0 || (hv_z(s) | 1) != 5 || height < 9 || height > 40 || (hv_kind(s) == HV_XN && height < 40);
+    }
+}
+static void drop_water(void)
+{
+    static HvSurfel list[2][2][8192];
+    int total[2][2] = {{0}};
+#define PUT(X, Y, Z, KIND, CODE, COLOR) \
+    (list[(X) >> 5][(Y) >> 5][total[(X) >> 5][(Y) >> 5]++] = (HvSurfel){(uint32_t)(((X) & 31) | ((Y) & 31) << 5 | (Z) << 10 | (KIND) << 15) | 15u << 18 | (uint32_t)(CODE) << 22, COLOR})
+    for (int z = 0; z < 32; z++) {
+        for (int x = 0; x < 32; x++) {
+            PUT(x, 39, z, HV_YP, 0, 0x55808080u);
+            if (x == 10 && z == 10) // a pool, with the walls of its shore below the surface
+                continue;
+            PUT(32 + x, 8, z, HV_YP, 0, 0x55808080u);
+        }
+        for (int y = 9; y < 40; y++)
+            PUT(31, y, z, HV_XP, 0, 0x55808080u);
+    }
+    PUT(42, 7, 10, HV_YP, 0, 0x55808080u);
+    PUT(41, 8, 10, HV_XP, 0, 0x55808080u), PUT(43, 8, 10, HV_XN, 0, 0x55808080u);
+    PUT(42, 8, 9, HV_ZP, 0, 0x55808080u), PUT(42, 8, 11, HV_ZN, 0, 0x55808080u);
+    for (int x = 0; x < 2; x++)
+        for (int y = 0; y < 2; y++)
+            for (int k = HV_XN; k < HV_WATER; k++)
+                for (int i = 0; i < total[x][y]; i++)
+                    cliff_[x][y].count[k] += hv_kind(&list[x][y][i]) == k;
+#define LAVA 0xff070707u | 0x00608080u | HV_LIT
+    PUT(42, 8, 10, HV_WATER, HV_LAVA, LAVA), cliff_[1][0].count[HV_WATER]++;
+    for (int z = 4; z < 6; z++)
+        PUT(32, 40, z, HV_WATER, HV_LAVA, LAVA), cliff_[1][1].count[HV_WATER]++;
+    for (int x = 0; x < 2; x++)
+        for (int y = 0; y < 2; y++)
+            cliff_[x][y].surfels = list[x][y], cliff_[x][y].total = total[x][y];
+    hs_fill(0, 0, 2, cliff_node, cliff_put);
+    printf("%d sides for falls without any, %d of them wrong\n", fallen_, wrong_);
+    // 32 high, 2 wide: the front, both ends, and the row above the edge of the cliff toward it.
+    assert(fallen_ == 32 * 4 + 2 && !wrong_);
 }
 
 int main(void)
@@ -254,7 +311,7 @@ int main(void)
     HvSurfel past[4] = {{HV_YP << 15, 0x55ffffffu}, {HV_YP << 15 | 1u << 31, (7u | 4 << 3 | 1 << 6) << 24 | 0x806040u},
                         {HV_WATER << 15 | (uint32_t)HV_LAVA << 22, 0xe02069f9u}, {HV_WATER << 15 | 18u << 22, 0xe0ff0000u}};
     HvNode file = {.surfels = past, .total = 4};
-    hv_modernize(&file, 6);
+    hv_modernize(&file, 6, 1);
     assert(!hv_lit(&past[0]) && past[0].color == 0x55feffffu);
     assert(hv_lit(&past[1]) && !hv_shines(&past[1]) && !(past[1].place >> 31) && past[1].color == (0x55000000u | 0x806040u | 7 | 4 << 8 | 1 << 17 | HV_LIT));
     assert(hv_shines(&past[2]) && past[2].color >> 24 == 0xe0 && !hv_lit(&past[3]) && past[3].color >> 24 == 0xe0);
@@ -270,7 +327,7 @@ int main(void)
     const uint32_t blue = 0x55808080u | HV_LIT | 1u << 17; // a trace alone, beside a lamp, and with some of the others
     HvSurfel tinted[3] = {{HV_YP << 15, blue}, {HV_YP << 15, blue | 5}, {HV_YP << 15, blue | 1 | 1 << 8}};
     file = (HvNode){.surfels = tinted, .total = 3};
-    hv_modernize(&file, 7);
+    hv_modernize(&file, 7, 1);
     assert(!hv_lit(&tinted[0]) && tinted[1].color == (blue | 5) && hv_lit(&tinted[2]) && !(tinted[2].color >> 17 & 3));
     hv_free(&node);
 
@@ -334,12 +391,14 @@ int main(void)
         assert(up.surfels[i].place >> 22 == 19 && (up.surfels[i].color & 0xffffff) == 0xff0000);
     hv_free(&up);
 
-    // Crystals in a mesh of their own leave the water of the chunk alone, and the other way around.
+    // Crystals in a mesh of their own come on top of the water of the chunk. What is there twice is kept once.
     HvSurfel gem = {3u | HV_WATER << 15 | 30u << 22, 0xff00ffffu};
     HvNode gems = {.surfels = &gem, .total = 1}, both, again;
     gems.count[HV_WATER] = 1;
-    assert(hv_merge(&both, &node, &gems, HV_MESH_FLUIDS) && both.count[HV_WATER] == 5);
-    assert(hv_merge(&again, &both, &node, HV_MESH_FLUIDS) && again.count[HV_WATER] == 5);
+    assert(hv_add(&both, &node, &gems) && both.count[HV_WATER] == 5);
+    assert(hv_add(&again, &both, &gems) && again.count[HV_WATER] == 5);
+    hv_free(&again);
+    assert(hv_merge(&again, &both, &node, HV_MESH_FLUIDS) && again.count[HV_WATER] == 4);
     hv_free(&both);
     hv_free(&again);
 
@@ -368,7 +427,7 @@ int main(void)
     assert(!guesses && !sides);
 
     // Lava that falls down a cliff has sides, at every level where it is not too narrow, and keeps its color
-    // in front of the rock. What comes later for the models or the crystals of the chunk leaves it alone.
+    // in front of the rock. What comes later for the models of the chunk leaves it alone.
     vertices = count = 0;
     for (int i = 0; i < 48; i++) cube(10, 4 + i / 4, 8 + i % 4);
     int rock = vertices, rocks = count;
@@ -382,7 +441,7 @@ int main(void)
     for (int i = 0; i < node.total; i++) fall += hv_falls(&node.surfels[i], 1) && hv_shines(&node.surfels[i]);
     assert(fall == 24 * 4 && node.count[HV_WATER] == 24);
     assert(hv_merge(&both, &node, &nothing, HV_MESH_MODELS) && both.total == node.total);
-    assert(hv_merge(&again, &both, &gems, HV_MESH_FLUIDS) && again.total == node.total + 1);
+    assert(hv_add(&again, &both, &gems) && again.total == node.total + 1);
     cliff[HV_MESH_BLOCKS] = (HvMesh){0};
     assert(hv_chunk(&lava, cliff, &atlas, 1));
     hv_free(&again);
@@ -417,6 +476,62 @@ int main(void)
         node = up;
     }
     hv_free(&node);
+
+    // The sides of falls do not get lost when other parts of the chunk come again.
+    vertices = count = 0;
+    cube(4, 9, 4);
+    for (int i = 0; i < vertices; i++) vertex[i].tint = 0x00ff00 | 21u << 24;
+    HvMesh pour_[HV_MESHES] = {[HV_MESH_FLUIDS] = {vertex, indices, vertices, count}};
+    assert(hv_chunk(&node, pour_, &atlas, 1) && node.total == 5);
+    hv_bushes(&node);
+    assert(hv_merge(&up, &node, &(HvNode){0}, HV_MESH_MODELS) && up.total == 5);
+    hv_free(&node), hv_free(&up);
+
+    // Land from when only their tops were kept gets them back: a fall from a cliff that ends on the ground,
+    // and none where a lake meets its shore.
+    drop_water();
+
+    // Blocks of any shape keep it: a slab, a ramp, a post, a panel of a fence, a cloth seen from behind.
+    static const struct {
+        float low[3], high[3];
+        int face, across[2], up[2], depth[3], both; // in quarters
+    } shapes[] = {{{0, 0, 0}, {1, 0.5f, 1}, HV_YP, {0, 4}, {0, 4}, {2, 2, 2}, 0},
+                  {{0, 0, 0}, {1, 0.5f, 1}, HV_XN, {0, 4}, {0, 2}, {0, 0, 0}, 0},
+                  {{0.375f, 0, 0.375f}, {0.625f, 1, 0.625f}, HV_ZP, {1, 3}, {0, 4}, {1, 1, 1}, 0},
+                  {{0, 0.25f, 0.5f}, {1, 0.75f, 0.5f}, HV_ZP, {0, 4}, {1, 3}, {2, 2, 2}, 0},
+                  {{0, 0, 0.75f}, {1, 1, 0.75f}, HV_ZN, {0, 4}, {0, 4}, {3, 3, 3}, 1}};
+    for (int i = 0; i < 5; i++) {
+        vertices = count = 0;
+        cube(7, 7, 7);
+        for (int k = 0; k < vertices; k++) {
+            for (int c = 0; c < 3; c++)
+                vertex[k].position[c] = (int16_t)((7 + (vertex[k].position[c] == 7 * 512 ? shapes[i].low[c] : shapes[i].high[c])) * 512);
+            vertex[k].block = (int16_t)(7 | 7 << 5 | 7 << 10 | (shapes[i].both ? 0x8000 : 0));
+            vertex[k].tint |= 16u << 24;
+        }
+        int from = 0; // of a cloth only the side toward +z is there
+        for (int q = 0; shapes[i].both && q < 6; q++)
+            if ((vertex[indices[q * 6]].normal >> 16 & 255) > 200)
+                from = q * 6;
+        HvMesh block[HV_MESHES] = {[HV_MESH_MODELS] = {vertex, indices + from, vertices, shapes[i].both ? 6 : count}};
+        assert(hv_chunk(&node, block, &atlas, 1));
+        int found = 0;
+        for (int k = 0; k < node.total; k++) {
+            const HvSurfel *u = &node.surfels[k];
+            if (hv_kind(u) != shapes[i].face)
+                continue;
+            int code = (int)(u->place >> 23) - HV_PATCH, plane = (int)(u->color >> 24);
+            printf("shape %d: %d-%d by %d-%d, %d %d %d deep\n", i, span[code % 10][0], span[code % 10][1], span[code / 10][0], span[code / 10][1], plane % 5, plane / 5 % 5, plane / 25);
+            assert(span[code % 10][0] == shapes[i].across[0] && span[code % 10][1] == shapes[i].across[1] && span[code / 10][0] == shapes[i].up[0] && span[code / 10][1] == shapes[i].up[1]);
+            assert(plane == shapes[i].depth[0] + 5 * shapes[i].depth[1] + 25 * shapes[i].depth[2]);
+            found++;
+        }
+        assert(found == 1);
+        if (!i) // the ground keeps its height at the next level
+            for (int k = 0; k < node.total; k++)
+                assert(hv_kind(&node.surfels[k]) != HV_YP || hv_sunk(&node.surfels[k], 1) == 127);
+        hv_free(&node);
+    }
 
     // One large piece of cloth lies in all the blocks it covers, not in the one it hangs from.
     vertices = count = 0;

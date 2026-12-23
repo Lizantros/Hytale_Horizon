@@ -16,7 +16,7 @@ flat out uint info;   // kind, 1 for lava, sky light, detail (0 for plants on th
 flat out uint seed;
 layout(location=6) uniform float fade; // from this part of the way to its end the game's terrain turns into this one
 layout(location=7) uniform vec3 tint; // of water, from the weather
-flat out vec3 normal; // leaves
+flat out vec3 normal;
 flat out float share; // of this terrain, where the game has its own
 out vec2 uv;
 out float viewDepth;
@@ -29,6 +29,8 @@ float edgeTowards(vec2 way) {
     int first = int(floor(sector));
     return mix(edge[first&31],edge[(first+1)&31],fract(sector));
 }
+// The quarters of a block that a piece of a model covers, see HV_PATCH.
+const ivec2 span[10] = ivec2[10](ivec2(0,1),ivec2(0,2),ivec2(0,3),ivec2(0,4),ivec2(1,2),ivec2(1,3),ivec2(1,4),ivec2(2,3),ivec2(2,4),ivec2(3,4));
 void main() {
     uvec2 s = surfels[gl_VertexID>>2];
     ivec3 voxel = ivec3(s.x&31u,(s.x>>5)&31u,(s.x>>10)&31u);
@@ -52,8 +54,9 @@ void main() {
     // Chunks that Hytale draws in this frame, 64x64 around the camera and 32 high.
     ivec3 chunk = block>>5;
     ivec2 from = abs(chunk.xz-ivec2(floor(eye.xz/32.0)));
-    bool hidden = max(from.x,from.y) < 32 && chunk.y >= 0 && chunk.y < 32
-        && (native[((chunk.z+wrap.y)&63)*64+((chunk.x+wrap.x)&63)] & (1u<<chunk.y)) != 0u;
+    bool close = max(from.x,from.y) < 32 && chunk.y >= 0 && chunk.y < 32;
+    int place = ((chunk.z+wrap.y)&63)*64+((chunk.x+wrap.x)&63);
+    bool hidden = close && (native[place] & (1u<<chunk.y)) != 0u;
     share = 1.0;
     vec2 way = p.xz+scale*0.5;
     // Most surfels are far from there, and need not know.
@@ -66,6 +69,8 @@ void main() {
     if (hidden || water) {
         share = smoothstep(min(end*fade,end-48.0),end-24.0,length(way));
         hidden = water ? p.y+top > 0.0 : share <= 0.0;
+        // Toward the end the game may have the ground of a chunk and not its water yet.
+        if (water && length(way) > end*0.5 && close && (native[4096+place] & (1u<<chunk.y)) == 0u) share = 1.0;
         info |= 1u<<17;
     }
     if (kind == 6u && s.x>>22 == 1023u) {
@@ -98,9 +103,34 @@ void main() {
         vec3 side = normalize(vec3(-ahead.z,0.0,ahead.x)+vec3(1e-5,0,0)), up = cross(side,ahead);
         vec2 at = (uv*2.0-1.0)*0.8*scale*sqrt(max(float(s.y>>24)/255.0,0.3));
         p += side*at.x + up*at.y;
+    } else if (kind < 6u && size == 1 && (s.x&(1u<<22)) != 0u && s.x>>23 >= 3u) {
+        int code = int(s.x>>23)-3, plane = int(s.y>>24);
+        ivec2 across = span[code%10], up = span[(code/10)%10];
+        uint axis = kind>>1;
+        float outward = (kind&1u) == 1u ? 1.0 : -1.0;
+        vec3 depth = vec3(plane%5,(plane/5)%5,plane/25)*0.25; // at the corner, and at the next along u and v
+        vec3 along = vec3(0), above = vec3(0), first = vec3(0);
+        int u = axis == 0u ? 2 : 0, v = axis == 1u ? 2 : 1;
+        first[u] = float(across.x)*0.25;
+        first[v] = float(up.x)*0.25;
+        first[axis] = outward > 0.0 ? 1.0-depth.x : depth.x;
+        along[u] = float(across.y-across.x)*0.25;
+        above[v] = float(up.y-up.x)*0.25;
+        along[axis] = (depth.x-depth.y)*outward;
+        above[axis] = (depth.x-depth.z)*outward;
+        normal = normalize(cross(along,above));
+        if (normal[axis]*outward < 0.0) normal = -normal;
+        p += first;
+        hidden = hidden || dot(normal,p) > 0.0;
+        // As below, for those that make a roof together.
+        vec2 at = uv+(uv-0.5)*0.0004*length(p);
+        p += along*at.x+above*at.y;
+        info = (info&~(255u<<8)) | 85u<<8;
     } else {
         uint face = kind == 7u ? 3u : kind;
         uint axis = face>>1;
+        normal = vec3(0);
+        normal[axis] = (face&1u) == 1u ? 1.0 : -1.0;
         // Faces overlap by a fraction of a pixel, or pinholes show between them.
         vec2 at = uv+(uv-0.5)*0.0004*length(p)/scale;
         // Not upwards: the side of a node would show as dots in the flat ground above it.

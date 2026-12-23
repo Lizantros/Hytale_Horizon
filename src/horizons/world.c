@@ -2,6 +2,7 @@
 #include "core/clock.h"
 #include "core/log.h"
 #include "horizons/crowns.h"
+#include "horizons/falls.h"
 #include "horizons/gaps.h"
 #include "horizons/glow.h"
 #include "horizons/lakes.h"
@@ -60,7 +61,7 @@ static struct {
     void (*log)(const char *, ...);
     HwNode *bucket[HW_BUCKETS], *list[HW_LEVELS];
     HwJob *jobs;
-    int jobCount, jobCapacity;
+    int jobAt, jobCount, jobCapacity; // those from jobAt on are waiting
     HwRange *released;
     int releasedCount, releasedCapacity;
     HvAtlas atlas, nextAtlas;
@@ -280,7 +281,7 @@ static FILE *open_block(const char *path, uint32_t *count, int *version)
     return NULL;
 }
 
-static int read_node(FILE *f, int version, int blockX, int blockZ, Record *r, HvNode *data)
+static int read_node(FILE *f, int version, int finest, int blockX, int blockZ, Record *r, HvNode *data)
 {
     memset(data, 0, sizeof *data);
     if (fread(r, sizeof *r, 1, f) != 1 || r->x >> 3 != blockX || r->z >> 3 != blockZ)
@@ -293,7 +294,7 @@ static int read_node(FILE *f, int version, int blockX, int blockZ, Record *r, Hv
     data->surfels = malloc((size_t)data->total * sizeof *data->surfels + 1);
     if (data->surfels && fread(data->surfels, sizeof *data->surfels, (size_t)data->total, f) == (size_t)data->total) {
         if (version < VERSION)
-            hv_modernize(data, version);
+            hv_modernize(data, version, finest);
         return 1;
     }
     hv_free(data);
@@ -346,7 +347,7 @@ static void read_block(Block *b)
     Record r;
     HvNode data;
     uint32_t i = 0;
-    for (; f && i < count && read_node(f, version, b->x, b->z, &r, &data); i++) {
+    for (; f && i < count && read_node(f, version, !b->level, b->x, b->z, &r, &data); i++) {
         pthread_mutex_lock(&hw.lock);
         HwNode *n = find(b->level, r.x, r.y, r.z) ? NULL : insert(b->level, r.x, r.y, r.z);
         if (n) {
@@ -436,7 +437,7 @@ static const HvNode *guess_node(int candidate, int x, int y, int z)
         Record r;
         HvNode data;
         int capacity = 0;
-        for (uint32_t i = 0; f && i < count && read_node(f, version, g->x, g->z, &r, &data); i++) {
+        for (uint32_t i = 0; f && i < count && read_node(f, version, 1, g->x, g->z, &r, &data); i++) {
             if (!grow(&g->node, g->count, &capacity, sizeof *g->node)) {
                 hv_free(&data);
                 break;
@@ -585,13 +586,10 @@ static void take(HwJob *job)
         pthread_mutex_unlock(&hw.lock);
         return;
     }
-    if (job->last && !fresh.total && n && n->data.total) // nothing to see: keep what is known
+    if (job->last && !job->gone && !fresh.total && n && n->data.total) // nothing to see: keep what is known
         return;
     if (hw.candidates && job->kind == HV_MESH_BLOCKS && !n)
         compare(job, &fresh);
-    // Of several transparent meshes only one is the water.
-    if (job->kind == HV_MESH_FLUIDS && !fresh.total)
-        return;
     if (!n) {
         if (!fresh.total)
             return;
@@ -599,7 +597,8 @@ static void take(HwJob *job)
         n = insert(0, job->x, job->y, job->z);
         pthread_mutex_unlock(&hw.lock);
     }
-    ok = n && hv_merge(&merged, &n->data, &fresh, job->kind);
+    // A chunk has several transparent meshes at times, and they come one after the other.
+    ok = n && (job->part ? hv_add(&merged, &n->data, &fresh) : hv_merge(&merged, &n->data, &fresh, job->kind));
     hv_free(&fresh);
     if (!ok)
         return;
@@ -921,6 +920,14 @@ static void fill_lakes(int x, int z, int side)
     hl_fill(x, z, side, finest, put_water);
 }
 
+static void put_falls(int x, int y, int z, const HvSurfel *sides, int count)
+{
+    HwNode *n = find(0, x, y, z);
+    HvNode merged, more = {.surfels = (HvSurfel *)sides, .total = count};
+    if (n && hv_add(&merged, &n->data, &more))
+        store(n, merged, n->childMask);
+}
+
 // ---- Ground for gaps
 
 static void put_ground(int x, int y, int z, const HvSurfel *ground, int count)
@@ -1035,6 +1042,7 @@ static void renew_one(void)
     hw.renewed = hw.outdated[best];
     hw.outdated[best] = hw.outdated[--hw.outdatedCount];
     fill_lakes(hw.renewed.x * WIDE, hw.renewed.z * WIDE, WIDE);
+    hs_fill(hw.renewed.x * WIDE, hw.renewed.z * WIDE, WIDE, finest, put_falls);
     fill_gaps(hw.renewed.x, hw.renewed.z);
     hw.unlit = WIDE * WIDE;
 }
@@ -1099,9 +1107,11 @@ static void *work(void *unused)
             hw.atlas = hw.nextAtlas;
             hw.nextAtlas = (HvAtlas){0};
         }
-        while (hw.atlas.texels && hw.jobCount && count < 8 && !quit)
-            batch[count++] = hw.jobs[--hw.jobCount];
-        int waiting = hw.jobCount, lamps = !quit && hw.lampsChanged ? hw.lampCount : -1;
+        while (hw.atlas.texels && hw.jobAt < hw.jobCount && count < 8 && !quit)
+            batch[count++] = hw.jobs[hw.jobAt++]; // the oldest first: a chunk may be there twice
+        if (hw.jobAt == hw.jobCount)
+            hw.jobAt = hw.jobCount = 0;
+        int waiting = hw.jobCount - hw.jobAt, lamps = !quit && hw.lampsChanged ? hw.lampCount : -1;
         HzLamp lamp[HW_LAMPS];
         if (lamps >= 0) {
             memcpy(lamp, hw.lamp, sizeof lamp);
@@ -1230,7 +1240,7 @@ int hw_match(void) { return __atomic_load_n(&hw.match, __ATOMIC_ACQUIRE); }
 static void clean_up(void)
 {
     pthread_mutex_lock(&hw.lock);
-    for (int i = 0; i < hw.jobCount; i++)
+    for (int i = hw.jobAt; i < hw.jobCount; i++)
         __atomic_fetch_sub(hw.jobs[i].pending, 1, __ATOMIC_ACQ_REL);
     for (int l = 0; l < HW_LEVELS; l++) {
         while (hw.list[l])
@@ -1238,7 +1248,7 @@ static void clean_up(void)
         hw.rebuildCount[l] = 0;
     }
     hw.wood.count = hw.bare.count = hw.patchyCount = 0;
-    hw.jobCount = hw.blockCount = hw.candidates = 0;
+    hw.jobAt = hw.jobCount = hw.blockCount = hw.candidates = 0;
     pthread_mutex_unlock(&hw.lock);
     forget_guesses();
     if (hw.discard)
@@ -1289,6 +1299,10 @@ int hw_submit(const HwJob *job)
 {
     if (!hw_try_lock())
         return 0;
+    if (hw.jobAt > 1024) {
+        memmove(hw.jobs, hw.jobs + hw.jobAt, (size_t)(hw.jobCount -= hw.jobAt) * sizeof *hw.jobs);
+        hw.jobAt = 0;
+    }
     if (hw.running && grow(&hw.jobs, hw.jobCount, &hw.jobCapacity, sizeof *hw.jobs)) {
         hw.jobs[hw.jobCount++] = *job;
         pthread_cond_signal(&hw.wake);

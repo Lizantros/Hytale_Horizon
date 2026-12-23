@@ -30,7 +30,8 @@ bool horizonRead(vec2 uv, out HorizonSurface land)
     land.albedo = vec3(color & 255u, (color >> 8) & 255u, color >> 16) / 255.0;
     land.normal = horizonNormal(info);
     land.sky = float((info >> 17) & 15u) / 15.0;
-    land.share = surface.b;
+    // The bottom goes before the game's water above it, see horizonWater in game.glsl.
+    land.share = (uint(surface.g) & 65536u) != 0u ? smoothstep(0.0, 0.3, surface.b) : surface.b;
     land.water = (info & (1u << 16)) != 0u;
     land.leaves = (info & (1u << 21)) != 0u;
     vec4 point = InvViewProjectionMatrix * vec4((pixel + 0.5) / size * 2.0 - 1.0, 0.5, 1.0);

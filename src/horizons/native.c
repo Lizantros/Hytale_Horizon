@@ -7,6 +7,7 @@
 
 static struct {
     uint32_t mask[MASK * MASK * MASK_HIGH / 32], models[MASK * MASK * MASK_HIGH / 32];
+    uint32_t flowing[MASK * MASK * MASK_HIGH / 32], liquid[MASK * MASK * MASK_HIGH / 32]; // of this frame; as last seen
     // The farthest chunk for each direction: in this frame, eased, and the least of neighbours.
     float farthest[HZ_SECTORS], end[HZ_SECTORS], edge[HZ_SECTORS], nearestEdge;
     float bare;     // see native_bare, 0 for nowhere
@@ -15,13 +16,19 @@ static struct {
 
 void native_begin(void)
 {
+    // Its water comes last, when this terrain is drawn already: that of the frame before counts, and
+    // where nothing of the chunk was in view, what was known of it.
+    for (size_t i = 0; i < sizeof native.liquid / 4; i++)
+        native.liquid[i] = (native.liquid[i] & ~native.mask[i]) | native.flowing[i];
     memset(native.mask, 0, sizeof native.mask);
     memset(native.models, 0, sizeof native.models);
+    memset(native.flowing, 0, sizeof native.flowing);
 }
 
 void native_reset(void)
 {
     native_begin();
+    memset(native.liquid, 0, sizeof native.liquid);
     memset(native.end, 0, sizeof native.end);
     memset(native.farthest, 0, sizeof native.farthest);
     native.bare = 0;
@@ -36,7 +43,7 @@ void native_add(const int chunk[3], int kind, const float corner[3])
 {
     int bit = native_bit(chunk[0], chunk[1], chunk[2]), inside = chunk[1] >= 0 && chunk[1] < MASK_HIGH;
     if (inside)
-        native.mask[bit >> 5] |= 1u << (bit & 31);
+        (kind == HV_MESH_FLUIDS ? native.flowing : native.mask)[bit >> 5] |= 1u << (bit & 31);
     if (inside && kind == HV_MESH_MODELS)
         native.models[bit >> 5] |= 1u << (bit & 31);
     if (kind != HV_MESH_BLOCKS)
@@ -58,7 +65,11 @@ int native_has_models(int x, int y, int z)
     return native.models[bit >> 5] >> (bit & 31) & 1;
 }
 
-void native_upload(void) { gl.NamedBufferSubData(hz.buffer[NATIVE], 0, sizeof native.mask, native.mask); }
+void native_upload(void)
+{
+    gl.NamedBufferSubData(hz.buffer[NATIVE], 0, sizeof native.mask, native.mask);
+    gl.NamedBufferSubData(hz.buffer[NATIVE], sizeof native.mask, sizeof native.liquid, native.liquid);
+}
 
 // A wall in front of the camera says nothing about where the terrain ends: come closer only slowly.
 // By time and not by frame: with few frames the end of the game's terrain would show for long.
