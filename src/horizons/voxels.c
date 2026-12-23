@@ -35,7 +35,7 @@ static void push(List *l, int x, int y, int z, int kind, float sky, int normal, 
 // A face. Where lamps shine on it, their light takes the place of the detail.
 static void push_face(List *l, int x, int y, int z, int kind, float sky, int normal, const float rgb[3], int detail, const float glow[3])
 {
-    int level[3];
+    int level[3] = {0};
     for (int i = 0; i < 3; i++)
         level[i] = (int)(sqrtf(fminf(fmaxf(glow[i], 0), 1)) * (i < 2 ? 7 : 3) + 0.5f);
     int light = level[0] | level[1] << 3 | level[2] << 6;
