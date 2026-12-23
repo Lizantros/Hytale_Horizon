@@ -21,6 +21,7 @@
     X(GetBooleanv, PFNGLGETBOOLEANVPROC) X(GetBufferSubData, PFNGLGETBUFFERSUBDATAPROC)                            \
     X(GetIntegeri_v, PFNGLGETINTEGERI_VPROC) X(GetIntegerv, PFNGLGETINTEGERVPROC)                                  \
     X(GetProgramiv, PFNGLGETPROGRAMIVPROC) X(GetShaderInfoLog, PFNGLGETSHADERINFOLOGPROC)                          \
+    X(GetProgramInfoLog, PFNGLGETPROGRAMINFOLOGPROC)                                                               \
     X(GetShaderiv, PFNGLGETSHADERIVPROC) X(GetUniformBlockIndex, PFNGLGETUNIFORMBLOCKINDEXPROC)                    \
     X(GetUniformLocation, PFNGLGETUNIFORMLOCATIONPROC) X(GetUniformfv, PFNGLGETUNIFORMFVPROC)                       \
     X(GetString, PFNGLGETSTRINGPROC) X(IsEnabled, PFNGLISENABLEDPROC)                                               \

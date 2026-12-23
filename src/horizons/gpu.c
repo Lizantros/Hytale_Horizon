@@ -1,6 +1,7 @@
 // See gpu.h.
 #include <stdlib.h>
 #include <string.h>
+#include "core/log.h"
 #include "horizons/terrain.h"
 
 struct HzGl gl;
@@ -45,7 +46,7 @@ int gpu_supported(HzProc (*get)(const char *))
                 }
             }
             if (!found) {
-                hz.log("horizons: missing %s", required[i]);
+                hz.log(PROBLEM "horizons: missing %s", required[i]);
                 return 0;
             }
         }
@@ -53,7 +54,7 @@ int gpu_supported(HzProc (*get)(const char *))
     GLint storage = 0;
     gl.GetIntegerv(GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS, &storage);
     if (storage < 2) {
-        hz.log("horizons: this driver has no storage buffers in vertex shaders");
+        hz.log(PROBLEM "horizons: this driver has no storage buffers in vertex shaders");
         return 0;
     }
     return 1;
@@ -63,7 +64,7 @@ GLuint gpu_shader(GLenum type, const char *file)
 {
     char *text = hz.read(file, NULL);
     if (!text) {
-        hz.log("horizons: missing %s", file);
+        hz.log(PROBLEM "horizons: missing %s", file);
         return 0;
     }
     // Standalone validators require 420 for compute. On the client's 4.1
@@ -80,7 +81,7 @@ GLuint gpu_shader(GLenum type, const char *file)
     if (!ok) {
         char error[1024] = {0};
         gl.GetShaderInfoLog(s, sizeof error, NULL, error);
-        hz.log("horizons: %s: %s", file, error);
+        hz.log(PROBLEM "horizons: %s: %s", file, error);
         gl.DeleteShader(s);
         return 0;
     }
@@ -105,7 +106,7 @@ GLuint gpu_program(const char *vertex, const char *fragment)
     if (!ok) {
         char error[1024] = {0};
         gl.GetProgramInfoLog(p, sizeof error, NULL, error);
-        hz.log("horizons: link %s: %s", vertex, error);
+        hz.log(PROBLEM "horizons: link %s: %s", vertex, error);
         gl.DeleteProgram(p);
         return 0;
     }

@@ -386,7 +386,7 @@ static int font_ready(void)
         font.outlines = font.table + 6 * (size_t)font.letters * (size_t)font.weights + 4;
         if (font.weights && font.letters && font.outlines <= font.size && font.outlines + number(font.outlines - 4) == font.size) return 1;
     }
-    log_line("menu: files/fonts/cantarell.outlines is missing or broken");
+    log_line(PROBLEM "menu: files/fonts/cantarell.outlines is missing or broken");
     free(font.data);
     font.data = NULL;
     return 0;

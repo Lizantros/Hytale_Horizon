@@ -42,3 +42,4 @@ typedef struct {
 } HzHealth;
 HzHealth hz_health(void);
 float hz_cost(void); // milliseconds of the graphics card for each picture, negative when it is not known
+void hz_leave(void); // the game ends: waits until the terrain is saved

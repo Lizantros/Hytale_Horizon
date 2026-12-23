@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs the stand-in for the game with the built mod in a hidden screen (gamescope), once without
+# Runs the stand-in for the game with the built mod in a hidden screen (gamescope, or Xvfb for the runs
+# "plain" and "off" on computers without a graphics card), once without
 # Vulkan, once with Reflex and once with frame generation. The last two need an NVIDIA card and
 # ./build.sh --frame-generation.
 set -euo pipefail
@@ -10,6 +11,8 @@ trap 'rm -rf -- "$stage"' EXIT
 cp "$root/build/libhorizon.so" "$stage/libSDL3.so"
 cp -L "${SDL3:-/usr/lib/libSDL3.so.0}" "$stage/libSDL3.horizon-original.so"
 result=0
+if command -v gamescope > /dev/null; then screen=(gamescope --backend headless --expose-wayland -W 1280 -H 720 -r 120 --)
+else screen=(xvfb-run -a -s '-screen 0 1280x720x24'); fi
 run() { # name, driver, settings
     local mod=$stage/$1
     mkdir "$mod"
@@ -22,10 +25,14 @@ run() { # name, driver, settings
         card=(__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only
               __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json)
     fi
-    HORIZON_DIR=$mod timeout 60 gamescope --backend headless --expose-wayland -W 1280 -H 720 -r 120 -- \
+    HORIZON_DIR=$mod timeout 60 "${screen[@]}" \
         env "${card[@]}" SDL_VIDEO_DRIVER="$2" "$stage/game" "$stage/libSDL3.so" "${SECONDS_EACH:-8}" > "$mod/out" 2> "$mod/err" || true
     grep -vE '^\[gamescope\]' "$mod/out" | tail -6
     cp "$mod/horizon.log" "${LOGS:-$stage}/$1.log" 2>/dev/null || echo 'no log'
+    # Without a graphics card everything is slow, and that may be in the log.
+    if grep 'problem: ' "$mod/horizon.log" | grep -v 'held up the game'; then echo 'the log tells of problems'; result=1; fi
+    if ! grep -q 'ended, problems: ' "$mod/horizon.log"; then echo 'the log has no end'; result=1; fi
+    if grep -qF -e "$stage" -e "$HOME" "$mod/horizon.log"; then echo 'the log names folders'; result=1; fi
     if ! grep -q '^PASS' "$mod/out"; then tail -5 "$mod/err"; result=1; fi
     # The mod must leave the window to the game until it is open: on Wayland it would never appear.
     local shown taken

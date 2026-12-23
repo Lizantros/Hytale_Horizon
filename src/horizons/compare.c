@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "core/clock.h"
+#include "core/log.h"
 #include "horizons/compare.h"
 #include "horizons/renderer.h"
 #include "horizons/view.h"
@@ -12,7 +13,7 @@ enum { SHOWN, NEXT };
 static struct {
     GLuint program, shot, shotFbo; // shot: the game's frame
     int width, height;
-    int asked; // frame of the last one
+    int asked, failed; // asked: frame of the last one
 } compare;
 
 // A map of the cache for the compare view: height and color of cells of 4 blocks. Drawing all of
@@ -194,12 +195,12 @@ void compare_forget(void) { map.gone = 1; }
 // and a map of the cache. Called after everything else of the frame.
 int hz_compare(unsigned target, int frame, const float *scene, int w, int h, int nearRadius, int farRadius)
 {
-    if (hz.available != 1 || !scene || w <= 0 || h <= 0)
+    if (hz.available != 1 || compare.failed || !scene || w <= 0 || h <= 0)
         return 0;
     if (!compare.program) {
         compare.program = gpu_program("horizons/compare.vert", "horizons/compare.frag");
         if (!compare.program) {
-            hz.available = -1;
+            compare.failed = 1; // only this view: the terrain itself does without it
             return 0;
         }
         gl.CreateFramebuffers(1, &compare.shotFbo);

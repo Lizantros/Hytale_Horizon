@@ -19,7 +19,7 @@ int gl_ready(void)
     if (state) return state > 0;
     state = 1;
 #define LOAD(name, type)                                                                                           \
-    if (!(r_gl##name = (type)gl_function("gl" #name))) { log_line("OpenGL has no gl" #name); state = -1; }
+    if (!(r_gl##name = (type)gl_function("gl" #name))) { log_line(PROBLEM "OpenGL has no gl" #name); state = -1; }
     GL_USED(LOAD)
 #undef LOAD
     if (state > 0 && gl41_needed(gl_function)) r_glGetIntegeri_v = (PFNGLGETINTEGERI_VPROC)gl41_proc("glGetIntegeri_v");

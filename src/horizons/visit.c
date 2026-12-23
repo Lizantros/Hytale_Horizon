@@ -1,9 +1,11 @@
 // See visit.h.
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include "core/clock.h"
+#include "core/log.h"
 #include "horizons/atlas.h"
 #include "horizons/compare.h"
 #include "horizons/native.h"
@@ -30,7 +32,8 @@ static void open_world(const char *known)
         return;
     }
     snprintf(root, sizeof root, "%.3900s/../horizons", directory);
-    mkdir(root, 0755);
+    if (mkdir(root, 0755) && errno != EEXIST)
+        hz.log(PROBLEM "horizons: no folder for the worlds: %s", strerror(errno));
     int count = 0;
     if (known)
         snprintf(path, sizeof path, "%s", known);
@@ -46,7 +49,10 @@ static void open_world(const char *known)
             memcpy(candidate[count % HW_CANDIDATES], path, sizeof path);
             count++;
         }
-    hz.log("horizons: %s %s", known ? "recognised" : "world", strrchr(path, '/') + 1);
+    unsigned mark = 5381; // tells worlds apart without the names of worlds, players and servers
+    for (const char *c = strrchr(path, '/') + 1; *c; c++)
+        mark = mark * 33 ^ (unsigned char)*c;
+    hz.log("horizons: %s %08x", known ? "recognised" : "world", mark);
     hw_start(path, 0, candidate, count < HW_CANDIDATES ? count : HW_CANDIDATES, hz.log);
 }
 
@@ -92,6 +98,18 @@ void visit_continue(void)
         atlas_forget();
     open_world(known);
     hz.started = 1;
+}
+
+// The last minute would be lost otherwise. Should the game go on after all, the world opens again.
+void hz_leave(void)
+{
+    if (hz.available != 1 || !hz.mode)
+        return;
+    *next = 0;
+    since = seconds();
+    hw_stop(0);
+    hz.closing = 1;
+    hz.started = 0;
 }
 
 void visit_start(void) { restart(NULL); }

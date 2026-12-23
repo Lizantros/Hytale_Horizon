@@ -89,6 +89,8 @@ void main() {
         uint axis = face>>1;
         // Faces overlap by a fraction of a pixel, or pinholes show between them.
         vec2 at = uv+(uv-0.5)*0.0004*length(p)/scale;
+        // Not upwards: the side of a node would show as dots in the flat ground above it.
+        if (axis != 1u) at.y = min(at.y,1.0);
         vec3 local = axis == 0u ? vec3(0,at.y,at.x) : axis == 1u ? vec3(at.x,0,at.y) : vec3(at.x,at.y,0);
         local[axis] = float(face&1u);
         if (kind == 7u) local.y = top/scale;

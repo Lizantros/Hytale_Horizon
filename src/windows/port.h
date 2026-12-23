@@ -37,7 +37,7 @@ typedef intptr_t ssize_t;
 #endif
 
 FILE *port_fopen(const char *path, const char *mode);
-int port_open(const char *path, int flags);
+int port_open(const char *path, int flags, ...); // new files are for the player alone
 int port_mkdir(const char *path, int mode);
 int port_rmdir(const char *path);
 int port_unlink(const char *path);

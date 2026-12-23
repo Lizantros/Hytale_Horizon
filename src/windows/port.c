@@ -23,7 +23,7 @@ FILE *port_fopen(const char *path, const char *mode)
 }
 
 // Others may go on writing the file meanwhile, as the game does with its log.
-int port_open(const char *path, int flags)
+int port_open(const char *path, int flags, ...)
 {
     Wide file;
     return _wsopen(wide(path, &file), flags | _O_BINARY | _O_NOINHERIT, _SH_DENYNO, 0600);
@@ -37,7 +37,9 @@ int port_exists(const char *path) { Wide w; return GetFileAttributesW(wide(path,
 int port_rename(const char *from, const char *to)
 {
     Wide a, b;
-    return MoveFileExW(wide(from, &a), wide(to, &b), MOVEFILE_REPLACE_EXISTING) ? 0 : -1;
+    if (MoveFileExW(wide(from, &a), wide(to, &b), MOVEFILE_REPLACE_EXISTING)) return 0;
+    errno = GetLastError() == ERROR_FILE_NOT_FOUND ? ENOENT : EACCES;
+    return -1;
 }
 
 int port_mkstemp(char *path)

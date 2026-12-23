@@ -10,7 +10,7 @@ src/hook      between the game and everything else
 src/horizons  distant terrain
 src/menu      the menu and the frame counter
 src/framegen  NVIDIA frame generation and Reflex, a library of its own that is optional
-src/core      settings, files, clock
+src/core      settings, files, clock, the log and crashes
 src/gl        what OpenGL 4.1 lacks, for Macs
 src/canvas    the few Cairo functions the menu needs, for Windows and macOS
 src/windows   the few POSIX functions the mod needs, for Windows
@@ -66,10 +66,27 @@ Windows, and `ngx.c` loads DLSS. Vulkan and OpenGL share pictures through file d
 handles on Windows. The Windows version compiles and passes `tests/overlay.c`, but has not run on an
 NVIDIA card yet. Raise `HF_VERSION` when the table changes.
 
+## When something goes wrong
+
+`core/log.c` writes `.horizon/horizon.log`, the first thing to ask a player for. A thread of its own
+does the writing, so a line costs the game some microseconds.
+
+- Whatever fails says so with `log_line(PROBLEM "cannot ...")`; `tests/check.sh` looks for messages that
+  forget it. Each kind of problem is written three times, then when its number doubles, and the last line
+  tells how many there were. So it is safe to log a failure that comes back in every frame.
+- The log of the run before stays as `horizon.previous.log`, or as `horizon.crashed.log` when it was cut
+  short: that one has no last line `ended, problems: 0`.
+- `core/crash.c` adds where the mod crashed, when it was the mod. `addr2line -f -e <library> <place>`
+  gives the function; for Windows add the ImageBase that `objdump -p` tells to the place.
+- Players share their logs. `log.c` takes the player's name and folders out of every line, and nobody
+  writes the names of worlds or servers.
+- Files of the terrain that cannot be read are put aside as `.damaged`, never written over.
+
 ## Rules
 
 - OpenGL functions above 4.1 need a replacement in `gl/gl41.c`, and Cairo functions one in `src/canvas`.
 - The library must load with the glibc of the Flatpak runtime; `build.sh` checks that.
 - Prefixes: `hz_` distant terrain, `hw_` its worker, `hv_` voxels, `hl_` lakes, `hp_` place, `hf_` frame
   generation.
-- Run the tests in the README before each push. GitHub runs those for Windows and macOS.
+- Run `tests/all.sh` before each push. GitHub runs it too, and the tests for Windows and macOS.
+- A bug that is fixed gets a test that fails without the fix.

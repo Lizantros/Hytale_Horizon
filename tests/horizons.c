@@ -8,6 +8,7 @@
 // With what these keep to themselves.
 #include "../src/horizons/atlas.c"
 #include "../src/horizons/compare.c"
+#include "../src/horizons/native.h"
 #include "../src/horizons/recorder.c"
 #include "../src/horizons/shade.c"
 
@@ -45,18 +46,23 @@ static void readTexture(GLuint texture, GLenum type, void *to)
     bindTexture(GL_TEXTURE_2D, (GLuint)before);
 }
 
+static int problems;
 static void report(const char *format, ...)
 {
     va_list args;
+    problems += !strncmp(format, PROBLEM, sizeof PROBLEM - 1);
     va_start(args, format);
     vfprintf(stderr, format, args);
     fputc('\n', stderr);
     va_end(args);
 }
 
+static const char *missing = ""; // a file that is not there
 static char *load(const char *name, size_t *size)
 {
     (void)size;
+    if (!strcmp(name, missing))
+        return NULL;
     if (!strcmp(name, "fixture.vert"))
         return strdup("#version 410 core\nin ivec4 vertPositionAndDoubleSidedAndBlockId;in uvec4 vertTexCoords;"
                       "in uvec4 vertDataPacked;void main(){gl_Position=vec4(vertPositionAndDoubleSidedAndBlockId)"
@@ -110,6 +116,15 @@ static void ground(int mesh, int y, int rows)
     indexCount[mesh] = count * 6;
     free(v);
     free(index);
+}
+
+// The game draws its terrain this far, in three neighbouring directions.
+static void ends_at(float distance)
+{
+    for (int i = 0; i < 3; i++) {
+        float way = ((float)i + 0.5f) / HZ_SECTORS * 6.28318531f;
+        native_add((int[3]){0, 0, 0}, HV_MESH_BLOCKS, (float[3]){distance * cosf(way) - 16, 0, distance * sinf(way) - 16});
+    }
 }
 
 // A chunk of steps along x and z, different for each `kind`.
@@ -469,6 +484,24 @@ int main(int argc, char **argv)
         usleep(1000);
     }
     assert(atlas.height == 64 && atlas.pages == 2 && atlas.ready && !error());
+    // A frame can begin with a mesh that does not name the texture: what is known of it stays.
+    assert(!atlas_read(0) && atlas.texture == blockTextures && atlas.ready && !error());
+    // Where the game's terrain ends is followed as fast with few frames as with many.
+    float ends[2];
+    for (int few = 0; few < 2; few++) {
+        native_reset();
+        ends_at(300);
+        native_update_edge(200);
+        for (double from = seconds(); seconds() - from < 1;) {
+            usleep(few ? 100000 : 5000);
+            ends_at(120);
+            native_update_edge(200);
+        }
+        ends[few] = native_edge()[1];
+    }
+    printf("the end of the terrain from 300 to 120 blocks: at %.0f after a second, at %.0f with few frames\n", ends[0], ends[1]);
+    assert(ends[0] > 205 && ends[0] < 235 && fabsf(ends[0] - ends[1]) < 10);
+    native_reset();
     render();
     before = recorder.recorded;
 
@@ -522,6 +555,12 @@ int main(int argc, char **argv)
     clear(windowTexture, CW, CH, GL_RGBA, GL_UNSIGNED_BYTE, &blue);
     gl.GetIntegeri_v(GL_TEXTURE_BINDING_2D, 1, &bound);
     clear(depth, W, H, GL_RED, GL_FLOAT, &zero);
+    // Without its shader only this view is missing, and not all distant terrain.
+    missing = "horizons/compare.frag";
+    assert(!problems && !hz_compare(window, frame - 1, scene, CW, CH, 96, 4096) && !hz_compare(window, frame - 1, scene, CW, CH, 96, 4096));
+    assert(problems == 1 && hz.available == 1 && render());
+    missing = "";
+    compare.failed = 0;
     for (int i = 0; i < 3 || (i < 500 && !map.done); i++) { // the map takes several frames
         render();
         clear(windowTexture, CW, CH, GL_RGBA, GL_UNSIGNED_BYTE, &blue);
@@ -667,5 +706,6 @@ int main(int argc, char **argv)
             assert(!(pixels[i][j][3] > 0) || !((unsigned)pixels[i][j][1] >> 16 & 1));
 
     hz_select(0);
+    assert(problems == 1); // the one above
     puts("PASS: recording, native chunks, view from above, GL state, occlusion, reach, files, edits, compare view, worlds");
 }

@@ -15,6 +15,8 @@ fail() { echo "FAIL: $*"; exit 1; }
 hash() { (cd "$app" && find . -type f -exec shasum -a 256 {} + | sort -k 2 | shasum -a 256); }
 
 "$root/tests/menu.sh" "$out"
+"$root/tests/log.sh"
+"$root/tests/world.sh"
 result=0
 "$root/tests/horizons.sh" || result=1
 "$root/tests/looks.sh" || result=1
@@ -49,6 +51,10 @@ if remove; then fail 'removed while the game runs'; fi
 wait $game || result=1
 cat "$out/game.txt"
 cp "$client/.horizon/horizon.log" "$out/" && cat "$out/horizon.log"
+# A Mac without a graphics card is slow, and that may be in the log. Nothing else may.
+if grep 'problem: ' "$out/horizon.log" | grep -v 'held up the game'; then fail 'problems in the log'; fi
+tail -1 "$out/horizon.log" | grep -q 'ended, problems: ' || fail 'the log has no end'
+if grep -qF "$stage" "$out/horizon.log"; then fail 'the log names folders'; fi
 ls "$client/.horizon/horizons" || true
 codesign --verify --strict "$app" || fail 'signature after playing'
 

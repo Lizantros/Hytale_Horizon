@@ -2,6 +2,7 @@
 // recorder.c takes meshes from the game, world.c turns them into nodes on a thread of its own, view.c
 // chooses among those and renderer.c draws them.
 #include <string.h>
+#include "core/log.h"
 #include "horizons/pool.h"
 #include "horizons/recorder.h"
 #include "horizons/renderer.h"
@@ -40,13 +41,13 @@ void hz_setup(HzProc (*get)(const char *), char *(*read)(const char *, size_t *)
     visit_setup(directory);
     hz.plain = gl41_needed(get);
     if (!gpu_load(hz.plain ? gl41_proc : get)) {
-        log("horizons: GL 4.5 entry points unavailable");
+        log(PROBLEM "horizons: GL 4.5 entry points unavailable");
         return;
     }
     if (!gpu_supported(get) || !renderer_setup())
         return;
     if (!recorder_setup()) {
-        log("horizons: cannot map the transfer buffers");
+        log(PROBLEM "horizons: cannot map the transfer buffers");
         return;
     }
     timer_setup();
