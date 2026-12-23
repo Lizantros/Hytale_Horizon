@@ -84,7 +84,12 @@ void main() {
         vec3 local = axis == 0u ? vec3(0,at.y,at.x) : axis == 1u ? vec3(at.x,0,at.y) : vec3(at.x,at.y,0);
         local[axis] = float(face&1u);
         if (kind == 7u) local.y = top/scale;
-        hidden = hidden || (kind != 7u && ((face&1u) == 1u ? p[axis]+scale > 0.0 : p[axis] < 0.0));
+        else {
+            // The ground may lie below the top of its voxel.
+            float ground = 1.0-float((s.x>>23)&255u)/255.0;
+            local.y *= ground;
+            hidden = hidden || ((face&1u) == 1u ? p[axis]+(axis == 1u ? ground : 1.0)*scale > 0.0 : p[axis] < 0.0);
+        }
         p += local*scale;
     }
     vec4 clip = vp*vec4(p,1);

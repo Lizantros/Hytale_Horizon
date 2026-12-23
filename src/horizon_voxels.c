@@ -426,6 +426,30 @@ static void fill(uint8_t *state, const uint8_t *faces, int *queue)
 // step from one level to the next, and one would see below the water there.
 int hv_water_top(int y, int top) { return ((y & 1) * 255 + top + 1) / 2; }
 
+static void add(Sum *to, const Sum *s)
+{
+    to->r += s->r, to->g += s->g, to->b += s->b, to->sky += s->sky, to->weight += s->weight;
+}
+
+// How far below the top of a coarse voxel its ground lies. That of the second highest of its four
+// columns: flat ground keeps its height at every level, and a lone block does not lift it.
+static int lowered(const uint8_t *state, const uint8_t *fine, int i, int highest)
+{
+    int x = (i & 31) * 2, y = (i >> 5 & 31) * 2, z = (i >> 10) * 2, first = 0, second = 0;
+    for (int k = 0; k < 4; k++) {
+        int low = (x + (k & 1)) | y << 6 | (z + (k >> 1)) << 12, high = low + WIDE, top = 0;
+        if (state[high] == SOLID)
+            top = 510 - fine[high];
+        else if (state[low] == SOLID)
+            top = 255 - fine[low];
+        if (top > first)
+            second = first, first = top;
+        else if (top > second)
+            second = top;
+    }
+    return first ? (510 - (highest || !second ? first : second)) / 2 : 0;
+}
+
 int hv_parent(HvNode *out, const HvNode *const part[8])
 {
     List list = {0};
@@ -437,7 +461,8 @@ int hv_parent(HvNode *out, const HvNode *const part[8])
     uint8_t *solid = calloc(CELLS, 1), *border = calloc(CELLS, 1), *thin = calloc(CELLS, 1), *kept = calloc(CELLS, 1);
     Sum *post = calloc(CELLS, sizeof *post);
     int *waterEffect = calloc(CELLS, sizeof *waterEffect), *waterTop = calloc(CELLS, sizeof *waterTop), ok = 0;
-    if (!state || !faces || !queue || !sum || !leaf || !water || !solid || !border || !thin || !kept || !post || !waterEffect || !waterTop)
+    uint8_t *fine = calloc(WIDE_CELLS, 1), *low = calloc(CELLS, 1), *open = calloc(CELLS, 1);
+    if (!state || !faces || !queue || !sum || !leaf || !water || !solid || !border || !thin || !kept || !post || !waterEffect || !waterTop || !fine || !low || !open)
         goto done;
     static const int step[6] = {-1, 1, -WIDE, WIDE, -WIDE * WIDE, WIDE * WIDE};
     for (int k = 0; k < 8; k++) {
@@ -460,6 +485,7 @@ int hv_parent(HvNode *out, const HvNode *const part[8])
                 continue;
             }
             state[at] = SOLID;
+            fine[at] = (uint8_t)hv_lowered(s);
             faces[at] |= (uint8_t)(1 << kind);
             int axis = kind / 2, u = axis == 0 ? 2 : 0, v = axis == 1 ? 2 : 1;
             accumulate(&sum[coarse][kind][(p[u] & 1) | (p[v] & 1) << 1], rgb, sky, 1);
@@ -513,6 +539,19 @@ int hv_parent(HvNode *out, const HvNode *const part[8])
             to->r += all.r * size, to->g += all.g * size, to->b += all.b * size;
             to->sky += all.sky * size, to->weight += all.weight * size;
         }
+    // The ground keeps its height within its voxels. Not below an overhang: the parts beside it may
+    // lie in another node, without a side towards the gap that this would open.
+    for (int c = 0; c < 32 * 32; c++) {
+        int covered = 0;
+        for (int y = 31; y >= 0; y--) {
+            int i = cell(c & 31, y, c >> 5), unknown = y == 31 || (y == 15 && !part[(c & 31) >> 4 | c >> 9 << 2 | 2]);
+            if (!solid[i])
+                continue;
+            open[i] = unknown ? border[i] >> HV_YP & 1 : !solid[i + 32];
+            low[i] = (uint8_t)(open[i] && !covered ? lowered(state, fine, i, unknown) : 0);
+            covered = 1;
+        }
+    }
     for (int i = 0; i < CELLS; i++) {
         int p[3] = {i & 31, i >> 5 & 31, i >> 10};
         for (int k = 0; solid[i] && k < 6; k++) {
@@ -520,9 +559,12 @@ int hv_parent(HvNode *out, const HvNode *const part[8])
             // Next to a part that is not known, only directions that were really seen.
             int outside = side < 0 || side > 31 || (side >> 4 != p[k / 2] >> 4 && !part[child ^ 1 << (k / 2)]);
             int next = i + (k & 1 ? 1 : -1) * (1 << (k / 2 * 5));
-            if (outside ? !(border[i] >> k & 1) : solid[next])
+            // What lies beyond may be drawn at another level, with its ground a little lower: the
+            // open edge gets a side in any case, or one would see through below it.
+            int upright = k / 2 != 1, beyond = !outside && solid[next];
+            if (outside ? !(border[i] >> k & 1 || (upright && border[i])) : beyond && !(upright && low[next] > low[i]))
                 continue;
-            Sum total = {0}, any = {0};
+            Sum total = {0}, any = {0}, around = {0};
             float quarter[4];
             for (int q = 0; q < 4; q++) {
                 Sum s = sum[i][k][q];
@@ -540,17 +582,24 @@ int hv_parent(HvNode *out, const HvNode *const part[8])
             for (int d = 0; total.weight <= 0 && d < 24; d++)
                 for (int o = 0; o < (outside ? 1 : 2); o++) {
                     const Sum *s = &sum[o ? next : i][d / 4][d % 4];
-                    any.r += s->r, any.g += s->g, any.b += s->b, any.sky += s->sky, any.weight += s->weight;
+                    add(&any, s);
                 }
+            // Deep in a cliff nothing was seen of this part, but the one in front may be gone at this
+            // level: the colors around it do.
+            for (int n = 0; total.weight <= 0 && any.weight <= 0 && !outside && n < 27; n++) {
+                int a = p[0] + n % 3 - 1, b = p[1] + n / 3 % 3 - 1, c = p[2] + n / 9 - 1;
+                for (int d = 0; !((a | b | c) & ~31) && d < 24; d++)
+                    add(&around, &sum[cell(a, b, c)][d / 4][d % 4]);
+            }
             if (total.weight <= 0)
-                total = any;
+                total = any.weight > 0 ? any : around;
             if (total.weight <= 0)
                 continue;
             float rgb[3] = {total.r / total.weight, total.g / total.weight, total.b / total.weight};
             for (int q = 0; q < 4; q++)
                 if (quarter[q] < 0)
                     quarter[q] = luminance(rgb);
-            push(&list, p[0], p[1], p[2], k, total.sky / total.weight, 0, rgb, detail(quarter));
+            push(&list, p[0], p[1], p[2], k, total.sky / total.weight, low[i] << 1, rgb, detail(quarter));
         }
         if (water[i].weight >= 2) {
             const Sum *s = &water[i];
@@ -592,5 +641,8 @@ done:
     free(post);
     free(waterEffect);
     free(waterTop);
+    free(fine);
+    free(low);
+    free(open);
     return ok;
 }

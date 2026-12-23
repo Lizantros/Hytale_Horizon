@@ -112,5 +112,31 @@ int main(void)
         }
         hv_free(&node);
     }
+
+    // So does flat ground, and its open edges have sides: next to it another level may be drawn.
+    HvSurfel field[32 * 32];
+    for (int height = 1; height <= 31; height++) {
+        for (int i = 0; i < 32 * 32; i++)
+            field[i] = (HvSurfel){(uint32_t)((i & 31) | (height - 1) << 5 | (i >> 5) << 10 | HV_YP << 15) | 15u << 18, 0x5500ff00u};
+        node = (HvNode){.surfels = malloc(sizeof field), .total = 32 * 32};
+        node.count[HV_YP] = 32 * 32;
+        memcpy(node.surfels, field, sizeof field);
+        for (int level = 1; level <= 5; level++) {
+            const HvNode *below[8] = {&node};
+            int sides = 0, side = 32 >> level;
+            assert(hv_parent(&up, below) && up.count[HV_YP] == side * side);
+            for (int i = 0; i < up.total; i++) {
+                const HvSurfel *u = &up.surfels[i];
+                float top = ((float)hv_y(u) + 1 - (float)hv_lowered(u) / 255) * (float)(1 << level);
+                if (hv_kind(u) == HV_YP)
+                    assert(top > (float)height - 0.01f && top < (float)height + 0.3f);
+                sides += hv_kind(u) == HV_XN && hv_x(u) == 0;
+            }
+            assert(sides >= side);
+            hv_free(&node);
+            node = up;
+        }
+        hv_free(&node);
+    }
     puts("PASS: voxels");
 }
