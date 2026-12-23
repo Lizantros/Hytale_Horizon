@@ -298,8 +298,13 @@ static void read_block(Block *b)
             memcpy(n->columns, r.columns, sizeof n->columns);
         }
         pthread_mutex_unlock(&hw.lock);
-        if (!n)
+        if (!n) {
             hv_free(&data);
+        } else if (!n->level) {
+            pthread_mutex_lock(&hw.lock);
+            hv_bushes(&n->data);
+            pthread_mutex_unlock(&hw.lock);
+        }
     }
     if (f)
         fclose(f);
@@ -527,6 +532,7 @@ static void take(HwJob *job)
     hv_free(&fresh);
     if (!ok)
         return;
+    hv_bushes(&merged);
     if (merged.total == n->data.total &&
         (!merged.total || !memcmp(merged.surfels, n->data.surfels, (size_t)merged.total * sizeof *merged.surfels))) {
         hv_free(&merged);

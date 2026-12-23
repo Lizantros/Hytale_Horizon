@@ -233,5 +233,23 @@ int main(void)
     for (int i = 0; i < 3; i++)
         assert(hv_x(&node.surfels[i]) == 5 && hv_z(&node.surfels[i]) == 5 && hv_y(&node.surfels[i]) == 7 + i);
     hv_free(&node);
+
+    // Grass is gone at the next level, as in the game. A bush stays, without the shape of a crown.
+    HvSurfel meadow[1024 * 2 + 4];
+    for (int i = 0; i < 1024; i++) {
+        meadow[i] = (HvSurfel){(uint32_t)((i & 31) | 3 << 5 | (i >> 5) << 10 | HV_YP << 15) | 15u << 18, 0x5520a040u};
+        meadow[1024 + i] = (HvSurfel){(uint32_t)((i & 31) | 4 << 5 | (i >> 5) << 10 | HV_LEAF << 15) | 15u << 18 | 528u << 22, 76u << 24 | 0x208030u};
+    }
+    HvNode land = {.surfels = meadow, .total = 2048};
+    land.count[HV_YP] = land.count[HV_LEAF] = 1024;
+    const HvNode *grass[8] = {&land};
+    assert(hv_parent(&up, grass, 1) && up.count[HV_YP] == 256 && !up.count[HV_LEAF]);
+    hv_free(&up);
+    for (int i = 0; i < 4; i++)
+        meadow[1024 + (i & 1) + (i >> 1) * 32].color |= 255u << 24;
+    hv_bushes(&land);
+    assert(meadow[1024].place >> 22 == HV_LOW);
+    assert(hv_parent(&up, grass, 1) && up.count[HV_LEAF] == 1 && up.surfels[up.total - 1].place >> 22 == HV_LOW);
+    hv_free(&up);
     puts("PASS: voxels");
 }
