@@ -21,7 +21,7 @@
 #include <sys/syscall.h>
 #endif
 
-enum { REGION = 8, MAGIC = 0x56485541, VERSION = 8, SAVE_SECONDS = 20 };
+enum { REGION = 8, MAGIC = 0x56485541, VERSION = 9, SAVE_SECONDS = 20 };
 
 enum { WIDE = REGION * 2 }; // chunks along a file of level 1
 enum { GUESS_BLOCKS = 32 };

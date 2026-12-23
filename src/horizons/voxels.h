@@ -26,7 +26,7 @@ typedef struct {
                     // 8 bits: how far the ground lies below the top of its voxel, in 1/255 of it
     uint32_t color; // r 8, g 8, b 8, detail 8 (faces: 4 x 2 bits of brightness; leaves: coverage;
                     // water: how high in its voxel the surface is). With HV_LIT, lamps shine on it:
-                    // the lowest bits of r (3), g (3) and b (2, above HV_LIT) are the square root of
+                    // the lowest bits of r (3), g (3) and b (2, above HV_LIT) are about the square root of
                     // their light, and all of them set mean that it shines itself, like lava.
 } HvSurfel;
 
@@ -80,6 +80,8 @@ void hv_free(HvNode *node);
 
 static inline int hv_lit(const HvSurfel *s) { return (s->color & HV_LIT) != 0; }
 static inline int hv_shines(const HvSurfel *s) { return (s->color & 0x070707) == 0x070707; }
+// Blue has half the steps of the others: where it has the one that belongs to theirs, the light is white.
+static inline int hv_white(const HvSurfel *s) { return (s->color & 7) == (s->color >> 8 & 7) && (s->color >> 17 & 3) == (s->color & 7) >> 1; }
 static inline uint32_t hv_rgb(const HvSurfel *s) { return hv_lit(s) ? (s->color & 0xf8f8f8) | 0x040404 : s->color & 0xffffff; } // without the light
 // Ground that is only a guess, see gaps.h: at the finest level, where nothing else is a little lower.
 #define HV_GUESS (1u << 23)

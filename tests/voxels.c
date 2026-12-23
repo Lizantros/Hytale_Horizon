@@ -321,14 +321,20 @@ int main(void)
         HvSurfel faint = {HV_YP << 15, 0x55808080u};
         float light = (float)i / 100;
         hv_light(&faint, (float[3]){light, light, light});
-        float red = (float)(faint.color & 7) / 7, blue = (float)(faint.color >> 17 & 3) / 3;
-        assert(fabsf(red * red - light) < 0.14f && fabsf(blue * blue - light) < 0.29f && (i > 5 || blue == 0) && (i != 0 || !hv_lit(&faint)));
+        float red = (faint.color & 7) == 1 ? 0.05f : (float)((faint.color & 7) * (faint.color & 7)) / 49;
+        assert(fabsf(red - light) < (i == 5 ? 0.001f : 0.14f) && hv_lit(&faint) == (i > 2) && (!i || !hv_lit(&faint) || hv_white(&faint)));
     }
-    const uint32_t blue = 0x55808080u | HV_LIT | 1u << 17; // a trace alone, beside a lamp, and with some of the others
-    HvSurfel tinted[3] = {{HV_YP << 15, blue}, {HV_YP << 15, blue | 5}, {HV_YP << 15, blue | 1 | 1 << 8}};
-    file = (HvNode){.surfels = tinted, .total = 3};
-    hv_modernize(&file, 7, 1);
-    assert(!hv_lit(&tinted[0]) && tinted[1].color == (blue | 5) && hv_lit(&tinted[2]) && !(tinted[2].color >> 17 & 3));
+    const uint32_t blue = 1u << 17, old = 0x55808080u | HV_LIT;
+    const struct { uint32_t before, seven, eight; } faint[] = {{blue, 0, blue}, {blue | 0x101, 0x101, blue | 0x101}, {0x101, 0x101, 0x101},
+        {blue | 0x202, 0x101, blue | 0x202}, {0x202, 0x101, 0x101}, {2, 2, 2}, {blue | 5, blue | 5, blue | 5}, {blue | 0x303, blue | 0x303, blue | 0x303}};
+    for (int i = 0; i < 8; i++)
+        for (int version = 7; version <= 8; version++) {
+            HvSurfel tinted = {HV_YP << 15, old | faint[i].before};
+            uint32_t want = version == 7 ? faint[i].seven : faint[i].eight;
+            file = (HvNode){.surfels = &tinted, .total = 1};
+            hv_modernize(&file, version, 1);
+            assert(want ? tinted.color == (old | want) : !hv_lit(&tinted));
+        }
     hv_free(&node);
 
     // The surface of a lake stays at the same height, whatever the size of the voxels.

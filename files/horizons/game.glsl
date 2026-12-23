@@ -152,8 +152,12 @@ vec3 horizonNormal(uint info)
 // The light of lamps in the lowest bits of a color, as in horizons/voxels.h.
 vec3 horizonLamps(uint color)
 {
-    vec3 level = vec3(color & 7u, (color >> 8) & 7u, (color >> 17) & 3u) / vec3(7.0, 7.0, 3.0);
-    return 2.0 * level * level * uHookHorizonLooks.y;
+    uvec3 steps = uvec3(color, color >> 8, color >> 17) & uvec3(7u, 7u, 3u);
+    vec3 light = vec3(steps * steps) / vec3(49.0, 49.0, 9.0);
+    if (steps.x == 1u) light.x = 0.05; // what much of the open ground has, see TRACE in horizons/voxels.c
+    if (steps.y == 1u) light.y = 0.05;
+    if (steps.x == steps.y && steps.z == steps.x >> 1) light.z = light.x; // white, see hv_white
+    return 2.0 * light * uHookHorizonLooks.y;
 }
 // How much of the sun gets there, past the hills around.
 // The height up to which it is dark, and how much this map has to say here. `at`: in its cells.

@@ -9,7 +9,7 @@
 #include "context.h"
 #include "scene.h"
 
-enum { W = 960, H = 540, SCENE = 256, SHORE = W / 4, LAMP = W / 8, LAVA = 8, UP = 127 | 127 << 8 | 15 << 17, WATER = 1 << 16 };
+enum { W = 960, H = 540, SCENE = 256, SHORE = W / 4, LAMP = W / 8, TRACE = 16, LAVA = 8, UP = 127 | 127 << 8 | 15 << 17, WATER = 1 << 16 };
 #define GL(type, name) static type name;
 #define ALL(X)                                                                                                                     \
     X(PFNGLCREATESHADERPROC, glCreateShader) X(PFNGLSHADERSOURCEPROC, glShaderSource) X(PFNGLCOMPILESHADERPROC, glCompileShader)    \
@@ -34,7 +34,7 @@ static const char *const NOTHING = "", *const CLOUDS =
     *const FAINT = "#define USE_DEFERRED_SHADOW 1\n#define SunShadowIntensity 0.8\n",
     *const CASCADES = "#define USE_DEFERRED_SHADOW 1\n#define SunShadowIntensity 0.3\n"
     "const vec4 SunShadowCascadeStats[4] = vec4[4](vec4(20.0), vec4(80.0), vec4(400.0), vec4(0.0));\n";
-static Picture surface, plain, waves, later, dark, shaded, both, night, moon;
+static Picture surface, plain, waves, later, dark, shaded, both, night, moon, faint, black;
 static float scene[SCENE];
 static GLuint program;
 
@@ -165,7 +165,7 @@ int main(int argc, char **argv)
             surface[y][x][0] = (float)(land ? 70 | 110 << 8 | 50 << 16 : 30 | 80 << 8 | 130 << 16);
             surface[y][x][1] = (float)(UP | (land ? 0 : WATER));
             if (x < LAMP && y < H / 4) // an orange lamp shines on the ground
-                set_light(surface[y][x], 7 | 4 << 8 | 1 << 17);
+                set_light(surface[y][x], x < TRACE ? 1 | 1 << 8 : 7 | 4 << 8 | 1 << 17); // or hardly any, and white
             if (x < LAMP && y >= H / 4 && y < H / 4 + LAVA) // and a stream of lava, in the shadow of the night
                 surface[y][x][0] = 0xf8 | 0x68 << 8 | 0x20 << 16, surface[y][x][1] = 127 | 127 << 8, set_light(surface[y][x], 0x060707);
             surface[y][x][3] = -60 / way[1];
@@ -210,6 +210,10 @@ int main(int argc, char **argv)
     glBufferData(GL_UNIFORM_BUFFER, sizeof scene, scene, GL_STATIC_DRAW);
     light(-1, 1, night);
     light(-1, 0, moon);
+    scene[179] = 0.04f; // and without a moon
+    glBufferData(GL_UNIFORM_BUFFER, sizeof scene, scene, GL_STATIC_DRAW);
+    light(-1, 1, faint);
+    light(-1, 0, black);
     scene[179] = 1;
     glBufferData(GL_UNIFORM_BUFFER, sizeof scene, scene, GL_STATIC_DRAW);
     GLint at = glGetUniformLocation(program, "uHookHorizonShadeAt");
@@ -253,7 +257,12 @@ int main(int argc, char **argv)
                 const float *lit = plain[y][x], *ground = dark[y][LAMP];
                 for (int i = 0; i < 3; i++)
                     assert(fabsf(dark[y][x][i] - ground[i]) < 0.02f);
-                if (x < LAMP && y < H / 4) { // by day no brighter than the sun makes it, as in the game
+                if (x < TRACE && y < H / 4) // the light much of the open ground has in the game: the same in all colors
+                    for (int i = 0; i < 3; i++) {
+                        float albedo = (float)(((int)surface[y][x][0] >> (8 * i) & 0xf8) + 4) / 255;
+                        assert(fabsf(faint[y][x][i] - albedo * 0.1f - (black[y][x][i] - albedo * 0.04f * scene[176 + i])) < 0.003f);
+                    }
+                else if (x < LAMP && y < H / 4) { // by day no brighter than the sun makes it, as in the game
                     assert(lit[0] < ground[0] * 1.1f);
                     lit = night[y][x], ground = moon[y][LAMP];
                     assert(lit[0] > ground[0] * 5 && lit[0] / ground[0] > lit[2] / ground[2] * 1.2f);

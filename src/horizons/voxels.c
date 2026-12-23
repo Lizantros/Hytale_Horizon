@@ -18,24 +18,31 @@ typedef struct {
     int count, capacity, failed;
 } List;
 
-// The light of lamps in the low bits of a color, see HvSurfel.
+// The light of a step of `top`. The first one of red and green is just the light that the game gives to much of its
+// open ground: at night it is what one sees there, so any other would make the land brighter or darker than the game's.
+static const float TRACE = 0.05f;
+
+static float light_of(uint32_t level, uint32_t top) { return level == 1 && top == 7 ? TRACE : (float)(level * level) / (float)(top * top); }
+
 // The step of light nearest to it, as they lie far apart at the end: rounding their square root instead gives
-// a trace of light, which there is nearly everywhere, many times its strength.
+// a trace of light many times its strength.
 static uint32_t nearest_step(float light, uint32_t top)
 {
-    light = fminf(fmaxf(light, 0), 1);
-    float low = floorf(sqrtf(light) * (float)top), high = fminf(low + 1, (float)top), squares = (float)(top * top);
-    return (uint32_t)(light - low * low / squares <= high * high / squares - light ? low : high);
+    uint32_t level = 0;
+    while (level < top && light - light_of(level, top) > light_of(level + 1, top) - light)
+        level++;
+    return level;
 }
 
+// The light of lamps in the low bits of a color, see HvSurfel.
 static uint32_t with_glow(uint32_t color, const float glow[GLOW])
 {
     static const uint32_t top[3] = {7, 7, 3};
     uint32_t level[3] = {0}, all = 0;
-    for (int i = 0; i < 3; i++) {
-        level[i] = nearest_step(glow[i], top[i]);
-        all |= level[i];
-    }
+    for (int i = 0; i < 3; i++)
+        all |= level[i] = nearest_step(glow[i], top[i]);
+    if (level[0] == level[1] && fabsf(glow[2] - glow[0]) <= glow[0] * 0.1f)
+        level[2] = level[0] >> 1; // see hv_white
     if (glow[SHINES] >= HALF)
         memcpy(level, top, sizeof level);
     else if (level[0] + level[1] + level[2] == 17)
@@ -77,9 +84,11 @@ static void push_sum(List *l, int x, int y, int z, int kind, int normal, const S
 static void glow_of(const HvSurfel *s, float glow[GLOW])
 {
     glow[SHINES] = (float)hv_shines(s);
-    float level[3] = {(float)(s->color & 7) / 7, (float)(s->color >> 8 & 7) / 7, (float)(s->color >> 17 & 3) / 3};
+    float light[3] = {light_of(s->color & 7, 7), light_of(s->color >> 8 & 7, 7), light_of(s->color >> 17 & 3, 3)};
+    if (hv_white(s))
+        light[2] = light[0];
     for (int i = 0; i < 3; i++)
-        glow[i] = !hv_lit(s) ? 0 : hv_shines(s) ? HALF : level[i] * level[i];
+        glow[i] = !hv_lit(s) ? 0 : hv_shines(s) ? HALF : light[i];
 }
 
 void hv_light(HvSurfel *s, const float light[3])
@@ -674,12 +683,17 @@ int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas, in
     return finish(out, &list);
 }
 
-// Version 7 took the lowest step of blue for hardly any light: at night such land was brighter than the game's.
-static void drop_trace(HvSurfel *s)
+// Up to version 7 the steps were those of the square root, so that a trace of light took the second one, and the first
+// one of blue meant hardly any. Version 8 took that from it: at night such land was brighter than the game's, and yellowish.
+static void restore_trace(HvSurfel *s, int version)
 {
-    if (hv_lit(s) && (s->color >> 17 & 3) == 1 && (s->color & 7) <= 2 && (s->color >> 8 & 7) <= 2)
-        s->color &= ~(1u << 17);
-    if (!(s->color & 0x060707))
+    uint32_t red = s->color & 7, green = s->color >> 8 & 7, blue = s->color >> 17 & 3;
+    if (!hv_lit(s) || red > 2 || green > 2 || blue > (version <= 7))
+        return;
+    if (red == 2 && green == 2)
+        s->color = (s->color & 0xfff8f8f8) | 1 | 1 << 8 | HV_LIT;
+    s->color &= ~(3u << 17);
+    if (!(s->color & 0x0707))
         s->color &= ~HV_LIT;
 }
 
@@ -687,11 +701,11 @@ void hv_modernize(HvNode *node, int version, int finest)
 {
     for (int i = 0; i < node->total; i++) {
         HvSurfel *s = &node->surfels[i];
-        if (version == 7) {
+        if (version >= 7) {
             // Whole faces for the models, some of them a little lower because they lie in water.
-            if (finest && hv_kind(s) < HV_LEAF && s->place >> 22 & 1 && !hv_falls(s, 1))
+            if (version == 7 && finest && hv_kind(s) < HV_LEAF && s->place >> 22 & 1 && !hv_falls(s, 1))
                 s->place &= (1u << 23) - 1;
-            drop_trace(s);
+            restore_trace(s, version);
             continue;
         }
         float glow[GLOW] = {0};
@@ -702,6 +716,7 @@ void hv_modernize(HvNode *node, int version, int finest)
             uint32_t light = s->color >> 24;
             s->place &= ~(1u << 31);
             s->color = (s->color & 0xf8f8f8) | (light & 7) | (light >> 3 & 7) << 8 | light >> 6 << 17 | HV_LIT | 0x55u << 24;
+            restore_trace(s, version);
         }
         if (finest && hv_kind(s) < HV_LEAF && s->place >> 22 & 1)
             s->place &= (1u << 23) - 1;
