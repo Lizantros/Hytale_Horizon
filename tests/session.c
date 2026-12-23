@@ -1,6 +1,6 @@
 // A long journey, to see what the game's thread pays for distant terrain as more and more of it is
 // known. There is no graphics card in this: the time is that of the processor alone.
-// Usage: session <new folder> <detail in percent> <height of the window> <seconds>
+// Usage: session <new folder> <detail in percent> <height of the window> <seconds> <how rough the ground is>
 #include <assert.h>
 #include <math.h>
 #include <stdarg.h>
@@ -14,7 +14,7 @@
 #include "../src/horizons/reach.h"
 #include "../src/horizons/view.h"
 
-enum { BATCHES = 6, EACH = 40, NATIVE_END = 200, SIGHT = 2048, LAYERS = 5, QUADS = 32 * 32 * 24 };
+enum { BATCHES = 6, EACH = 48, NATIVE_END = 200, SIGHT = 2048, LAYERS = 24, QUADS = 32 * 32 * 24 };
 struct HzShared hz;
 struct HzGl gl;
 
@@ -46,6 +46,7 @@ static void APIENTRY upload(GLuint buffer, GLintptr at, GLsizeiptr size, const v
     uploaded += size;
 }
 
+static float rough; // blocks up or down for each block along, at every size
 static float noise(int x, int z)
 {
     uint32_t h = (uint32_t)x * 73856093u ^ (uint32_t)z * 83492791u;
@@ -60,7 +61,7 @@ static int height(int x, int z)
     for (int size = 1, k = 0; size <= 64; size *= 2, k++) {
         int a = x >> k, b = z >> k;
         float u = (float)(x - (a << k)) / (float)size, v = (float)(z - (b << k)) / (float)size;
-        y += (float)size * 0.8f * ((noise(a, b + k * 977) * (1 - u) + noise(a + 1, b + k * 977) * u) * (1 - v) +
+        y += (float)size * rough * ((noise(a, b + k * 977) * (1 - u) + noise(a + 1, b + k * 977) * u) * (1 - v) +
                                    (noise(a, b + 1 + k * 977) * (1 - u) + noise(a + 1, b + 1 + k * 977) * u) * v);
     }
     return 64 + (int)y;
@@ -92,14 +93,16 @@ static void quad(struct Batch *b, int which, const int at[3], int face)
 // The ground of one chunk. Returns its indices.
 static int chunk(struct Batch *b, int which, int cx, int cy, int cz)
 {
-    static int high[34][34];
-    for (int z = 0; z < 34; z++)
+    static int high[34][34], knownX = -1, knownZ;
+    for (int z = 0; z < 34 && (cx != knownX || cz != knownZ); z++)
         for (int x = 0; x < 34; x++)
-            high[z][x] = height(cx * 32 + x - 1, cz * 32 + z - 1) - cy * 32;
+            high[z][x] = height(cx * 32 + x - 1, cz * 32 + z - 1);
+    knownX = cx;
+    knownZ = cz;
     quads = 0;
     for (int z = 1; z < 33; z++)
         for (int x = 1; x < 33; x++) {
-            int h = high[z][x], side[4] = {high[z][x - 1], high[z][x + 1], high[z - 1][x], high[z + 1][x]};
+            int low = cy * 32, h = high[z][x] - low, side[4] = {high[z][x - 1] - low, high[z][x + 1] - low, high[z - 1][x] - low, high[z + 1][x] - low};
             static const int face[4] = {HV_XN, HV_XP, HV_ZN, HV_ZP};
             if (h >= 0 && h < 32)
                 quad(b, which, (int[3]){x - 1, h, z - 1}, HV_YP);
@@ -114,7 +117,7 @@ static void journey(double at, float eye[3])
 {
     double r = 120 * sqrt(at), angle = 1.98 * sqrt(at); // outwards, and never far from what is known
     eye[0] = (float)(8192 + r * cos(angle));
-    eye[1] = 220;
+    eye[1] = 100 + rough * 80;
     eye[2] = (float)(8192 + r * sin(angle));
 }
 
@@ -122,9 +125,10 @@ int main(int argc, char **argv)
 {
     static uint8_t green[32 * 32 * 4];
     HvAtlas atlas;
-    if (argc != 5)
+    if (argc != 6)
         return 2;
     int detail = atoi(argv[2]), window = atoi(argv[3]), length = atoi(argv[4]);
+    rough = (float)atof(argv[5]);
     for (int i = 0; i < 32 * 32; i++)
         green[i * 4 + 1] = green[i * 4 + 3] = 255;
     assert(hv_atlas(&atlas, green, 32, 32, 1));
@@ -215,11 +219,16 @@ int main(int argc, char **argv)
     }
     hw_lock();
     long long surfels[HW_LEVELS] = {0};
+    int columns = 0;
+    for (HwNode *n = hw_nodes(0); n; n = n->next)
+        for (int z = 0; z < 32; z++)
+            columns += __builtin_popcount(n->columns[z]);
     int nodes[HW_LEVELS] = {0};
     for (int l = 0; l < HW_LEVELS; l++)
         for (HwNode *n = hw_nodes(l); n; n = n->next)
             nodes[l]++, surfels[l] += n->data.total;
     hw_unlock();
+    printf("%.1f surfels for each column of blocks\n", (double)surfels[0] / columns);
     for (int l = 0; l < HW_LEVELS; l++)
         printf("level %d: %d nodes in memory, %.1f MB\n", l, nodes[l], (double)surfels[l] * 8 / 1e6);
     double before = seconds();

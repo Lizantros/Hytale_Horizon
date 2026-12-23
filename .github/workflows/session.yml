@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: ["100 1080", "100 1440", "150 1440", "200 1440"]
+        case: ["100 1080", "100 1440", "150 1440", "200 1080", "200 1440"]
     steps:
       - uses: actions/download-artifact@v4
         with: {name: session}
@@ -29,6 +29,6 @@ jobs:
         timeout-minutes: 12
         run: |
           $detail, $height = '${{ matrix.case }}'.Split(' ')
-          .\session.exe known $detail $height 300
+          .\session.exe known $detail $height 300 5.5
           "exit $LASTEXITCODE"
           if ($LASTEXITCODE) { exit 1 }
