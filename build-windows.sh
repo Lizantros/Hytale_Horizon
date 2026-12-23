@@ -19,6 +19,7 @@ if [[ ${1:-} == tests ]]; then # programs for tests/windows.ps1
     build game.exe "$root/tests/game.c" "$root/src/windows/port.c"
     build menu.exe -DCANVAS "$root/tests/menu.c" "$root"/src/menu/{menu,rows,panel,counter,paint}.c "$root"/src/core/*.c "$root"/src/windows/port.c "$root"/src/canvas/canvas.c
     build overlay.exe "-I$root/third_party/vulkan/include" "$root/tests/overlay.c" "$root"/src/windows/{port,overlay}.c
+    build crowded.exe "$root/tests/crowded.c" "$root"/src/horizons/{world,voxels,lakes}.c "$root"/src/windows/port.c
     exit
 fi
 sources=("$root"/src/{core,gl,hook,horizons,menu}/*.c "$root"/src/windows/port.c "$root"/src/canvas/canvas.c)
