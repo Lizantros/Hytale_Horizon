@@ -281,6 +281,30 @@ static void accumulate(Sum *s, const float rgb[3], float sky, float weight)
     s->weight += weight;
 }
 
+// Banners and the like are larger than their block: each part goes to where it is.
+static void add_model(Sum *model, const Quad *q, int block, int face, const float rgb[3], float share)
+{
+    int own[3] = {block & 31, block >> 5 & 31, block >> 10}, first[3], count[3], within = 1;
+    for (int c = 0; c < 3; c++) {
+        within &= q->min[c] > (float)own[c] - 0.3f && q->max[c] < (float)own[c] + 1.3f;
+        int last = (int)ceilf(q->max[c] - 0.05f) - 1;
+        first[c] = (int)floorf(q->min[c] + 0.05f);
+        count[c] = last > first[c] ? last - first[c] + 1 : 1;
+    }
+    int parts = count[0] * count[1] * count[2];
+    // What leans fills only a part of its box, and is taken as one.
+    int leans = (count[0] > 1) + (count[1] > 1) + (count[2] > 1) > 2;
+    if (within || leans || parts > 256) {
+        accumulate(&model[block * 6 + face], rgb, q->sky, share * q->area);
+        return;
+    }
+    for (int i = 0; i < parts; i++) {
+        int x = first[0] + i % count[0], y = first[1] + i / count[0] % count[1], z = first[2] + i / count[0] / count[1];
+        if (!((x | y | z) & ~31)) // the rest lies in another chunk
+            accumulate(&model[cell(x, y, z) * 6 + face], rgb, q->sky, share * q->area / (float)parts);
+    }
+}
+
 int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas, int whole)
 {
     List list = {0};
@@ -344,7 +368,7 @@ int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas, in
             if (kind == HV_MESH_MODELS && effect <= 15) // bending in the wind: plants, as one, or leaves
                 accumulate(v->flags & 2 ? &plant[c] : &leaf[c], rgb, q.sky, share * fminf(q.area, 1));
             else if (kind == HV_MESH_MODELS)
-                accumulate(&model[c * 6 + face], rgb, q.sky, share * q.area);
+                add_model(model, &q, c, face, rgb, share);
         }
     }
     // Other models become a cube with the faces that carry enough of their surface.
@@ -378,6 +402,7 @@ int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas, in
 }
 
 static int is_crystal(const HvSurfel *s) { return s->place >> 22 > HV_WATER_LAST; }
+static int is_object(const HvSurfel *s) { return hv_kind(s) < HV_LEAF && s->place >> 22 & 1; } // at the finest level
 
 int hv_merge(HvNode *out, const HvNode *old, const HvNode *fresh, int mesh)
 {
@@ -394,7 +419,8 @@ int hv_merge(HvNode *out, const HvNode *old, const HvNode *fresh, int mesh)
         if (from != mesh || (kind == HV_WATER && is_crystal(s) != crystal))
             list.list[list.count++] = *s;
     }
-    memcpy(list.list + list.count, fresh->surfels, (size_t)fresh->total * sizeof *list.list);
+    if (fresh->total)
+        memcpy(list.list + list.count, fresh->surfels, (size_t)fresh->total * sizeof *list.list);
     list.count += fresh->total;
     return finish(out, &list);
 }
@@ -453,7 +479,7 @@ static int lowered(const uint8_t *state, const uint8_t *fine, int i, int highest
     return first ? (510 - (highest || !second ? first : second)) / 2 : 0;
 }
 
-int hv_parent(HvNode *out, const HvNode *const part[8])
+int hv_parent(HvNode *out, const HvNode *const part[8], int finest)
 {
     List list = {0};
     uint8_t *state = calloc(WIDE_CELLS, 1), *faces = calloc(WIDE_CELLS, 1);
@@ -497,7 +523,9 @@ int hv_parent(HvNode *out, const HvNode *const part[8])
             }
             state[at] = SOLID;
             fine[at] = (uint8_t)hv_lowered(s);
-            faces[at] |= (uint8_t)(1 << kind);
+            // An object is no part of the ground: what it has no face for is open all the same. Else it
+            // would go on into the unknown air around it, as large blocks.
+            faces[at] |= (uint8_t)(1 << kind | (finest && is_object(s) ? 63 : 0));
             int axis = kind / 2, u = axis == 0 ? 2 : 0, v = axis == 1 ? 2 : 1;
             accumulate(&sum[coarse][kind][(p[u] & 1) | (p[v] & 1) << 1], rgb, sky, 1);
             border[coarse] |= (uint8_t)(1 << kind);

@@ -55,8 +55,8 @@ int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas, in
 // The node with the part that comes from one kind of mesh replaced. Water and crystals are separate
 // meshes of the same kind: they leave each other alone.
 int hv_merge(HvNode *out, const HvNode *old, const HvNode *fresh, int mesh);
-// The node twice as coarse, out of its eight parts (x + 2y + 4z), some of them NULL.
-int hv_parent(HvNode *out, const HvNode *const part[8]);
+// The node twice as coarse, out of its eight parts (x + 2y + 4z), some of them NULL. `finest`: they are chunks.
+int hv_parent(HvNode *out, const HvNode *const part[8], int finest);
 // Height of water in a voxel, in 1/255, from that of the voxel of the finer level at y.
 int hv_water_top(int y, int top);
 void hv_free(HvNode *node);

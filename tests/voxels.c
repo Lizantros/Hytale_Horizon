@@ -63,6 +63,7 @@ static void dig(int k, int water)
 
 int main(void)
 {
+    setvbuf(stdout, NULL, _IONBF, 0);
     static uint8_t green[32 * 32 * 4], empty[32 * 32 * 4];
     for (int i = 0; i < 32 * 32; i++) green[i * 4 + 1] = green[i * 4 + 3] = 255;
     HvAtlas atlas, none;
@@ -81,7 +82,7 @@ int main(void)
     for (int level = 1; level <= 4; level++) {
         const HvNode *part[8] = {&node};
         HvNode up;
-        assert(hv_parent(&up, part));
+        assert(hv_parent(&up, part, level == 1));
         printf("level %d: %d surfels, %d of them leaves\n", level, up.total, up.count[HV_LEAF]);
         assert(up.total > 0);
         for (int i = 0; i < up.total; i++) assert((up.surfels[i].color & 0xffffff) == 0x00ff00);
@@ -101,7 +102,7 @@ int main(void)
     for (int level = 1; level <= 3; level++) {
         const HvNode *part[8] = {&node};
         HvNode up;
-        assert(hv_parent(&up, part) && up.count[HV_LEAF] >= (20 >> level) && up.total == up.count[HV_LEAF]);
+        assert(hv_parent(&up, part, level == 1) && up.count[HV_LEAF] >= (20 >> level) && up.total == up.count[HV_LEAF]);
         for (int i = 0; i < up.total; i++) assert(up.surfels[i].place >> 22 == HV_POST);
         hv_free(&node);
         node = up;
@@ -118,7 +119,7 @@ int main(void)
     assert(hv_chunk(&node, mesh, &atlas, 1));
     const HvNode *part[8] = {&node};
     HvNode up;
-    assert(hv_parent(&up, part) && !up.count[HV_LEAF] && up.total > 0);
+    assert(hv_parent(&up, part, 1) && !up.count[HV_LEAF] && up.total > 0);
     hv_free(&up);
 
     // The surface of a lake stays at the same height, whatever the size of the voxels.
@@ -131,7 +132,7 @@ int main(void)
         memcpy(node.surfels, lake, sizeof lake);
         for (int level = 1; level <= 5; level++) {
             const HvNode *below[8] = {&node};
-            assert(hv_parent(&up, below) && up.count[HV_WATER] == up.total && up.total);
+            assert(hv_parent(&up, below, level == 1) && up.count[HV_WATER] == up.total && up.total);
             for (int i = 0; i < up.total; i++) {
                 float top = ((float)hv_y(&up.surfels[i]) + (float)(up.surfels[i].color >> 24) / 255) * (float)(1 << level);
                 assert(top > (float)height - 0.01f && top < (float)height + 0.13f);
@@ -153,7 +154,7 @@ int main(void)
         for (int level = 1; level <= 5; level++) {
             const HvNode *below[8] = {&node};
             int sides = 0, side = 32 >> level;
-            assert(hv_parent(&up, below) && up.count[HV_YP] == side * side);
+            assert(hv_parent(&up, below, level == 1) && up.count[HV_YP] == side * side);
             for (int i = 0; i < up.total; i++) {
                 const HvSurfel *u = &up.surfels[i];
                 float top = ((float)hv_y(u) + 1 - (float)hv_lowered(u) / 255) * (float)(1 << level);
@@ -176,7 +177,7 @@ int main(void)
     node = (HvNode){.surfels = wet, .total = 4};
     node.count[HV_WATER] = 4;
     const HvNode *shore[8] = {&node};
-    assert(hv_parent(&up, shore) && up.count[HV_WATER] == 2 && up.total == 2);
+    assert(hv_parent(&up, shore, 1) && up.count[HV_WATER] == 2 && up.total == 2);
     for (int i = 0; i < 2; i++)
         assert(up.surfels[i].place >> 22 == 19 && (up.surfels[i].color & 0xffffff) == 0xff0000);
     hv_free(&up);
@@ -201,5 +202,36 @@ int main(void)
     dig(0, 0), dig(1, 0);
     hl_fill(0, 0, 2, basin_node, pour);
     assert(!poured);
+    // A banner high in the air has no underside. It stays as small as it is, at every level.
+    HvSurfel cloth[8];
+    for (int i = 0; i < 8; i++)
+        cloth[i] = (HvSurfel){(uint32_t)(9 | (16 + i % 4) << 5 | 9 << 10 | (i / 4) << 15) | 15u << 18 | 1u << 22, 0x55202020u};
+    node = (HvNode){.surfels = malloc(sizeof cloth), .count = {4, 4}, .total = 8};
+    memcpy(node.surfels, cloth, sizeof cloth);
+    for (int level = 1; level <= 4; level++) {
+        const HvNode *alone[8] = {&node};
+        assert(hv_parent(&up, alone, level == 1));
+        for (int i = 0; i < up.total; i++) // a post, no block
+            assert(up.surfels[i].place >> 22 == HV_POST && hv_x(&up.surfels[i]) == 9 >> level && hv_y(&up.surfels[i]) >> (3 - (level < 3 ? level : 3)) == 2 >> (level > 3));
+        assert(level > 1 || up.total == 2);
+        hv_free(&node);
+        node = up;
+    }
+    hv_free(&node);
+
+    // One large piece of cloth lies in all the blocks it covers, not in the one it hangs from.
+    vertices = count = 0;
+    cube(5, 10, 5);
+    count = 6;
+    for (int k = 0; k < 4; k++) {
+        vertex[k].position[1] = (int16_t)(vertex[k].position[1] == 10 * 512 ? 7 * 512 : 10 * 512);
+        vertex[k].block = 5 | 9 << 5 | 5 << 10;
+        vertex[k].tint |= 16u << 24;
+    }
+    HvMesh hanging[HV_MESHES] = {[HV_MESH_MODELS] = {vertex, indices, 4, count}};
+    assert(hv_chunk(&node, hanging, &atlas, 1) && node.total == 3);
+    for (int i = 0; i < 3; i++)
+        assert(hv_x(&node.surfels[i]) == 5 && hv_z(&node.surfels[i]) == 5 && hv_y(&node.surfels[i]) == 7 + i);
+    hv_free(&node);
     puts("PASS: voxels");
 }

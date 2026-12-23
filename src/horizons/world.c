@@ -17,7 +17,7 @@
 #include <sys/syscall.h>
 #endif
 
-enum { REGION = 8, MAGIC = 0x56485541, VERSION = 5, SAVE_SECONDS = 20 };
+enum { REGION = 8, MAGIC = 0x56485541, VERSION = 6, SAVE_SECONDS = 20 };
 
 enum { GUESS_BLOCKS = 32 };
 
@@ -556,7 +556,7 @@ static void rebuild(HwNode *n)
         }
     }
     HvNode data;
-    if (!hv_parent(&data, part))
+    if (!hv_parent(&data, part, n->level == 1))
         return;
     replace(n, data, columns, mask);
     mark(n);
@@ -663,8 +663,8 @@ static void stay_behind(void)
 #endif
 }
 
-// Coarse levels of earlier versions have their ground and water rounded up to whole voxels. Their
-// files are still good to look at, and are made anew from the finest level one after the other.
+// Coarse levels of earlier versions have objects as large blocks and grass as large leaves, and before
+// that their ground and water rounded up to whole voxels. Their files are still good to look at, and are made anew from the finest level one after the other.
 // Files that were never finished, because the game crashed, go.
 static void find_outdated(void)
 {
