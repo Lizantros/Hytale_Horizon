@@ -9,6 +9,7 @@ typedef struct {
     const char *status, *world;
     int hidden; // distant terrain, with F9
     float cost; // of distant terrain: milliseconds of the graphics card for each frame, negative when not known
+    int detail; // of distant terrain now, in percent
 } MenuFacts;
 int menu_event(const void *event);      // 1: not for the game
 int menu_captures(void);                // the menu has the mouse and the keyboard

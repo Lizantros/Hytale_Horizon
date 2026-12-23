@@ -13,6 +13,7 @@
 #include "hook/frame.h"
 #include "hook/generator.h"
 #include "hook/overlay.h"
+#include "hook/pace.h"
 #include "hook/programs.h"
 #include "hook/terrain.h"
 #include "horizons/horizons.h"
@@ -103,14 +104,14 @@ static void log_changes(void *target, int width, int height)
     wasFocused = focused;
 }
 
-static void log_health(void)
+static void log_health(int detail)
 {
     HzHealth h = hz_health();
     int dropped = terrain_dropped();
     if (h.pictures)
         log_line("terrain: %.1f ms of the game's time for each frame, %.1f at most; %d of %d frames with earlier nodes, %d in a row; "
-                 "missing %d times; fog from %.0f to %.0f",
-                 h.spent * 1000 / h.pictures, h.spentMost * 1000, h.kept, h.pictures, h.keptMost, dropped, h.reachLeast, h.reachMost);
+                 "missing %d times; fog from %.0f to %.0f; detail %d",
+                 h.spent * 1000 / h.pictures, h.spentMost * 1000, h.kept, h.pictures, h.keptMost, dropped, h.reachLeast, h.reachMost, detail);
     if (h.timed)
         log_line("terrain: %.2f ms of the graphics card for each frame, %.2f at most", h.card / h.timed, h.cardMost);
     if (h.pictures)
@@ -132,6 +133,9 @@ EXPORT bool SDL_GL_SwapWindow(void *target)
 
     MenuFacts facts = {.shown = generator_shown(), .generated = generator_most(), .reflex = generator_reflex(), .status = generator_status(),
                        .world = terrain_world(), .hidden = menu_hides(), .cost = hz_cost()};
+    static int detail = 100;
+    if (terrain_lit()) detail = pace_detail(setting[SET_TERRAIN] ? setting[SET_TARGET] : 0, setting[SET_DETAIL], facts.cost, now);
+    terrain_detail(facts.detail = detail);
     measure(&facts, now);
     if (terrain_lit()) generator_scene_ends();
     int compares = terrain_compare(width, height);
@@ -146,7 +150,7 @@ EXPORT bool SDL_GL_SwapWindow(void *target)
         told = now;
         log_line("%.0f fps, slowest hundredth %.0f, %d shown for each, %s", facts.fps, facts.low, generator_shown(),
                  generator_wanted() ? generator_status() : "shown by the game");
-        log_health();
+        log_health(facts.detail);
     }
     frame++;
     return shown ? true : real(target);

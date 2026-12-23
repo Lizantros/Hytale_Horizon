@@ -11,7 +11,7 @@
 
 typedef union { Event event; char room[128]; } Any;
 static double now = 1;
-static MenuFacts facts = {.fps = 72, .low = 58, .ms = 13.9f, .shown = 2, .generated = 5, .reflex = 1, .status = "Reflex + DLSS", .cost = 0.84f,
+static MenuFacts facts = {.fps = 72, .low = 58, .ms = 13.9f, .shown = 2, .generated = 5, .reflex = 1, .status = "Reflex + DLSS", .cost = 0.84f, .detail = 64,
                           .world = "solo-Mon_monde-default-1a2b3c4d"};
 
 static int key(int code, int down)
@@ -205,6 +205,12 @@ int main(int argc, char **argv)
         assert(picture.x >= 0 && picture.y >= 0 && picture.x + picture.width <= sizes[i][0] + 1 && picture.y + picture.height <= sizes[i][1] + 1);
     }
     save(folder, "small", 800, 600);
+    setting[SET_LANGUAGE] = 1;
+    setting[SET_TARGET] = 60;
+    menu.page = PAGE_LOOKS;
+    menu.selected[PAGE_LOOKS] = row_of(SET_TARGET);
+    menu.dirty = 1;
+    save(folder, "automatic", 1920, 1080);
     // Escape closes it, and the game does not see that Escape.
     assert(key(ESC, 1) && !menu_captures());
     keys[ESC] = 1;

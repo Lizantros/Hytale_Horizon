@@ -23,6 +23,12 @@ const Row rows[ROWS_COUNT] = {
       "À quelle distance le terrain se simplifie. Plus haut garde les petits blocs et les feuilles plus loin, et demande plus à la "
       "carte graphique. Plus bas donne une image plus simple et plus calme."},
      {{"Low", "Bas"}, {"Medium", "Moyen"}, {"High", "Élevé"}, {"Ultra", "Ultra"}}},
+    {PAGE_LOOKS, CHOICE, SET_TARGET, {"Automatic detail", "Détail automatique"},
+     {"Lowers the distant detail while the game makes fewer frames per second than this, and raises it again when there is "
+      "time, up to your choice above. Generated frames do not count.",
+      "Baisse le détail au loin tant que le jeu fait moins d'images par seconde que ce nombre, et le remonte quand c'est "
+      "possible, jusqu'à votre choix au-dessus. Les images générées ne comptent pas."},
+     {{"Off", "Désactivé"}, SAME("30 FPS"), SAME("60 FPS"), SAME("90 FPS"), SAME("120 FPS"), SAME("144 FPS")}},
     {PAGE_LOOKS, SWITCH, SET_SMOOTH, {"Smooth detail changes", "Changements de détail doux"},
      {"Hills and trees melt into their finer or coarser shape instead of jumping to it. Costs a little while you move.",
       "Les collines et les arbres passent en fondu à leur forme plus fine ou plus simple, au lieu de changer d'un coup. "

@@ -113,6 +113,10 @@ static void draw_foot(const MenuFacts *facts)
         snprintf(text, sizeof text, "%s", french() ? "Actif, car la génération d'images l'est." : "On, because frame generation is.");
         color = AMBER_INK;
     }
+    if (it->which == SET_TARGET && setting[SET_TARGET]) {
+        snprintf(text, sizeof text, french() ? "Détail en ce moment : %d %%" : "Detail right now: %d%%", facts->detail);
+        color = AMBER_INK;
+    }
     write_line(text, x, FOOT + 126, w, 13.5, 600, color, LEFT_OF);
     if (menu.page > PAGE_LOOKS || facts->cost < 0) return;
     snprintf(text, sizeof text, french() ? "Carte graphique : %.2f ms par image" : "Graphics card: %.2f ms per frame", facts->cost);

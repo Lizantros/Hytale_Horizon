@@ -18,6 +18,7 @@ enum { NATIVE_RADIUS = 384 }; // of the game's terrain, where its fog does not t
 
 static unsigned horizonImage;
 static int hidden; // distant terrain, for a look at the game alone
+static int detail = 100; // see terrain_detail
 static int litFrame, followed, nearRadius, dropped;
 static char worldName[160];
 
@@ -37,7 +38,7 @@ static void follow_world(void)
     const HpPlace *place = hp_poll();
     if (strcmp(worldName, place->ready ? place->name : "")) snprintf(worldName, sizeof worldName, "%s", place->ready ? place->name : "");
     hz_select(setting[SET_TERRAIN]);
-    hz_looks(&(HzLooks){.detail = setting[SET_DETAIL], .smooth = setting[SET_SMOOTH]});
+    hz_looks(&(HzLooks){.detail = detail, .smooth = setting[SET_SMOOTH]});
     hz_place(place);
 }
 
@@ -146,6 +147,7 @@ int terrain_dropped(void)
     dropped = 0;
     return count;
 }
+void terrain_detail(int percent) { detail = percent; }
 int terrain_lit(void) { return litFrame == frame; }
 const char *terrain_world(void) { return worldName; }
 

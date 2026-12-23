@@ -15,6 +15,6 @@ typedef struct {
     Text value[6];
 } Row;
 enum { PAGE_TERRAIN, PAGE_LOOKS, PAGE_SMOOTHNESS, PAGE_INTERFACE, PAGES };
-enum { ROWS_COUNT = 15 };
+enum { ROWS_COUNT = 16 };
 extern const Text pageName[PAGES], pageTitle[PAGES];
 extern const Row rows[ROWS_COUNT];
