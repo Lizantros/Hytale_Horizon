@@ -27,9 +27,9 @@ int renderer_setup(void)
         return 0;
     gl.CreateBuffers(BUFFERS, hz.buffer);
     const int mask = MASK * MASK * MASK_HIGH / 8;
-    int sizes[BUFFERS] = {POOL * (int)sizeof(HvSurfel), mask, mask, MAX_DRAWS * 16, MAX_COMMANDS * 20, QUADS * 12};
-    static uint16_t corners[QUADS][6]; // two triangles out of the four corners of each surfel
-    for (int i = 0; i < QUADS; i++)
+    int sizes[BUFFERS] = {POOL * (int)sizeof(HvSurfel), mask, mask, MAX_DRAWS * 16, MAX_COMMANDS * 20, COMMAND_QUADS * 12};
+    static uint16_t corners[COMMAND_QUADS][6]; // two triangles out of the four corners of each surfel
+    for (int i = 0; i < COMMAND_QUADS; i++)
         for (int k = 0; k < 6; k++)
             corners[i][k] = (uint16_t)(i * 4 + (k < 3 ? k : k == 3 ? 0 : k - 2));
     int pool = POOL;

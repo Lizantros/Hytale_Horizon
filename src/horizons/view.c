@@ -30,9 +30,9 @@ static void emit(const HwNode *n, const float lo[3], float side, int first)
         if (show && open < 0)
             open = at;
         if (!show && open >= 0 && (k == HV_KINDS || n->gpuCount[k])) {
-            for (; open < at && view.commands < MAX_COMMANDS; open += QUADS) {
+            for (; open < at && view.commands < MAX_COMMANDS; open += COMMAND_QUADS) {
                 GLuint *c = view.command[view.commands++];
-                c[0] = (GLuint)(at - open < QUADS ? at - open : QUADS) * 6;
+                c[0] = (GLuint)(at - open < COMMAND_QUADS ? at - open : COMMAND_QUADS) * 6;
                 c[1] = 1;
                 c[2] = 0;
                 c[3] = (GLuint)open * 4;
