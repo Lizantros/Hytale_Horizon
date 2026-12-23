@@ -50,12 +50,13 @@ int pace_detail(int target, int most, float cost, double now)
     int matters = cost < 0 || cost > 0.05f * 1000 / (float)target;
     if (rate < target * 0.95 && matters && pace.detail > LEAST) {
         // Too much was tried: longer until the next time, or it would go up and down forever.
-        pace.wait = pace.tried ? fmin(pace.wait * 2, WAIT_MOST) : WAIT;
+        if (pace.tried) pace.wait = fmin(pace.wait * 2, WAIT_MOST);
         pace.raiseAfter = now + pace.wait;
         pace.tried = 0;
         change(LOWER, now);
     } else if (rate > target * 0.98 && now >= pace.raiseAfter && pace.detail < (float)most) {
         // With a limit on the frame rate, trying is the only way to know.
+        if (pace.tried) pace.wait = fmax(pace.wait / 2, WAIT); // the last try was right
         pace.raiseAfter = now + (rate > target * 1.1 ? SETTLE : pace.wait);
         pace.tried = 1;
         change(HIGHER, now);
