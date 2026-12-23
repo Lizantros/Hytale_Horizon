@@ -14,7 +14,7 @@
 #include "../src/horizons/reach.h"
 #include "../src/horizons/view.h"
 
-enum { BATCHES = 6, EACH = 40, NEAR = 200, FAR = 2048, LAYERS = 5, QUADS = 32 * 32 * 24 };
+enum { BATCHES = 6, EACH = 40, NATIVE_END = 200, SIGHT = 2048, LAYERS = 5, QUADS = 32 * 32 * 24 };
 struct HzShared hz;
 struct HzGl gl;
 
@@ -112,7 +112,7 @@ static int chunk(struct Batch *b, int which, int cx, int cy, int cz)
 
 static void journey(double at, float eye[3])
 {
-    double r = 260 * sqrt(at), angle = 1.9 * sqrt(at); // outwards, and never far from what is known
+    double r = 120 * sqrt(at), angle = 1.98 * sqrt(at); // outwards, and never far from what is known
     eye[0] = (float)(8192 + r * cos(angle));
     eye[1] = 220;
     eye[2] = (float)(8192 + r * sin(angle));
@@ -189,11 +189,11 @@ int main(int argc, char **argv)
         }
         hz.rendered++;
         uploaded = 0;
-        native_update_edge(NEAR);
+        native_update_edge(NATIVE_END);
         double before = seconds();
-        view_choose(scene, window, NEAR, FAR, detail, 0);
+        view_choose(scene, window, NATIVE_END, SIGHT, detail, 0);
         double took = seconds() - before;
-        hw_focus(eye[0], eye[2], NEAR, FAR, view.base);
+        hw_focus(eye[0], eye[2], NATIVE_END, SIGHT, view.base);
         pictures++;
         sum += took;
         worst = fmax(worst, took);
