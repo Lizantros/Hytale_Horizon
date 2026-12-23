@@ -10,11 +10,15 @@ static void icon(int page, double x, double y, unsigned color)
 {
     cairo_set_line_cap(dc, CAIRO_LINE_CAP_ROUND);
     cairo_set_line_join(dc, CAIRO_LINE_JOIN_ROUND);
-    if (page == 0) { // hills under a sun
+    if (page == PAGE_TERRAIN) { // hills under a sun
         static const double far[][2] = {{-14, 9}, {-5, -6}, {1, 3}, {5, -2}, {14, 9}, {-14, 9}};
         stroke(far, 6, x, y, color, 2.3);
         disc(x + 7, y - 9, 2.8, color, 1);
-    } else if (page == 1) { // frames, one after the other
+    } else if (page == PAGE_LOOKS) { // an eye
+        static const double lid[][2] = {{-14, 0}, {-8, -6}, {0, -8.5}, {8, -6}, {14, 0}, {8, 6}, {0, 8.5}, {-8, 6}, {-14, 0}};
+        stroke(lid, 9, x, y, color, 2.3);
+        disc(x, y, 4, color, 1);
+    } else if (page == PAGE_SMOOTHNESS) { // frames, one after the other
         for (int i = 0; i < 3; i++) border(x - 14 + i * 6, y - 10 + i * 3, 16, 14, 3, color, 0.4 + i * 0.3, 2.2);
     } else { // sliders
         static const double knob[] = {5, -5, 2};
@@ -53,7 +57,7 @@ static void draw_row(int row, const MenuFacts *facts)
 {
     const Row *it = &rows[row];
     double y = ROWS + row_place(row) * ROW, middle = y + ROW / 2.0, x = PANEL + 20, right = PANEL + PANEL_W - 32;
-    int chosen = row == menu.selected[menu.page], over = menu.hover.part >= HIT_ROW && menu.hover.index == row;
+    int chosen = row == chosen_row(menu.page), over = menu.hover.part >= HIT_ROW && menu.hover.index == row;
     char text[256];
     if (it->kind == FACT) {
         if (it->which == FACT_WORLD) {
@@ -93,7 +97,7 @@ static void draw_row(int row, const MenuFacts *facts)
 
 static void draw_foot(const MenuFacts *facts)
 {
-    int row = menu.hover.part >= HIT_ROW && rows[menu.hover.index].kind != FACT ? menu.hover.index : menu.selected[menu.page];
+    int row = menu.hover.part >= HIT_ROW && rows[menu.hover.index].kind != FACT ? menu.hover.index : chosen_row(menu.page);
     const Row *it = &rows[row];
     double x = PANEL + 32, w = PANEL_W - 64;
     char text[200];
@@ -103,14 +107,14 @@ static void draw_foot(const MenuFacts *facts)
     unsigned color = MUTED;
     int standard = 0;
     while (settingInfo[it->which].value[standard] != settingInfo[it->which].standard) standard++;
-    const char *value = it->kind == SWITCH ? (french() ? "Désactivé" : "Off") : SAY(it->value[standard]);
+    const char *value = it->kind != SWITCH ? SAY(it->value[standard]) : settingInfo[it->which].standard ? (french() ? "Activé" : "On") : french() ? "Désactivé" : "Off";
     snprintf(text, sizeof text, french() ? "Par défaut : %s" : "Default: %s", value);
     if (it->which == SET_REFLEX && facts->generated && setting[SET_FRAMEGEN] && !setting[SET_REFLEX]) {
         snprintf(text, sizeof text, "%s", french() ? "Actif, car la génération d'images l'est." : "On, because frame generation is.");
         color = AMBER_INK;
     }
     write_line(text, x, FOOT + 126, w, 13.5, 600, color, LEFT_OF);
-    if (menu.page != PAGE_TERRAIN || facts->cost < 0) return;
+    if (menu.page > PAGE_LOOKS || facts->cost < 0) return;
     snprintf(text, sizeof text, french() ? "Carte graphique : %.2f ms par image" : "Graphics card: %.2f ms per frame", facts->cost);
     write_line(text, x + w / 2, FOOT + 126, w / 2, 13.5, 600, INK, RIGHT_OF);
 }

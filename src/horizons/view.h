@@ -10,13 +10,15 @@ typedef struct {
     float eye[3];
     int x, z; // origin of the window the shaders work in, in blocks
     int nativeRadius, farRadius, base, all; // base: where blocks give way to groups of eight; all: also what the game draws
+    unsigned choice; // number of this one
+    float turn;      // how far levels of detail have turned into each other since the one before
     int nodes, commands;
     int kept; // pictures in a row for which it was not chosen anew
-    int32_t node[MAX_DRAWS][4];
+    int32_t node[MAX_DRAWS][4]; // see voxel.vert
     GLuint command[MAX_COMMANDS][5]; // of glMultiDrawElementsIndirect
 } View;
 
 extern View view; // the last one chosen
 
 // When the worker holds the nodes, the last view serves again.
-void view_choose(const float *scene, int height, int nativeRadius, int farRadius, int detail, int all);
+void view_choose(const float *scene, int height, int nativeRadius, int farRadius, const HzLooks *looks, int all);

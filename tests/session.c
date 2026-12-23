@@ -240,7 +240,11 @@ int main(int argc, char **argv)
         uploaded = 0;
         native_update_edge(NATIVE_END);
         double before = seconds();
+#ifdef OLD
         view_choose(scene, window, NATIVE_END, SIGHT, detail, 0);
+#else
+        view_choose(scene, window, NATIVE_END, SIGHT, &(HzLooks){.detail = detail, .smooth = 1}, 0);
+#endif
         double took = seconds() - before;
         hw_focus(eye[0], eye[2], NATIVE_END, SIGHT, view.base);
         pictures++;

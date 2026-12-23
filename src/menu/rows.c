@@ -1,8 +1,8 @@
 // See rows.h.
 #include "menu/rows.h"
 
-const Text pageName[PAGES] = {{"Horizon", "Horizon"}, {"Smoothness", "Fluidité"}, {"Interface", "Interface"}};
-const Text pageTitle[PAGES] = {{"Distant terrain", "Terrain lointain"}, {"Smooth motion", "Fluidité"}, {"Interface", "Interface"}};
+const Text pageName[PAGES] = {{"Horizon", "Horizon"}, {"Looks", "Aspect"}, {"Smoothness", "Fluidité"}, {"Interface", "Interface"}};
+const Text pageTitle[PAGES] = {{"Distant terrain", "Terrain lointain"}, {"Distant looks", "Aspect du lointain"}, {"Smooth motion", "Fluidité"}, {"Interface", "Interface"}};
 const Row rows[ROWS_COUNT] = {
     {PAGE_TERRAIN, CHOICE, SET_TERRAIN, {"Distant terrain", "Terrain lointain"},
      {"Shows the terrain you have already seen beyond the game's view distance. Kept: saved on disk, apart for each world, "
@@ -14,15 +14,19 @@ const Row rows[ROWS_COUNT] = {
      {"How far the terrain you have seen is drawn. Farther takes more graphics memory.",
       "Jusqu'où le terrain déjà vu est affiché. Plus loin demande plus de mémoire graphique."},
      {{"1,024 blocks", "1 024 blocs"}, {"2,048 blocks", "2 048 blocs"}, {"4,096 blocks", "4 096 blocs"}}},
-    {PAGE_TERRAIN, CHOICE, SET_DETAIL, {"Distant detail", "Détail au loin"},
+    {PAGE_TERRAIN, FACT, FACT_WORLD, {"World", "Monde"}, SAME(""), {SAME("")}},
+    {PAGE_TERRAIN, FACT, FACT_HIDE, {"With / without", "Avec / sans"}, SAME(""), {SAME("")}},
+    {PAGE_TERRAIN, FACT, FACT_VIEW, {"Compare view", "Vue comparée"}, SAME(""), {SAME("")}},
+    {PAGE_LOOKS, CHOICE, SET_DETAIL, {"Distant detail", "Détail au loin"},
      {"How soon the terrain gets coarser with distance. Higher keeps small blocks and leaves farther away, and takes more of the "
       "graphics card. Lower looks simpler and calmer.",
       "À quelle distance le terrain se simplifie. Plus haut garde les petits blocs et les feuilles plus loin, et demande plus à la "
       "carte graphique. Plus bas donne une image plus simple et plus calme."},
      {{"Low", "Bas"}, {"Medium", "Moyen"}, {"High", "Élevé"}, {"Ultra", "Ultra"}}},
-    {PAGE_TERRAIN, FACT, FACT_WORLD, {"World", "Monde"}, SAME(""), {SAME("")}},
-    {PAGE_TERRAIN, FACT, FACT_HIDE, {"With / without", "Avec / sans"}, SAME(""), {SAME("")}},
-    {PAGE_TERRAIN, FACT, FACT_VIEW, {"Compare view", "Vue comparée"}, SAME(""), {SAME("")}},
+    {PAGE_LOOKS, SWITCH, SET_SMOOTH, {"Smooth detail changes", "Changements de détail doux"},
+     {"Hills and trees melt into their finer or coarser shape instead of jumping to it. Costs a little while you move.",
+      "Les collines et les arbres passent en fondu à leur forme plus fine ou plus simple, au lieu de changer d'un coup. "
+      "Coûte un peu pendant vos déplacements."}, {SAME("")}},
     {PAGE_SMOOTHNESS, CHOICE, SET_FRAMEGEN, {"Frame generation", "Génération d'images"},
      {"NVIDIA DLSS draws pictures between those of the game. Motion looks smoother, but the game does not react faster. "
       "Needs a GeForce RTX 40 or newer, 3x and more an RTX 50.",

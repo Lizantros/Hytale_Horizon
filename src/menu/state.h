@@ -23,6 +23,7 @@ extern struct Menu {
 extern pthread_mutex_t menuLock;
 
 int first_row(int page);
+int chosen_row(int page); // the one the keyboard is at
 int row_index(int which); // position of a value among those of the setting
 int row_last(int which);
 int row_shown(int row);   // on this computer, with the parts of the mod that are installed

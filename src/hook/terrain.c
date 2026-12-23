@@ -35,7 +35,7 @@ static void follow_world(void)
     const HpPlace *place = hp_poll();
     if (strcmp(worldName, place->ready ? place->name : "")) snprintf(worldName, sizeof worldName, "%s", place->ready ? place->name : "");
     hz_select(setting[SET_TERRAIN]);
-    hz_detail(setting[SET_DETAIL]);
+    hz_looks(&(HzLooks){.detail = setting[SET_DETAIL], .smooth = setting[SET_SMOOTH]});
     hz_place(place);
 }
 

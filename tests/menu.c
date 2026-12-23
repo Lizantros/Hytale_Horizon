@@ -28,6 +28,12 @@ static int mouse(uint32_t type, double x, double y) // in units of the menu
     else any.event.button.button = 1, any.event.button.x = px, any.event.button.y = py;
     return menu_event(&any);
 }
+static int row_of(int which)
+{
+    int row = 0;
+    while (rows[row].kind == FACT || rows[row].which != which) row++;
+    return row;
+}
 static MenuPicture settle(int w, int h)
 {
     MenuPicture picture = {0};
@@ -126,15 +132,22 @@ int main(int argc, char **argv)
     assert(setting[SET_DISTANCE] == 4096); // the last one
     mouse(BUTTON_DOWN, middle - 100, distance);
     assert(setting[SET_DISTANCE] == 2048);
-    mouse(BUTTON_DOWN, RAIL, rail_y(2));
-    assert(menu.page == 2);
+    // A row of its own for each part of the looks.
+    mouse(BUTTON_DOWN, RAIL, rail_y(PAGE_LOOKS));
+    assert(menu.page == PAGE_LOOKS && setting[SET_SMOOTH] == 1);
+    mouse(BUTTON_DOWN, middle, ROWS + ROW * (row_place(row_of(SET_SMOOTH)) + 0.5));
+    assert(setting[SET_SMOOTH] == 0 && chosen_row(PAGE_LOOKS) == row_of(SET_SMOOTH));
+    tap(76);
+    assert(setting[SET_SMOOTH] == 1);
+    mouse(BUTTON_DOWN, RAIL, rail_y(PAGE_INTERFACE));
+    assert(menu.page == PAGE_INTERFACE);
     mouse(BUTTON_DOWN, middle, ROWS + ROW * 0.5);
     assert(setting[SET_COUNTER] == 1);
     mouse(BUTTON_UP, 0, 0);
 
     // The keyboard: pages, choices, the limit of the graphics card, default.
-    tap(43); tap(43);
-    assert(menu.page == 1 && menu.selected[1] == 6);
+    for (int i = 0; i < 3; i++) tap(43);
+    assert(menu.page == PAGE_SMOOTHNESS && chosen_row(menu.page) == row_of(SET_FRAMEGEN));
     facts.generated = 1;
     settle(1920, 1080);
     tap(79); tap(79);
@@ -146,7 +159,7 @@ int main(int argc, char **argv)
     tap(76);
     assert(setting[SET_FRAMEGEN] == 0);
     tap(81);
-    assert(menu.selected[1] == 7);
+    assert(chosen_row(menu.page) == row_of(SET_REFLEX));
     tap(79);
     assert(setting[SET_REFLEX] == 1);
     assert(card_generates("NVIDIA GeForce RTX 5070 Ti Laptop GPU/PCIe/SSE2") && card_generates("NVIDIA RTX PRO 6000") &&
@@ -155,12 +168,12 @@ int main(int argc, char **argv)
     // Without the optional part its page is gone, and with Reflex alone the row of generation.
     facts.generated = 0;
     settle(1920, 1080);
-    assert(menu.page == 1 && menu.selected[1] == 7 && row_place(7) == 0 && !row_shown(6));
+    assert(menu.page == PAGE_SMOOTHNESS && chosen_row(menu.page) == row_of(SET_REFLEX) && row_place(row_of(SET_REFLEX)) == 0 && !row_shown(row_of(SET_FRAMEGEN)));
     facts.reflex = 0;
     settle(1920, 1080);
-    assert(menu.page == 0);
-    tap(43);
-    assert(menu.page == 2 && rail_y(0) + STEP == rail_y(2));
+    assert(menu.page == PAGE_TERRAIN);
+    tap(43); tap(43);
+    assert(menu.page == PAGE_INTERFACE && rail_y(PAGE_LOOKS) + STEP == rail_y(PAGE_INTERFACE));
     save(folder, "without", 1920, 1080);
     facts.generated = 5;
     facts.reflex = 1;

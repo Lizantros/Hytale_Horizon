@@ -5,12 +5,13 @@
 // One quad for each surfel of src/horizons/voxels.h: the face of a voxel, a tuft of leaves, or a post.
 layout(std430,binding=1) readonly buffer Surfels { uvec2 surfels[]; };
 layout(std430,binding=2) readonly buffer Native { uint native[]; };
-layout(location=0) in ivec4 node; // origin in blocks, relative to the window; blocks for one voxel
+// Origin in blocks, relative to the window. Then blocks for one voxel, and above these 6 bits the pixels it may cover.
+layout(location=0) in ivec4 node;
 layout(location=0) uniform mat4 vp;
 layout(location=4) uniform vec3 eye; // relative to the window
 layout(location=5) uniform ivec2 wrap; // chunk of the world at the corner of the window
 flat out vec3 color;
-flat out uint info;   // kind, sky light, detail
+flat out uint info;   // kind, sky light, detail, two bits (see below), and from bit 18 the pixels it may cover
 flat out uint seed;
 layout(location=6) uniform float fade; // from this part of the way to its end the game's terrain turns into this one
 layout(location=7) uniform vec3 tint; // of water, from the weather
@@ -31,13 +32,14 @@ void main() {
     uvec2 s = surfels[gl_VertexID>>2];
     ivec3 voxel = ivec3(s.x&31u,(s.x>>5)&31u,(s.x>>10)&31u);
     uint kind = (s.x>>15)&7u;
-    float scale = float(node.w);
-    ivec3 block = node.xyz + voxel*node.w;
+    int size = node.w&63;
+    float scale = float(size);
+    ivec3 block = node.xyz + voxel*size;
     color = vec3(s.y&255u,(s.y>>8)&255u,(s.y>>16)&255u)/255.0;
     // As in the game's MapChunkVS.glsl. White water got its color there, after it was recorded.
     if (kind == 7u && s.x>>22 == 18u) color *= mix(vec3(1),tint,0.8);
     else if (kind == 7u && s.x>>22 == 20u) color = mix(color,0.88*tint,0.8);
-    info = kind | ((s.x>>18)&15u)<<4 | (s.y>>24)<<8;
+    info = kind | ((s.x>>18)&15u)<<4 | (s.y>>24)<<8 | uint(node.w>>6)<<18;
     seed = uint(block.x*73856093) ^ uint(block.y*19349663) ^ uint(block.z*83492791);
     normal = vec3(0,1,0);
     uv = corner[gl_VertexID&3];

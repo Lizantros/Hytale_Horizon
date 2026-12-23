@@ -3,7 +3,7 @@
 #include "menu/menu.h"
 #include "menu/state.h"
 
-struct Menu menu = {.selected = {0, 6, 10}, .dirty = 1, .most = 0};
+struct Menu menu = {.dirty = 1};
 pthread_mutex_t menuLock = PTHREAD_MUTEX_INITIALIZER;
 
 int first_row(int page)
@@ -43,6 +43,14 @@ int row_place(int row)
     return place;
 }
 
+int chosen_row(int page)
+{
+    int row = menu.selected[page];
+    if (rows[row].page != page) row = first_row(page); // none yet
+    while (!row_shown(row) && row + 1 < ROWS_COUNT && rows[row + 1].page == page) row++;
+    return row;
+}
+
 static Hit find(void);
 
 static int row_at(int place) // on the open page, -1 for none
@@ -55,8 +63,6 @@ static int row_at(int place) // on the open page, -1 for none
 void menu_settle(void)
 {
     if (!page_shown(menu.page)) menu.page = 0;
-    int row = first_row(PAGE_SMOOTHNESS); // generation, and Reflex below it
-    if (!row_shown(menu.selected[PAGE_SMOOTHNESS])) menu.selected[PAGE_SMOOTHNESS] = row_shown(row) ? row : row + 1;
     menu.hover = find();
 }
 
@@ -143,7 +149,7 @@ static void click(void)
 static void press(int key)
 {
     enum { ENTER = 40, ESCAPE = 41, TAB = 43, SPACE = 44, PAGE_UP = 75, DELETE = 76, PAGE_DOWN = 78, RIGHT = 79, LEFT = 80, DOWN = 81, UP = 82 };
-    int row = menu.selected[menu.page];
+    int row = chosen_row(menu.page);
     menu.dirty = 1;
     if (key == ESCAPE) open_menu(0);
     else if (key == TAB || key == PAGE_DOWN) turn_page(1);

@@ -212,6 +212,14 @@ static void settle(void)
 // Without the pixels where the game has its own terrain, which this one only fades into.
 #define OWN(pixel) ((pixel)[3] > 0 && !((unsigned)(pixel)[1] & 1u << 22))
 
+static int melting(void) // nodes that share their pixels with another level of detail
+{
+    int count = 0;
+    for (int i = 0; i < view.nodes; i++)
+        count += view.node[i][3] >> 6 != 0;
+    return count;
+}
+
 static int count_pixels(void)
 {
     readTexture(hz.color, GL_FLOAT, pixels);
@@ -336,6 +344,26 @@ int main(int argc, char **argv)
         }
     printf("from above: %d chunks by the game cover %d pixels, %d gaps around them\n", inside, native, gaps);
     assert(native > 100 && gaps == 0);
+
+    // Levels of detail melt into each other: for a while both are drawn, and between them they leave no
+    // hole. Without it one takes the place of the other at once.
+    for (int smooth = 0; smooth < 2; smooth++) {
+        hz_looks(&(HzLooks){.detail = 50, .smooth = smooth});
+        for (int i = 0; i < 40; i++)
+            render(), usleep(20000);
+        assert(count_pixels() == all && !melting());
+        int coarse = view.nodes, mixed = 0;
+        hz_looks(&(HzLooks){.detail = 200, .smooth = smooth});
+        for (int i = 0; i < 40; i++) {
+            render(), usleep(20000);
+            mixed += melting() > 0;
+            assert(count_pixels() == all);
+        }
+        printf("%d nodes become %d, %d pictures with parts of both\n", coarse, view.nodes, mixed);
+        assert(view.nodes > coarse && !melting() && (mixed > 1) == smooth);
+    }
+    hz_looks(&(HzLooks){.detail = 100});
+    render();
 
     // What it costs the graphics card is known, without waiting for it.
     for (int i = 0; i < 500 && hz_cost() < 0; i++)

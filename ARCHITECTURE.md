@@ -49,6 +49,10 @@ of a voxel, up to level 5. A *surfel* is one visible face, tuft of leaves or pie
 changes, raise `VERSION` in `world.c`: coarse levels are then made again from level 0 in the background,
 and level 0 stays as it is, because the player would have to walk there again.
 
+What the player chooses about the looks arrives in one `HzLooks` (`horizons.h`), from the settings in
+`hook/terrain.c`. With `smooth`, a node and its children are both drawn while one turns into the other,
+and share the pixels between them (`Part` in `view.c`).
+
 The worker owns the nodes. The render thread reads them under `hw_lock`, and only tries to take it: when
 the worker is busy, the last view serves again.
 

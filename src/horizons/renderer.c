@@ -15,9 +15,9 @@ static struct {
     GLuint terrain, cover; // programs
     GLuint nodes, fbo, depth;
     GLuint open; // query: whether the scene leaves any place to distant terrain
-    int detail;
+    HzLooks looks;
     float waterTint[3];
-} renderer = {.detail = 100, .waterTint = {0.1f, 0.5f, 0.8f}};
+} renderer = {.looks = {.detail = 100}, .waterTint = {0.1f, 0.5f, 0.8f}};
 
 int renderer_setup(void)
 {
@@ -147,7 +147,7 @@ void renderer_draw(const float *scene, int depthUnit)
         gl.EndConditionalRender();
 }
 
-void hz_detail(int percent) { renderer.detail = percent; }
+void hz_looks(const HzLooks *looks) { renderer.looks = *looks; }
 void hz_water(const float tint[3]) { memcpy(renderer.waterTint, tint, sizeof renderer.waterTint); }
 
 static void note_health(double spent)
@@ -198,7 +198,7 @@ unsigned hz_render(int frame, const float *scene, int depthUnit, int nearRadius,
     State state;
     gpu_save(&state);
     native_update_edge((float)nearRadius);
-    view_choose(scene, h, nearRadius, farRadius, renderer.detail, compare_active(frame));
+    view_choose(scene, h, nearRadius, farRadius, &renderer.looks, compare_active(frame));
     hw_focus(scene[132], scene[134], nearRadius, farRadius, view.base);
     timer_begin();
     renderer_draw(scene, depthUnit);

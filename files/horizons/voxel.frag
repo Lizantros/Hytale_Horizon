@@ -13,6 +13,11 @@ float hash(uint n) {
     return float(n&65535u)/65535.0;
 }
 void main() {
+    uint part = info>>18;
+    if (part != 0u) { // a level of detail that turns into another one: each pixel goes to one of both
+        uint at = uint(64.0*fract(52.9829189*fract(dot(floor(gl_FragCoord.xy),vec2(0.06711056,0.00583715)))));
+        if (at < (part&127u) || at >= part>>7) discard;
+    }
     uint kind = info&7u, detail = info>>8&255u;
     vec3 rgb = color, n = normal;
     if ((info&65536u) != 0u) rgb *= 0.9+0.2*hash(seed); // a post
