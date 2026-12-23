@@ -1,4 +1,5 @@
 // What must not get lost or go wrong between a mesh and the coarsest level.
+#include "../src/horizon_lakes.h"
 #include "../src/horizon_voxels.h"
 #include <assert.h>
 #include <stdio.h>
@@ -30,6 +31,34 @@ static void cube(int x, int y, int z) // six faces of one block
         for (int k = 0; k < 6; k++) indices[count++] = (uint32_t)(vertices + order[k]);
         vertices += 4;
     }
+}
+
+// Two nodes side by side: a basin at y 5 with a rim at y 20 all around, water at y 10 in the first.
+static HvSurfel basin[2][32 * 32 * 2];
+static HvNode basins[2];
+static int poured;
+static const HvNode *basin_node(int x, int y, int z) { return !y && !z && (x == 0 || x == 1) ? &basins[x] : NULL; }
+static void pour(int x, int y, int z, const HvSurfel *water, int count)
+{
+    assert(x == 1 && !y && !z);
+    for (int i = 0; i < count; i++)
+        assert(hv_y(&water[i]) == 10 && hv_x(&water[i]) < 31 && hv_z(&water[i]) > 0 && hv_z(&water[i]) < 31 && water[i].color == 0xe0ffff00u);
+    poured += count;
+}
+static void dig(int k, int water)
+{
+    int count = 0;
+    basins[k] = (HvNode){.surfels = basin[k]};
+    for (int i = 0; i < 32 * 32; i++) {
+        int x = i & 31, z = i >> 5, rim = !z || z == 31 || x == (k ? 31 : 0);
+        basin[k][count++] = (HvSurfel){(uint32_t)(x | (rim ? 20 : 5) << 5 | z << 10 | HV_YP << 15), 0};
+    }
+    basins[k].count[HV_YP] = count;
+    for (int i = 0; i < 32 * 32; i++)
+        if ((i & 31) && (i >> 5) && (i >> 5) != 31 && i % 32 < water)
+            basin[k][count++] = (HvSurfel){(uint32_t)((i & 31) | 10 << 5 | (i >> 5) << 10 | HV_WATER << 15 | 15 << 18) | 19u << 22, 0xe0ffff00u};
+    basins[k].count[HV_WATER] = count - basins[k].count[HV_YP];
+    basins[k].total = count;
 }
 
 int main(void)
@@ -151,5 +180,26 @@ int main(void)
     for (int i = 0; i < 2; i++)
         assert(up.surfels[i].place >> 22 == 19 && (up.surfels[i].color & 0xffffff) == 0xff0000);
     hv_free(&up);
+
+    // Crystals in a mesh of their own leave the water of the chunk alone, and the other way around.
+    HvSurfel gem = {3u | HV_WATER << 15 | 30u << 22, 0xff00ffffu};
+    HvNode gems = {.surfels = &gem, .total = 1}, both, again;
+    gems.count[HV_WATER] = 1;
+    assert(hv_merge(&both, &node, &gems, HV_MESH_FLUIDS) && both.count[HV_WATER] == 5);
+    assert(hv_merge(&again, &both, &node, HV_MESH_FLUIDS) && again.count[HV_WATER] == 5);
+    hv_free(&both);
+    hv_free(&again);
+
+    // Water that was never recorded is found again from its neighbour, but does not spill.
+    dig(0, 32), dig(1, 0);
+    hl_fill(0, 0, 2, basin_node, pour);
+    assert(poured == 31 * 30);
+    poured = 0;
+    dig(1, 4); // known water that ends in the open: this one is not a still lake
+    hl_fill(0, 0, 2, basin_node, pour);
+    assert(!poured);
+    dig(0, 0), dig(1, 0);
+    hl_fill(0, 0, 2, basin_node, pour);
+    assert(!poured);
     puts("PASS: voxels");
 }

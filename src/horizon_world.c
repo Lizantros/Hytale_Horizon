@@ -1,4 +1,5 @@
 #include "horizon_world.h"
+#include "horizon_lakes.h"
 #include <dirent.h>
 #include <errno.h>
 #include <math.h>
@@ -14,7 +15,7 @@
 #include <sys/syscall.h>
 #endif
 
-enum { BUCKETS = 1 << 14, REGION = 8, MAGIC = 0x56485541, VERSION = 4, SAVE_SECONDS = 20 };
+enum { BUCKETS = 1 << 14, REGION = 8, MAGIC = 0x56485541, VERSION = 5, SAVE_SECONDS = 20 };
 
 enum { GUESS_BLOCKS = 32 };
 
@@ -66,7 +67,7 @@ static struct {
     HwJob refused[HW_REFUSED];
     int refusedCount;
     Column *outdated;
-    int outdatedCount, outdatedCapacity;
+    int outdatedCount, outdatedCapacity, filled;
 } hw = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER};
 
 static double seconds(void)
@@ -436,6 +437,19 @@ static void replace(HwNode *n, HvNode data, const uint32_t columns[HV_SIDE], uin
     hv_free(&old);
 }
 
+static void store(HwNode *n, HvNode data)
+{
+    uint32_t columns[HV_SIDE] = {0};
+    for (int i = 0; i < data.total; i++) {
+        const HvSurfel *s = &data.surfels[i];
+        int kind = hv_kind(s);
+        if (kind == HV_YP || kind >= HV_LEAF)
+            columns[hv_z(s)] |= 1u << hv_x(s);
+    }
+    replace(n, data, columns, 0);
+    mark(n);
+}
+
 static void take(HwJob *job)
 {
     block_of(0, job->x, job->z);
@@ -475,15 +489,7 @@ static void take(HwJob *job)
         hv_free(&merged);
         return;
     }
-    uint32_t columns[HV_SIDE] = {0};
-    for (int i = 0; i < merged.total; i++) {
-        const HvSurfel *s = &merged.surfels[i];
-        int kind = hv_kind(s);
-        if (kind == HV_YP || kind >= HV_LEAF)
-            columns[hv_z(s)] |= 1u << hv_x(s);
-    }
-    replace(n, merged, columns, 0);
-    mark(n);
+    store(n, merged);
 }
 
 static void rebuild(HwNode *n)
@@ -616,7 +622,7 @@ static void stay_behind(void)
 // files are still good to look at, and are made anew from the finest level one after the other.
 static void find_outdated(void)
 {
-    hw.outdatedCount = 0;
+    hw.outdatedCount = hw.filled = 0;
     DIR *d = opendir(hw.path);
     for (struct dirent *e; d && (e = readdir(d));) {
         Column c;
@@ -639,6 +645,32 @@ static void find_outdated(void)
         hw.log("horizons: %d files of an earlier version to bring up to date", hw.outdatedCount);
 }
 
+static const HvNode *finest(int x, int y, int z)
+{
+    HwNode *n = find(0, x, y, z);
+    return n && n->data.total ? &n->data : NULL;
+}
+
+static void put_water(int x, int y, int z, const HvSurfel *water, int count)
+{
+    HwNode *n = find(0, x, y, z);
+    HvNode merged, fresh = {.surfels = (HvSurfel *)water, .total = count};
+    fresh.count[HV_WATER] = count;
+    if (n && hv_merge(&merged, &n->data, &fresh, HV_MESH_FLUIDS)) {
+        store(n, merged);
+        hw.filled += count;
+    }
+}
+
+// Earlier versions lost the water of many chunks, where a crystal in the same chunk replaced it.
+static void fill_lakes(int x, int z, int side)
+{
+    for (int bz = z - HL_MARGIN; bz < z + side + HL_MARGIN; bz += REGION)
+        for (int bx = x - HL_MARGIN; bx < x + side + HL_MARGIN; bx += REGION)
+            block_of(0, bx, bz);
+    hl_fill(x, z, side, finest, put_water);
+}
+
 // The nearest one. Its nodes pull in the finer ones, and the coarser ones follow.
 static void renew_one(void)
 {
@@ -648,6 +680,7 @@ static void renew_one(void)
             best = i;
     Column c = hw.outdated[best];
     hw.outdated[best] = hw.outdated[--hw.outdatedCount];
+    fill_lakes(c.x * REGION * 2, c.z * REGION * 2, REGION * 2);
     Block *b = block_of(1, c.x * REGION, c.z * REGION);
     if (!b)
         return;
@@ -658,7 +691,7 @@ static void renew_one(void)
         if (in_block(n, &block))
             queue_rebuild(n);
     if (!hw.outdatedCount)
-        hw.log("horizons: the last file of an earlier version is being brought up to date");
+        hw.log("horizons: the last file of an earlier version is being brought up to date, %d columns of water were missing", hw.filled);
 }
 
 static void *work(void *unused)
