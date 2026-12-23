@@ -216,6 +216,8 @@ static void APIENTRY my_glLinkProgram(GLuint id)
             if (block != GL_INVALID_INDEX) found.block = (int)block;
             // The block is declared even where the lights themselves are in the texture.
             if (lights != GL_INVALID_INDEX && found.lights >= 0 && lists_numbers(id)) found.lightBlock = (int)lights;
+            static int told;
+            if (found.lights >= 0 && !told++) log_line("lights of objects: the game has a pass for them, listed in %s", found.lightBlock >= 0 ? "a block" : "a texture");
             // Never the unit of another kind of texture, not even while there is no terrain.
             if (found.horizon >= 0) r_glProgramUniform1i(id, found.horizon, HORIZON_UNIT);
             if (found.shade >= 0) r_glProgramUniform1i(id, found.shade, SHADE_UNIT);
