@@ -19,7 +19,7 @@ flat out float share; // of this terrain, where the game has its own
 out vec2 uv;
 out float viewDepth;
 
-const vec2 corner[6] = vec2[6](vec2(0),vec2(1,0),vec2(1),vec2(0),vec2(1),vec2(0,1));
+const vec2 corner[4] = vec2[4](vec2(0),vec2(1,0),vec2(1),vec2(0,1));
 // Where the game's terrain ends, in each direction around the camera.
 layout(location=8) uniform float edge[32];
 float edgeTowards(vec2 way) {
@@ -28,7 +28,7 @@ float edgeTowards(vec2 way) {
     return mix(edge[first&31],edge[(first+1)&31],fract(sector));
 }
 void main() {
-    uvec2 s = surfels[gl_VertexID/6];
+    uvec2 s = surfels[gl_VertexID>>2];
     ivec3 voxel = ivec3(s.x&31u,(s.x>>5)&31u,(s.x>>10)&31u);
     uint kind = (s.x>>15)&7u;
     float scale = float(node.w);
@@ -40,7 +40,7 @@ void main() {
     info = kind | ((s.x>>18)&15u)<<4 | (s.y>>24)<<8;
     seed = uint(block.x*73856093) ^ uint(block.y*19349663) ^ uint(block.z*83492791);
     normal = vec3(0,1,0);
-    uv = corner[gl_VertexID%6];
+    uv = corner[gl_VertexID&3];
     vec3 p = vec3(block) - eye;
     // Chunks that Hytale draws in this frame, 64x64 around the camera and 32 high.
     ivec3 chunk = block>>5;
@@ -49,7 +49,8 @@ void main() {
         && (native[((chunk.z+wrap.y)&63)*64+((chunk.x+wrap.x)&63)] & (1u<<chunk.y)) != 0u;
     share = 1.0;
     vec2 way = p.xz+scale*0.5;
-    float end = edgeTowards(way);
+    // Most surfels are far from there, and need not know.
+    float end = hidden || kind == 7u ? edgeTowards(way) : 0.0;
     // The game draws its water after everything else, and one sees through it to a ground that may
     // lie beyond the end of its terrain. There this water stays behind the game's, seen from above.
     bool water = kind == 7u && length(way) < end;

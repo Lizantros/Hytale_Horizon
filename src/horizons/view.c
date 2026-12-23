@@ -30,11 +30,14 @@ static void emit(const HwNode *n, const float lo[3], float side, int first)
         if (show && open < 0)
             open = at;
         if (!show && open >= 0 && (k == HV_KINDS || n->gpuCount[k])) {
-            GLuint *c = view.command[view.commands++];
-            c[0] = (GLuint)(at - open) * 6;
-            c[1] = 1;
-            c[2] = (GLuint)open * 6;
-            c[3] = (GLuint)view.nodes;
+            for (; open < at && view.commands < MAX_COMMANDS; open += QUADS) {
+                GLuint *c = view.command[view.commands++];
+                c[0] = (GLuint)(at - open < QUADS ? at - open : QUADS) * 6;
+                c[1] = 1;
+                c[2] = 0;
+                c[3] = (GLuint)open * 4;
+                c[4] = (GLuint)view.nodes;
+            }
             open = -1;
         }
     }
@@ -163,5 +166,5 @@ void view_choose(const float *scene, int height, int nativeRadius, int farRadius
     if (hz.plain)
         return;
     gl.NamedBufferSubData(hz.buffer[NODES], 0, view.nodes * 16, view.node);
-    gl.NamedBufferSubData(hz.buffer[COMMANDS], 0, view.commands * 16, view.command);
+    gl.NamedBufferSubData(hz.buffer[COMMANDS], 0, view.commands * (int)sizeof *view.command, view.command);
 }

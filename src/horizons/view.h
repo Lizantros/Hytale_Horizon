@@ -2,7 +2,8 @@
 #pragma once
 #include "horizons/terrain.h"
 
-enum { MAX_DRAWS = 8192, WINDOW = 256 }; // nodes; chunks
+enum { MAX_DRAWS = 8192, MAX_COMMANDS = MAX_DRAWS * 4, WINDOW = 256 }; // nodes; chunks
+enum { QUADS = 16000 }; // surfels that one command draws at most: indices of 16 bits reach their corners
 
 typedef struct {
     const float *vp;
@@ -12,7 +13,7 @@ typedef struct {
     int nodes, commands;
     int kept; // pictures in a row for which it was not chosen anew
     int32_t node[MAX_DRAWS][4];
-    GLuint command[MAX_DRAWS * 4][4];
+    GLuint command[MAX_COMMANDS][5]; // of glMultiDrawElementsIndirect
 } View;
 
 extern View view; // the last one chosen

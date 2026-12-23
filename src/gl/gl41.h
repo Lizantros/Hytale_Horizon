@@ -8,5 +8,5 @@ int gl41_needed(GlProc (*get)(const char *));
 GlProc gl41_proc(const char *name); // after gl41_needed; the driver's own where it has it
 // Without buffers that stay mapped: brings what the GPU has copied to where glMapNamedBufferRange said.
 void gl41_fetch(GLuint buffer, GLsizeiptr size);
-// glMultiDrawArraysIndirect with the node of each command in a uniform.
-void gl41_draw(const GLuint (*command)[4], const GLint (*node)[4], int commands);
+// glMultiDrawElementsIndirect with the node of each command in a uniform, and indices of 16 bits.
+void gl41_draw(const GLuint (*command)[5], const GLint (*node)[4], int commands);

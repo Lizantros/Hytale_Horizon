@@ -26,7 +26,11 @@ int renderer_setup(void)
         return 0;
     gl.CreateBuffers(BUFFERS, hz.buffer);
     const int mask = MASK * MASK * MASK_HIGH / 8;
-    int sizes[BUFFERS] = {POOL * (int)sizeof(HvSurfel), mask, mask, MAX_DRAWS * 16, MAX_DRAWS * 4 * 16};
+    int sizes[BUFFERS] = {POOL * (int)sizeof(HvSurfel), mask, mask, MAX_DRAWS * 16, MAX_COMMANDS * 20, QUADS * 12};
+    static uint16_t corners[QUADS][6]; // two triangles out of the four corners of each surfel
+    for (int i = 0; i < QUADS; i++)
+        for (int k = 0; k < 6; k++)
+            corners[i][k] = (uint16_t)(i * 4 + (k < 3 ? k : k == 3 ? 0 : k - 2));
     int pool = POOL;
     if (hz.plain) {
         GLint most = 0;
@@ -41,7 +45,8 @@ int renderer_setup(void)
     }
     for (int i = 0; i < BUFFERS; i++) {
         static const uint32_t nothing[MASK * MASK * MASK_HIGH / 32];
-        gl.NamedBufferStorage(hz.buffer[i], sizes[i], i == NONE ? nothing : NULL, GL_DYNAMIC_STORAGE_BIT);
+        const void *start = i == NONE ? (const void *)nothing : i == CORNERS ? corners : NULL;
+        gl.NamedBufferStorage(hz.buffer[i], sizes[i], start, GL_DYNAMIC_STORAGE_BIT);
         GLint allocated = 0;
         gl.GetNamedBufferParameteriv(hz.buffer[i], GL_BUFFER_SIZE, &allocated);
         if (allocated != sizes[i]) {
@@ -52,6 +57,7 @@ int renderer_setup(void)
     pool_setup(pool);
     gl.CreateVertexArrays(1, &hz.vao);
     gl.CreateVertexArrays(1, &renderer.nodes);
+    gl.VertexArrayElementBuffer(renderer.nodes, hz.buffer[CORNERS]);
     gl.VertexArrayVertexBuffer(renderer.nodes, 0, hz.buffer[NODES], 0, 16);
     gl.EnableVertexArrayAttrib(renderer.nodes, 0);
     gl.VertexArrayAttribIFormat(renderer.nodes, 0, 4, GL_INT, 0);
@@ -120,12 +126,12 @@ void renderer_draw(const float *scene, int depthUnit)
     gl.Uniform1f(6, FADE);
     gl.Uniform3f(7, renderer.waterTint[0], renderer.waterTint[1], renderer.waterTint[2]);
     gl.BindVertexArray(renderer.nodes);
-    if (hz.plain) {
+    if (hz.plain)
         gl41_draw(view.command, view.node, view.commands);
-        return;
+    else {
+        gl.BindBuffer(GL_DRAW_INDIRECT_BUFFER, hz.buffer[COMMANDS]);
+        gl.MultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_SHORT, NULL, view.commands, 0);
     }
-    gl.BindBuffer(GL_DRAW_INDIRECT_BUFFER, hz.buffer[COMMANDS]);
-    gl.MultiDrawArraysIndirect(GL_TRIANGLES, NULL, view.commands, 0);
 }
 
 void hz_detail(int percent) { renderer.detail = percent; }
