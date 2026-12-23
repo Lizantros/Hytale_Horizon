@@ -170,9 +170,9 @@ static int by_node(const void *a, const void *b)
 
 static int height_at(const Field *f, int at) { return (int)lroundf(f->ground[at].height); }
 
-void hg_fill(int x, int z, int side, const HvNode *(*node)(int, int, int), void (*put)(int, int, int, const HvSurfel *, int))
+void hm_fill(int x, int z, int side, const HvNode *(*node)(int, int, int), void (*put)(int, int, int, const HvSurfel *, int))
 {
-    int nodes = side + 2 * HG_MARGIN;
+    int nodes = side + 2 * HM_MARGIN;
     Field f = {.wide = nodes * HV_SIDE, .cells = nodes * nodes * HV_SIDE * HV_SIDE};
     Faces faces = {0};
     HvSurfel *some = NULL;
@@ -182,8 +182,8 @@ void hg_fill(int x, int z, int side, const HvNode *(*node)(int, int, int), void 
     f.queue = calloc((size_t)f.cells, sizeof *f.queue);
     if (!f.state || !f.ground || !f.next || !f.queue)
         goto done;
-    x -= HG_MARGIN;
-    z -= HG_MARGIN;
+    x -= HM_MARGIN;
+    z -= HM_MARGIN;
     for (int i = 0; i < nodes * nodes; i++)
         for (int y = 0; y < NODES_UP; y++)
             look(&f, node(x + i % nodes, y, z + i / nodes), i % nodes, y, i / nodes);

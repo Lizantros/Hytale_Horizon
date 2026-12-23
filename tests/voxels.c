@@ -245,13 +245,13 @@ int main(void)
 
     // Ground that was never recorded is guessed from what is around it, but not where the land just ends.
     lay(20, 76, 30, 70);
-    hg_fill(0, 0, 3, land_node, lay_guess);
+    hm_fill(0, 0, 3, land_node, lay_guess);
     assert(guesses == 56 * 40 && sides > 0);
     for (int z = 30; z < 70; z++)
         for (int x = 20; x < 76; x++)
             assert(abs(guessed[z][x] - climb(x)) <= 3 && abs(guessed[z][x] - (x > 20 ? guessed[z][x - 1] : climb(19))) <= 2);
     lay(20, 76, 30, 96);
-    hg_fill(0, 0, 3, land_node, lay_guess);
+    hm_fill(0, 0, 3, land_node, lay_guess);
     assert(!guesses && !sides);
 
     // A banner high in the air has no underside. It stays as small as it is, at every level.

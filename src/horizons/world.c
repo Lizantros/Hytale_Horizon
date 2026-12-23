@@ -929,10 +929,10 @@ static void put_ground(int x, int y, int z, const HvSurfel *ground, int count)
 static void fill_gaps(int x, int z)
 {
     enum { AREA = REGION * 2 };
-    for (int bz = z * AREA - HG_MARGIN; bz < (z + 1) * AREA + HG_MARGIN; bz += REGION)
-        for (int bx = x * AREA - HG_MARGIN; bx < (x + 1) * AREA + HG_MARGIN; bx += REGION)
+    for (int bz = z * AREA - HM_MARGIN; bz < (z + 1) * AREA + HM_MARGIN; bz += REGION)
+        for (int bx = x * AREA - HM_MARGIN; bx < (x + 1) * AREA + HM_MARGIN; bx += REGION)
             block_of(0, bx, bz);
-    hg_fill(x * AREA, z * AREA, AREA, finest, put_ground);
+    hm_fill(x * AREA, z * AREA, AREA, finest, put_ground);
 }
 
 // The real ground of a chunk: what was guessed above or below it goes.

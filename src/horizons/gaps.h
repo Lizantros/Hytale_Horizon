@@ -4,9 +4,9 @@
 #pragma once
 #include "horizons/voxels.h"
 
-enum { HG_MARGIN = 8 }; // nodes around the area that are looked at as well
+enum { HM_MARGIN = 8 }; // nodes around the area that are looked at as well
 
 // `node` returns a node of the finest level, or NULL. `put` receives all the guessed ground of one.
 // The area begins at node (x, z) and is `side` nodes wide.
-void hg_fill(int x, int z, int side, const HvNode *(*node)(int x, int y, int z),
+void hm_fill(int x, int z, int side, const HvNode *(*node)(int x, int y, int z),
              void (*put)(int x, int y, int z, const HvSurfel *ground, int count));
