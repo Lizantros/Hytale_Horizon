@@ -1,5 +1,6 @@
 // What must not get lost or go wrong between a mesh and the coarsest level.
 #include "../src/horizons/crowns.h"
+#include "../src/horizons/glow.h"
 #include "../src/horizons/lakes.h"
 #include "../src/horizons/voxels.h"
 #include "trees.h"
@@ -185,6 +186,32 @@ int main(void)
             node = up;
         }
     }
+
+    // What lava lights around it, where no light was recorded: the floor and a wall, also in the next chunk,
+    // but not the floor behind the wall, and nothing that has light of its own.
+    HvSurfel cave[32 * 32 + 27 * 32 + 1], next[32 * 32];
+    int parts = 0;
+    for (int i = 0; i < 32 * 32; i++)
+        cave[i] = next[i] = (HvSurfel){(uint32_t)((i & 31) | 4 << 5 | (i >> 5) << 10 | HV_YP << 15), 0x55808080u};
+    hv_light(&cave[16 * 32 + 6], (float[3]){0, 0, 1});
+    parts = 32 * 32;
+    for (int i = 0; i < 27 * 32; i++)
+        cave[parts++] = (HvSurfel){(uint32_t)(12 | (i / 32 + 5) << 5 | (i & 31) << 10 | HV_XN << 15), 0x55808080u};
+    cave[parts++] = (HvSurfel){4 | 4 << 5 | 16 << 10 | HV_WATER << 15 | (uint32_t)HV_LAVA << 22, 0xff2069f9u};
+    HvNode room = {.surfels = cave, .total = parts, .count = {[HV_YP] = 32 * 32, [HV_XN] = 27 * 32, [HV_WATER] = 1}};
+    HvNode aside = {.surfels = next, .total = 32 * 32, .count = {[HV_YP] = 32 * 32}}, glow;
+    const HvNode *around[27] = {[13] = &room, [12] = &aside};
+    assert(hg_light(&glow, around) && glow.total == parts && !memcmp(glow.count, room.count, sizeof glow.count));
+    const HvSurfel *floor = glow.surfels + 16 * 32;
+    assert((floor[5].color & 7) > (floor[10].color & 7) && (floor[5].color & 7) > (floor[5].color >> 8 & 7) && !hv_shines(&floor[5]));
+    assert(hv_lit(&floor[11]) && hv_lit(&glow.surfels[32 * 32 + 16]) && !hv_lit(&floor[12]) && !hv_lit(&floor[20]) && !hv_lit(&glow.surfels[4]));
+    assert(floor[6].color == cave[16 * 32 + 6].color && hv_rgb(&floor[5]) == 0x848484);
+    hv_free(&glow);
+    around[13] = &aside, around[12] = NULL, around[14] = &room;
+    assert(hg_light(&glow, around) && hv_lit(&glow.surfels[16 * 32 + 31]) && !hv_lit(&glow.surfels[16 * 32 + 10]));
+    hv_free(&glow);
+    around[14] = NULL;
+    assert(!hg_light(&glow, around));
 
     // Files of earlier versions: any color may end in the bit that now stands for lamps.
     HvSurfel past[4] = {{HV_YP << 15, 0x55ffffffu}, {HV_YP << 15 | 1u << 31, (7u | 4 << 3 | 1 << 6) << 24 | 0x806040u},

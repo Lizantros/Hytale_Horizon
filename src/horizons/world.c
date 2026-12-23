@@ -2,6 +2,7 @@
 #include "core/clock.h"
 #include "core/log.h"
 #include "horizons/crowns.h"
+#include "horizons/glow.h"
 #include "horizons/lakes.h"
 #include <dirent.h>
 #include <errno.h>
@@ -20,6 +21,7 @@
 
 enum { REGION = 8, MAGIC = 0x56485541, VERSION = 7, SAVE_SECONDS = 20 };
 
+enum { WIDE = REGION * 2 }; // chunks along a file of level 1
 enum { GUESS_BLOCKS = 32 };
 
 // A block of another folder, read to compare it.
@@ -72,6 +74,8 @@ static struct {
     int refusedCount;
     Column *outdated;
     int outdatedCount, outdatedCapacity, filled;
+    Column renewed; // the one that is worked on
+    int unlit;      // columns of chunks in it that are still to be done
     // Trees without leaves, see crowns.h: chunks whose wood is to be looked at, then those it reaches.
     struct {
         HwNode **node;
@@ -843,7 +847,7 @@ static void stay_behind(void)
 // Files that were never finished, because the game crashed, go.
 static void find_outdated(void)
 {
-    hw.outdatedCount = hw.filled = 0;
+    hw.outdatedCount = hw.filled = hw.unlit = 0;
     DIR *d = opendir(hw.path);
     for (struct dirent *e; d && (e = readdir(d));) {
         Column c;
@@ -896,17 +900,42 @@ static void fill_lakes(int x, int z, int side)
     hl_fill(x, z, side, finest, put_water);
 }
 
-// The nearest one. Its nodes pull in the finer ones, and the coarser ones follow.
+static void light_chunk(int x, int y, int z)
+{
+    HwNode *n = find(0, x, y, z);
+    const HvNode *near[27];
+    HvNode lit;
+    for (int i = 0; n && i < 27; i++)
+        near[i] = finest(x + i % 3 - 1, y + i / 3 % 3 - 1, z + i / 9 - 1);
+    if (n && hg_light(&lit, near))
+        store(n, lit, n->childMask);
+}
+
+// The nearest file. Its nodes pull in the finer ones, and the coarser ones follow.
 static void renew_one(void)
 {
     int best = 0;
     for (int i = 1; i < hw.outdatedCount; i++)
         if (block_distance(1, hw.outdated[i].x, hw.outdated[i].z) < block_distance(1, hw.outdated[best].x, hw.outdated[best].z))
             best = i;
-    Column c = hw.outdated[best];
+    hw.renewed = hw.outdated[best];
     hw.outdated[best] = hw.outdated[--hw.outdatedCount];
-    fill_lakes(c.x * REGION * 2, c.z * REGION * 2, REGION * 2);
-    Block *b = block_of(1, c.x * REGION, c.z * REGION);
+    fill_lakes(hw.renewed.x * WIDE, hw.renewed.z * WIDE, WIDE);
+    hw.unlit = WIDE * WIDE;
+}
+
+// Goes on with that file. Earlier versions kept no light, so that of lava is worked out: for a few
+// milliseconds at a time, as everything else waits meanwhile.
+static void renew_more(void)
+{
+    for (double end = seconds() + 0.01; hw.unlit && seconds() < end;) {
+        int i = --hw.unlit, x = hw.renewed.x * WIDE + i % WIDE, z = hw.renewed.z * WIDE + i / WIDE;
+        for (int k = 0; k < 9; k++)
+            block_of(0, x + k % 3 - 1, z + k / 3 - 1);
+        for (int y = 0; y < HL_UP; y++)
+            light_chunk(x, y, z);
+    }
+    Block *b = hw.unlit ? NULL : block_of(1, hw.renewed.x * REGION, hw.renewed.z * REGION);
     if (!b)
         return;
     b->unsaved = 1;
@@ -967,8 +996,10 @@ static void *work(void *unused)
         // Leaves are a guess, and there may be much to do for them: the files and quitting never wait for it.
         int growing = !quit && !waiting && grow_some();
         more |= growing;
-        if (focused && !quit && !more && !waiting && hw.outdatedCount && !rebuilds()) {
-            renew_one();
+        if (focused && !quit && !more && !waiting && (hw.unlit || hw.outdatedCount) && !rebuilds()) {
+            if (!hw.unlit)
+                renew_one();
+            renew_more();
             more = 1;
         }
         if (quit)

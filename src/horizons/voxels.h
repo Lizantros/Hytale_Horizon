@@ -71,6 +71,8 @@ int hv_parent(HvNode *out, const HvNode *const part[8], int finest);
 int hv_water_top(int y, int top);
 // Changes a node out of a file of an earlier version to what is described above.
 void hv_modernize(HvNode *node);
+// Lets lamps shine on it: red, green and blue from 0 to 1.
+void hv_light(HvSurfel *s, const float light[3]);
 void hv_free(HvNode *node);
 
 static inline int hv_lit(const HvSurfel *s) { return (s->color & HV_LIT) != 0; }

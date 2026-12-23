@@ -38,13 +38,13 @@ const Row rows[ROWS_COUNT] = {
       "Les lacs et les mers au loin ont des vagues qui reflètent le ciel et scintillent au soleil. Ne coûte presque rien sans eau en vue."},
      {SAME("")}},
     {PAGE_LOOKS, SWITCH, SET_LIGHTS, {"Distant lights", "Lumières au loin"},
-     {"Lamps and torches light up distant places at night. Places you saw before this version show them once you have been "
+     {"Lava, lamps and torches light up distant places. Lamps in places you saw before this version show once you have been "
       "there again.",
-      "Les lampes et les torches éclairent les lieux au loin la nuit. Les lieux vus avant cette version les montrent une fois "
-      "que vous y êtes retourné."}, {SAME("")}},
+      "La lave, les lampes et les torches éclairent les lieux au loin. Les lampes des lieux vus avant cette version se voient "
+      "une fois que vous y êtes retourné."}, {SAME("")}},
     {PAGE_LOOKS, SWITCH, SET_SHADOWS, {"Distant shadows", "Ombres au loin"},
-     {"Mountains and hills cast shadows on the distant land, longer in the morning and in the evening. Costs very little.",
-      "Les montagnes et les collines projettent leur ombre sur le terrain lointain, plus longue le matin et le soir. Coûte très peu."},
+     {"Mountains, hills and forests cast shadows on the distant land, longer in the morning and in the evening. Costs very little.",
+      "Les montagnes, les collines et les forêts projettent leur ombre au loin, plus longue le matin et le soir. Coûte très peu."},
      {SAME("")}},
     {PAGE_SMOOTHNESS, CHOICE, SET_FRAMEGEN, {"Frame generation", "Génération d'images"},
      {"NVIDIA DLSS draws pictures between those of the game. Motion looks smoother, but the game does not react faster. "

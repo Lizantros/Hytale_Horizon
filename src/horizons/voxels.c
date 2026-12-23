@@ -22,7 +22,7 @@ typedef struct {
 static uint32_t with_glow(uint32_t color, const float glow[GLOW])
 {
     static const uint32_t top[3] = {7, 7, 3};
-    uint32_t level[3], all = 0;
+    uint32_t level[3] = {0}, all = 0;
     for (int i = 0; i < 3; i++) {
         level[i] = (uint32_t)(sqrtf(fminf(fmaxf(glow[i], 0), 1)) * (float)top[i] + 0.5f);
         all |= level[i];
@@ -71,6 +71,11 @@ static void glow_of(const HvSurfel *s, float glow[GLOW])
     float level[3] = {(float)(s->color & 7) / 7, (float)(s->color >> 8 & 7) / 7, (float)(s->color >> 17 & 3) / 3};
     for (int i = 0; i < 3; i++)
         glow[i] = !hv_lit(s) ? 0 : hv_shines(s) ? HALF : level[i] * level[i];
+}
+
+void hv_light(HvSurfel *s, const float light[3])
+{
+    s->color = with_glow(s->color, (float[GLOW]){light[0], light[1], light[2], 0});
 }
 
 static void scale(Sum *s, float by)

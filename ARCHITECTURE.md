@@ -39,10 +39,11 @@ struct, and its header says what others may do with it.
 | `world.c` | owns all nodes, their files and levels; recognises worlds that servers do not name | worker |
 | `voxels.c`, `lakes.c` | meshes to surfels, eight nodes to a coarser one, water that was lost; no OpenGL | worker |
 | `crowns.c` | leaves for trees that were seen without: learns their shape and color from whole trees | worker |
+| `glow.c` | the light of lava on the land around it, for terrain recorded before light was kept | worker |
 | `view.c`, `native.c` | what to draw: finer nearby, nothing where the game draws | render |
 | `reach.c` | where the land is known, so that the game's fog stays off it | render |
 | `pool.c`, `renderer.c`, `gpu.c` | surfels on the GPU, and the picture of them | render |
-| `shade.c` | how high the shadows of hills reach, from the coarse nodes, for the lighting | render |
+| `shade.c` | how high the shadows of hills and trees reach, from the nodes, for the lighting: a fine map nearby and a coarse one | render |
 | `timer.c` | what that picture costs the graphics card, for the menu and the log | render |
 | `compare.c`, `visit.c`, `place.c` | the compare view; opening the folder of the world; where the player is | render |
 
@@ -92,7 +93,7 @@ does the writing, so a line costs the game some microseconds.
 
 - OpenGL functions above 4.1 need a replacement in `gl/gl41.c`, and Cairo functions one in `src/canvas`.
 - The library must load with the glibc of the Flatpak runtime; `build.sh` checks that.
-- Prefixes: `hz_` distant terrain, `hw_` its worker, `hv_` voxels, `hc_` crowns, `hl_` lakes, `hp_` place,
+- Prefixes: `hz_` distant terrain, `hw_` its worker, `hv_` voxels, `hc_` crowns, `hg_` glow, `hl_` lakes, `hp_` place,
   `hf_` frame generation.
 - Run `tests/all.sh` before each push. GitHub runs it too, and the tests for Windows and macOS.
 - A bug that is fixed gets a test that fails without the fix.
