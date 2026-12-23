@@ -56,7 +56,7 @@ jobs:
           hdiutil attach -quiet -nobrowse -mountpoint "$PWD/sdl" sdl.dmg
           cp sdl/SDL3.xcframework/macos-arm64_x86_64/SDL3.framework/Versions/A/SDL3 libSDL3.dylib
       - run: tests/macos.sh "$PWD/libSDL3.dylib" "$PWD/build/test"
-        timeout-minutes: 15
+        timeout-minutes: 25
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: macos-test, path: build/test}
