@@ -1,6 +1,7 @@
 // See recorder.h.
 #include <math.h>
 #include <string.h>
+#include "core/clock.h"
 #include "horizons/atlas.h"
 #include "horizons/native.h"
 #include "horizons/recorder.h"
@@ -12,7 +13,8 @@ enum { BIG = 96 << 20, TRIES_BLANK = 4,                        // the largest me
 typedef struct {
     GLuint buffer;
     char *mapped;
-    int size, used, count, pending, submitted;
+    int size, used, count, pending, submitted; // submitted: how many of them, once the GPU is done
+    int copied;
     GLsync fence;
     struct {
         int x, y, z, kind, vertices, indices, vertexAt, indexAt, last;
@@ -70,18 +72,23 @@ static void poll_stages(void)
             gl.DeleteSync(s->fence);
             s->fence = NULL;
             gl41_fetch(s->buffer, s->used);
-            __atomic_store_n(&s->pending, state == GL_WAIT_FAILED ? 0 : s->count, __ATOMIC_RELEASE);
-            for (int k = 0; state != GL_WAIT_FAILED && k < s->count; k++) {
-                HwJob job = {.x = s->mesh[k].x, .y = s->mesh[k].y, .z = s->mesh[k].z, .kind = s->mesh[k].kind, .last = s->mesh[k].last,
-                             .pending = &s->pending};
-                job.mesh = (HvMesh){(const HvVertex *)(s->mapped + s->mesh[k].vertexAt),
-                                    (const uint32_t *)(s->mapped + s->mesh[k].indexAt), s->mesh[k].vertices, s->mesh[k].indices};
-                hw_submit(&job);
-            }
-            s->submitted = 1;
+            if (state == GL_WAIT_FAILED)
+                s->count = 0;
+            __atomic_store_n(&s->pending, s->count, __ATOMIC_RELEASE);
+            s->copied = 1;
         }
-        if (s->submitted && !__atomic_load_n(&s->pending, __ATOMIC_ACQUIRE))
-            s->submitted = s->count = s->used = 0;
+        // The rest in the next frame, when the worker holds the nodes: the game must not wait for it.
+        for (; s->copied && s->submitted < s->count; s->submitted++) {
+            int k = s->submitted;
+            HwJob job = {.x = s->mesh[k].x, .y = s->mesh[k].y, .z = s->mesh[k].z, .kind = s->mesh[k].kind, .last = s->mesh[k].last,
+                         .pending = &s->pending};
+            job.mesh = (HvMesh){(const HvVertex *)(s->mapped + s->mesh[k].vertexAt),
+                                (const uint32_t *)(s->mapped + s->mesh[k].indexAt), s->mesh[k].vertices, s->mesh[k].indices};
+            if (!hw_submit(&job))
+                break;
+        }
+        if (s->copied && !__atomic_load_n(&s->pending, __ATOMIC_ACQUIRE))
+            s->copied = s->submitted = s->count = s->used = 0;
     }
 }
 
@@ -113,7 +120,7 @@ static int record(int x, int y, int z, int kind, int count, int last)
 {
     if (recorder.filling < 0)
         for (int i = 0; i < STAGES && recorder.filling < 0; i++)
-            if (!recorder.stage[i].fence && !recorder.stage[i].submitted)
+            if (!recorder.stage[i].fence && !recorder.stage[i].copied)
                 recorder.filling = i;
     if (recorder.filling < 0)
         return 0;
@@ -150,7 +157,7 @@ static int record(int x, int y, int z, int kind, int count, int last)
     if (bytes + wanted + 32 > STAGE_BYTES) {
         // What players build on servers can take many times more than the land of the game.
         s = &recorder.stage[STAGES];
-        if (s->fence || s->submitted || !fits(s, bytes + wanted + 32))
+        if (s->fence || s->copied || !fits(s, bytes + wanted + 32))
             return 0;
         recorder.large++;
         if (recorder.largest < bytes + wanted)
@@ -180,10 +187,12 @@ static int record(int x, int y, int z, int kind, int count, int last)
 
 void recorder_idle(int frame)
 {
+    double from = seconds();
     close_stage();
     hz.frame = frame;
     native_begin();
     poll_stages();
+    hz.spent += seconds() - from;
 }
 
 static void begin(int frame, GLuint atlas)
@@ -227,14 +236,14 @@ void recorder_reset(void)
         if (s->fence)
             gl.DeleteSync(s->fence);
         s->fence = NULL;
-        s->count = s->used = s->submitted = s->pending = 0;
+        s->count = s->used = s->submitted = s->copied = s->pending = 0;
     }
     recorder.filling = -1;
 }
 
 void hz_mesh(int frame, int kind, const float *scene, const float *model, unsigned atlas, int count, size_t offset)
 {
-    if (hz.available != 1 || !hz.mode || hz.away || count < 6)
+    if (hz.available != 1 || !hz.mode || hz.away || hz.closing || count < 6)
         return;
     if (frame != hz.frame)
         begin(frame, atlas);
@@ -258,8 +267,10 @@ void hz_mesh(int frame, int kind, const float *scene, const float *model, unsign
     // Edits nearly always change the number of indices. The rest is caught by a slow refresh.
     if (!s || (s->count == count && frame - s->frame < 1800 + (native_bit(chunk[0], chunk[1], chunk[2]) & 511)) || (s->count < 0 && frame < s->frame))
         return;
+    double from = seconds();
     if (record(chunk[0], chunk[1], chunk[2], kind, count, s->blank >= TRIES_BLANK)) {
         s->count = count;
         s->frame = frame;
     }
+    hz.spent += seconds() - from;
 }

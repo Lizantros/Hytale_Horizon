@@ -8,4 +8,5 @@ void pool_setup(int size);
 void pool_reclaim(void);      // parts of nodes that are gone
 void pool_begin(void);        // a new picture: some nodes may be uploaded again
 int pool_resident(HwNode *n); // whether the node can be drawn; asks for it otherwise
+void pool_health(HzHealth *health); // how full it is
 void pool_evict(void);        // what has not been used for long, sooner when there was no room

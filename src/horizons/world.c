@@ -15,7 +15,7 @@
 #include <sys/syscall.h>
 #endif
 
-enum { BUCKETS = 1 << 14, REGION = 8, MAGIC = 0x56485541, VERSION = 5, SAVE_SECONDS = 20 };
+enum { REGION = 8, MAGIC = 0x56485541, VERSION = 5, SAVE_SECONDS = 20 };
 
 enum { GUESS_BLOCKS = 32 };
 
@@ -43,10 +43,10 @@ static struct {
     pthread_mutex_t lock; // the nodes, for whoever does not own them; the queue; the focus
     pthread_cond_t wake;
     pthread_t thread;
-    int running, quit, discard, busy;
+    int running, quit, discard, busy, closed;
     char path[4200];
     void (*log)(const char *, ...);
-    HwNode *bucket[BUCKETS], *list[HW_LEVELS];
+    HwNode *bucket[HW_BUCKETS], *list[HW_LEVELS];
     HwJob *jobs;
     int jobCount, jobCapacity;
     HwRange *released;
@@ -59,6 +59,7 @@ static struct {
     int candidates, match;
     // Worker only.
     Guess guess[GUESS_BLOCKS];
+    HwSaved saved; // under the lock
     int guessAt, compared, same[HW_CANDIDATES], different[HW_CANDIDATES];
     Block *blocks;
     int blockCount, blockCapacity;
@@ -92,7 +93,7 @@ static int grow(void *array, int count, int *capacity, size_t size)
 
 static unsigned hash(int level, int x, int y, int z)
 {
-    return ((unsigned)x * 73856093u ^ (unsigned)y * 19349663u ^ (unsigned)z * 83492791u ^ (unsigned)level * 2654435761u) % BUCKETS;
+    return ((unsigned)x * 73856093u ^ (unsigned)y * 19349663u ^ (unsigned)z * 83492791u ^ (unsigned)level * 2654435761u) % HW_BUCKETS;
 }
 
 static HwNode *find(int level, int x, int y, int z)
@@ -179,6 +180,7 @@ static int in_block(const HwNode *n, const Block *b)
 
 static void save_block(Block *b)
 {
+    double from = seconds();
     char path[4300], temp[4320];
     block_path(path, sizeof path, b->level, b->x, b->z);
     snprintf(temp, sizeof temp, "%s.XXXXXX", path);
@@ -193,6 +195,7 @@ static void save_block(Block *b)
         return;
     }
     int count = 0;
+    long long bytes = 0;
     for (HwNode *n = hw.list[b->level]; n; n = n->next)
         count += in_block(n, b) && n->data.total;
     uint32_t head[4] = {MAGIC, VERSION, sizeof(Record), (uint32_t)count};
@@ -205,11 +208,18 @@ static void save_block(Block *b)
         memcpy(r.columns, n->columns, sizeof r.columns);
         ok = fwrite(&r, sizeof r, 1, f) == 1 &&
              fwrite(n->data.surfels, sizeof *n->data.surfels, (size_t)n->data.total, f) == (size_t)n->data.total;
+        bytes += (long long)sizeof r + n->data.total * (long long)sizeof *n->data.surfels;
     }
     ok = fclose(f) == 0 && ok;
-    if (ok && rename(temp, path) == 0)
+    if (ok && rename(temp, path) == 0) {
         b->unsaved = 0;
-    else {
+        double took = seconds() - from;
+        pthread_mutex_lock(&hw.lock);
+        hw.saved.files++;
+        hw.saved.bytes += bytes;
+        hw.saved.longest = fmax(hw.saved.longest, took);
+        pthread_mutex_unlock(&hw.lock);
+    } else {
         unlink(temp);
         b->changed = seconds();
     }
@@ -614,6 +624,8 @@ static void stay_behind(void)
 #elif defined(__APPLE__)
     pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
 #elif defined(_WIN32)
+    // Once only: each change takes away what Windows adds for a thread that has waited long, and
+    // while the game keeps every core busy this one would never run.
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 #endif
 }
@@ -694,6 +706,8 @@ static void renew_one(void)
         hw.log("horizons: the last file of an earlier version is being brought up to date, %d columns of water were missing", hw.filled);
 }
 
+static void clean_up(void);
+
 static void *work(void *unused)
 {
     (void)unused;
@@ -741,7 +755,8 @@ static void *work(void *unused)
         if (quit)
             rebuild_some(1 << 30);
         else if (!waiting || now - lastRebuild > 2) {
-            more |= rebuild_some(8);
+            // More than the meshes ask for, or the coarse levels, the files and the memory never get their turn.
+            more |= rebuild_some(waiting ? 64 : 8);
             if (!rebuilds())
                 lastRebuild = now;
         }
@@ -753,6 +768,8 @@ static void *work(void *unused)
         if (quit)
             break;
     }
+    clean_up();
+    __atomic_store_n(&hw.closed, 1, __ATOMIC_RELEASE);
     return NULL;
 }
 
@@ -773,6 +790,7 @@ void hw_lock(void) { pthread_mutex_lock(&hw.lock); }
 int hw_try_lock(void) { return pthread_mutex_trylock(&hw.lock) == 0; }
 void hw_unlock(void) { pthread_mutex_unlock(&hw.lock); }
 HwNode *hw_nodes(int level) { return hw.list[level]; }
+HwNode *hw_bucket(int i) { return hw.bucket[i]; }
 HwNode *hw_find(int level, int x, int y, int z) { return find(level, x, y, z); }
 
 int hw_released(HwRange *out, int capacity)
@@ -816,6 +834,7 @@ void hw_start(const char *directory, int fresh, char (*candidate)[4200], int can
     for (int i = 0; i < hw.candidates; i++)
         snprintf(hw.candidate[i], sizeof hw.candidate[i], "%s", candidate[i]);
     hw.busy = 1;
+    hw.closed = 0;
     hw.running = pthread_create(&hw.thread, NULL, work, NULL) == 0;
     if (!hw.running)
         log("horizons: cannot start the worker thread");
@@ -824,17 +843,10 @@ void hw_start(const char *directory, int fresh, char (*candidate)[4200], int can
 const char *hw_path(void) { return hw.path; }
 int hw_match(void) { return __atomic_load_n(&hw.match, __ATOMIC_ACQUIRE); }
 
-void hw_stop(int discard)
+// The last thing the worker does.
+static void clean_up(void)
 {
-    if (!hw.running)
-        return;
     pthread_mutex_lock(&hw.lock);
-    hw.quit = 1;
-    hw.discard = discard;
-    pthread_cond_signal(&hw.wake);
-    pthread_mutex_unlock(&hw.lock);
-    pthread_join(hw.thread, NULL);
-    hw.running = 0;
     for (int i = 0; i < hw.jobCount; i++)
         __atomic_fetch_sub(hw.jobs[i].pending, 1, __ATOMIC_ACQ_REL);
     for (int l = 0; l < HW_LEVELS; l++) {
@@ -843,10 +855,36 @@ void hw_stop(int discard)
         hw.rebuildCount[l] = 0;
     }
     hw.jobCount = hw.blockCount = hw.candidates = 0;
+    pthread_mutex_unlock(&hw.lock);
     forget_guesses();
-    if (discard)
+    if (hw.discard)
         clear_folder();
     rmdir(hw.path); // only if it is empty
+}
+
+int hw_close(int discard)
+{
+    if (!hw.running)
+        return 1;
+    pthread_mutex_lock(&hw.lock);
+    if (!hw.quit)
+        hw.discard = discard;
+    hw.quit = 1;
+    pthread_cond_signal(&hw.wake);
+    pthread_mutex_unlock(&hw.lock);
+    if (!__atomic_load_n(&hw.closed, __ATOMIC_ACQUIRE))
+        return 0;
+    pthread_join(hw.thread, NULL);
+    hw.running = 0;
+    return 1;
+}
+
+void hw_stop(int discard)
+{
+    if (hw_close(discard))
+        return;
+    pthread_join(hw.thread, NULL);
+    hw.running = 0;
 }
 
 void hw_focus(float x, float z, int nativeRadius, int farRadius, int base)
@@ -863,15 +901,29 @@ void hw_focus(float x, float z, int nativeRadius, int farRadius, int base)
     pthread_mutex_unlock(&hw.lock);
 }
 
-void hw_submit(const HwJob *job)
+int hw_submit(const HwJob *job)
 {
-    pthread_mutex_lock(&hw.lock);
+    if (!hw_try_lock())
+        return 0;
     if (hw.running && grow(&hw.jobs, hw.jobCount, &hw.jobCapacity, sizeof *hw.jobs)) {
         hw.jobs[hw.jobCount++] = *job;
         pthread_cond_signal(&hw.wake);
     } else
         __atomic_fetch_sub(job->pending, 1, __ATOMIC_ACQ_REL);
-    pthread_mutex_unlock(&hw.lock);
+    hw_unlock();
+    return 1;
+}
+
+HwSaved hw_saved(void)
+{
+    static HwSaved last;
+    if (hw_try_lock()) {
+        last = hw.saved;
+        hw.saved.longest = 0;
+        hw_unlock();
+    } else
+        last.longest = 0;
+    return last;
 }
 
 void hw_atlas(HvAtlas atlas)

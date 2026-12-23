@@ -7,6 +7,7 @@ static struct {
     HwRange *free; // sorted
     int count, capacity;
     int uploaded, full; // for this picture
+    int size, refused;  // refused: pictures without room for all, since the last report
 } pool;
 
 static void give_back(HwRange r)
@@ -54,7 +55,23 @@ static int reserve(int size)
     return -1;
 }
 
-void pool_setup(int size) { give_back((HwRange){0, size}); }
+void pool_setup(int size)
+{
+    pool.size = size;
+    give_back((HwRange){0, size});
+}
+
+void pool_health(HzHealth *health)
+{
+    int left = 0;
+    for (int i = 0; i < pool.count; i++)
+        left += pool.free[i].size;
+    health->room = (int)((long long)pool.size * 8 >> 20);
+    health->used = (int)((long long)(pool.size - left) * 8 >> 20);
+    health->crowded = pool.refused;
+    pool.refused = 0;
+}
+
 void pool_begin(void) { pool.uploaded = pool.full = 0; }
 
 void pool_reclaim(void)
@@ -65,10 +82,12 @@ void pool_reclaim(void)
             give_back(r[i]);
 }
 
+// A part of the nodes for each picture: going through all of them takes longer the more is known.
 static void evict(int olderThan)
 {
-    for (int level = 0; level < HW_LEVELS; level++)
-        for (HwNode *n = hw_nodes(level); n; n = n->next)
+    enum { PARTS = 64 };
+    for (int i = hz.rendered % PARTS; i < HW_BUCKETS; i += PARTS)
+        for (HwNode *n = hw_bucket(i); n; n = n->hashNext)
             if (n->gpuSize && hz.rendered - n->gpuUsed > olderThan) {
                 give_back((HwRange){n->gpuAt, n->gpuSize});
                 n->gpuSize = 0;
@@ -77,10 +96,8 @@ static void evict(int olderThan)
 
 void pool_evict(void)
 {
-    if (pool.full)
-        evict(2);
-    else if (hz.rendered % 256 == 0)
-        evict(1200);
+    pool.refused += pool.full;
+    evict(pool.full ? 2 : 1200);
 }
 
 int pool_resident(HwNode *n)

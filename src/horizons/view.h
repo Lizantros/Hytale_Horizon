@@ -10,6 +10,7 @@ typedef struct {
     int x, z; // origin of the window the shaders work in, in blocks
     int nativeRadius, farRadius, base, all; // base: where blocks give way to groups of eight; all: also what the game draws
     int nodes, commands;
+    int kept; // pictures in a row for which it was not chosen anew
     int32_t node[MAX_DRAWS][4];
     GLuint command[MAX_DRAWS * 4][4];
 } View;

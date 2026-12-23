@@ -17,7 +17,7 @@ $owner = '11111111-2222-3333-4444-555555555555'
 [void](New-Item -ItemType Directory -Force $client, $logs, $Out)
 $Out = (Resolve-Path $Out).ProviderPath
 Copy-Item "$built\game.exe" "$client\HytaleClient.exe"
-Copy-Item "$built\menu.exe", "$built\overlay.exe" $client
+Copy-Item "$built\menu.exe", "$built\overlay.exe", "$built\crowded.exe" $client
 Copy-Item $Sdl $library
 if ($Mesa) { Copy-Item "$Mesa\*.dll" $client }
 [IO.File]::WriteAllLines("$logs\2026-01-01_10-00-00_client.log", [string[]]@(
@@ -65,6 +65,10 @@ try {
     Remove-Item .horizon\settings.txt -ErrorAction SilentlyContinue
     & .\overlay.exe
     Check ($LASTEXITCODE -eq 0) 'surface for generated pictures'
+    foreach ($i in 1..3) {
+        & .\crowded.exe "$stage\crowded"
+        Check ($LASTEXITCODE -eq 0) 'the game does not wait for the worker'
+    }
     foreach ($way in 'normal', 'gl41') {
         if ($way -eq 'gl41') { # an empty file of an older version, which the start brings up to date
             $old = Join-Path (Get-ChildItem .horizon\horizons -Directory)[0].FullName 'v1.900.900.bin'

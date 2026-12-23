@@ -4,6 +4,7 @@
 // files, memory or network.
 #include <pthread.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <string.h>
 #include "core/clock.h"
 #include "core/files.h"
@@ -14,6 +15,7 @@
 #include "hook/overlay.h"
 #include "hook/programs.h"
 #include "hook/terrain.h"
+#include "horizons/horizons.h"
 #include "menu/menu.h"
 
 __attribute__((used)) static const char marker[] = "HYTALE_HORIZON_PROXY_V1"; // the installers look for it
@@ -66,15 +68,64 @@ static void window_size(void *target, int *width, int *height)
     if (size && size(target, &w, &h)) menu_window((float)w, (float)h);
 }
 
+#ifndef HORIZON_VERSION
+#define HORIZON_VERSION "unknown"
+#endif
+
+static void log_start(void)
+{
+    log_line("Hytale Horizon %s started, files in %s", HORIZON_VERSION, mod_directory());
+    const char *card = (const char *)r_glGetString(GL_RENDERER), *vendor = (const char *)r_glGetString(GL_VENDOR),
+               *version = (const char *)r_glGetString(GL_VERSION);
+    log_line("graphics card: %s, %s, OpenGL %s", card ? card : "?", vendor ? vendor : "?", version ? version : "?");
+}
+
+// What the player changes, so that the log tells what was on when something went wrong.
+static void log_changes(void *target, int width, int height)
+{
+    static int known[SETTINGS], started, wasWidth, wasHeight, wasHidden, wasCompared, wasFocused = 1;
+    static uint64_t (*flags)(void *);
+    if (!flags) flags = (uint64_t (*)(void *))sdl_function("SDL_GetWindowFlags");
+    for (int i = 0; i < SETTINGS; i++) {
+        if (!started || known[i] != setting[i]) log_line("setting: %s = %d", settingInfo[i].name, setting[i]);
+        known[i] = setting[i];
+    }
+    started = 1;
+    if (width != wasWidth || height != wasHeight) log_line("window: %dx%d", width, height);
+    wasWidth = width;
+    wasHeight = height;
+    int hidden = menu_hides(), compared = menu_compares(), focused = !flags || flags(target) & 0x200;
+    if (hidden != wasHidden) log_line("distant terrain %s with F9", hidden ? "hidden" : "shown");
+    if (compared != wasCompared) log_line("map %s", compared ? "opened" : "closed");
+    if (focused != wasFocused) log_line("the window %s", focused ? "is in front again" : "is not in front");
+    wasHidden = hidden;
+    wasCompared = compared;
+    wasFocused = focused;
+}
+
+static void log_health(void)
+{
+    HzHealth h = hz_health();
+    int dropped = terrain_dropped();
+    if (h.pictures)
+        log_line("terrain: %.1f ms of the game's time for each frame, %.1f at most; %d of %d frames with earlier nodes, %d in a row; "
+                 "missing %d times; fog from %.0f to %.0f",
+                 h.spent * 1000 / h.pictures, h.spentMost * 1000, h.kept, h.pictures, h.keptMost, dropped, h.reachLeast, h.reachMost);
+    if (h.pictures)
+        log_line("terrain on the card: %d of %d MB, no room in %d frames; saved %d files, %d MB, %.0f ms at most for one", h.used, h.room,
+                 h.crowded, h.files, h.written, h.fileMost * 1000);
+}
+
 EXPORT bool SDL_GL_SwapWindow(void *target)
 {
     SDL(bool, "SDL_GL_SwapWindow", void *);
     if (!gl_ready()) return real(target);
     static int started;
-    if (!started++) log_line("Hytale Horizon started, files in %s", mod_directory());
+    if (!started++) log_start();
     int width = 0, height = 0;
     double now = seconds();
     window_size(target, &width, &height);
+    log_changes(target, width, height);
     generator_window(target, width, height, now);
 
     MenuFacts facts = {.shown = generator_shown(), .generated = generator_most(), .reflex = generator_reflex(), .status = generator_status(),
@@ -93,6 +144,7 @@ EXPORT bool SDL_GL_SwapWindow(void *target)
         told = now;
         log_line("%.0f fps, slowest hundredth %.0f, %d shown for each, %s", facts.fps, facts.low, generator_shown(),
                  generator_wanted() ? generator_status() : "shown by the game");
+        log_health();
     }
     frame++;
     return shown ? true : real(target);

@@ -1,6 +1,7 @@
 #include "horizons/place.h"
 #include <dirent.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,7 +10,7 @@
 #include <unistd.h>
 
 static struct {
-    int file, tried;
+    int file, tried, given; // given: with hp_open
     time_t retry;
     char path[1024];
     char line[4096];
@@ -21,7 +22,7 @@ static struct {
     HpPlace now;
 } hp = {.file = -1};
 
-void hp_open(const char *path)
+static void open_log(const char *path)
 {
     if (hp.file >= 0)
         close(hp.file);
@@ -30,6 +31,12 @@ void hp_open(const char *path)
     hp.file = open(path, O_RDONLY | O_CLOEXEC);
     hp.now.known = hp.file >= 0;
     hp.tried = 1;
+}
+
+void hp_open(const char *path)
+{
+    open_log(path);
+    hp.given = 1;
 }
 
 static int is_log(const char *path)
@@ -119,7 +126,7 @@ static void find_log(void)
     char path[1024] = "";
     game_log(path, sizeof path);
     if (path[0])
-        hp_open(path);
+        open_log(path);
 }
 
 static void copy_until(char *out, size_t size, const char *from, const char *stop)
@@ -236,12 +243,12 @@ static void read_line(char *line)
         arrive();
 }
 
-const HpPlace *hp_poll(void)
+static void read_on(void)
 {
     if (hp.file < 0)
         find_log();
     if (hp.file < 0)
-        return &hp.now;
+        return;
     char data[65536];
     for (ssize_t n; (n = read(hp.file, data, sizeof data)) > 0;)
         for (ssize_t i = 0; i < n; i++) {
@@ -252,5 +259,44 @@ const HpPlace *hp_poll(void)
             } else if (hp.length < (int)sizeof hp.line - 1)
                 hp.line[hp.length++] = data[i];
         }
-    return &hp.now;
+}
+
+static struct {
+    pthread_mutex_t lock;
+    HpPlace now; // what the thread below has read
+} told = {.lock = PTHREAD_MUTEX_INITIALIZER};
+
+static void *follow(void *unused)
+{
+    (void)unused;
+    for (;;) {
+        read_on();
+        pthread_mutex_lock(&told.lock);
+        told.now = hp.now;
+        pthread_mutex_unlock(&told.lock);
+        usleep(5000);
+    }
+    return NULL;
+}
+
+// The game writes its log while the disk may be busy, and reading it can take as long as that. Only
+// the first time is on the game's own thread: nothing may be recorded before the world is known.
+const HpPlace *hp_poll(void)
+{
+    static HpPlace now;
+    static int following;
+    if (hp.given || following < 0) {
+        read_on();
+        return &hp.now;
+    }
+    if (!following) {
+        pthread_t thread;
+        read_on();
+        now = told.now = hp.now;
+        following = pthread_create(&thread, NULL, follow, NULL) ? -1 : 1;
+    } else if (!pthread_mutex_trylock(&told.lock)) {
+        now = told.now;
+        pthread_mutex_unlock(&told.lock);
+    }
+    return &now;
 }

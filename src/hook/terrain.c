@@ -16,7 +16,7 @@ enum { NATIVE_RADIUS = 384 }; // of the game's terrain, where its fog does not t
 
 static unsigned horizonImage;
 static int hidden; // distant terrain, for a look at the game alone
-static int litFrame, followed, nearRadius;
+static int litFrame, followed, nearRadius, dropped;
 static char worldName[160];
 
 // Which world this is, before anything of the frame is recorded or drawn.
@@ -56,6 +56,9 @@ static void lighting(Program *p)
                  scene[133]);
     }
     horizonImage = setting[SET_TERRAIN] ? hz_render(frame, scene, p->depthUnit, nearRadius, setting[SET_DISTANCE]) : 0;
+    static int had;
+    dropped += had && !horizonImage && setting[SET_TERRAIN];
+    had = horizonImage != 0;
     if (hidden) horizonImage = 0; // drawn all the same, so that it is back at once
     if (!menu_compares()) generator_scene(viewport[2], viewport[3], p->depthUnit, horizonImage);
 }
@@ -132,6 +135,12 @@ static void APIENTRY my_glDrawArraysInstanced(GLenum mode, GLint first, GLsizei 
     r_glDrawArraysInstanced(mode, first, count, instances);
 }
 
+int terrain_dropped(void)
+{
+    int count = dropped;
+    dropped = 0;
+    return count;
+}
 int terrain_lit(void) { return litFrame == frame; }
 const char *terrain_world(void) { return worldName; }
 

@@ -15,6 +15,7 @@ extern struct HzShared {
     int mode;          // of hz_select
     int away;          // between two worlds
     int started;       // the world is open
+    int closing;       // the one before is still being saved, nothing is recorded or drawn
     int frame;         // of the last mesh, or the last picture without any
     int rendered;      // frame of the last picture
     int plain;         // OpenGL 4.1 alone, through gl41.c
@@ -22,6 +23,8 @@ extern struct HzShared {
     GLuint buffer[BUFFERS], vao;
     GLuint color; // the picture: see horizons/voxel.frag
     int width, height;
+    double spent;  // in this frame, by the game's thread, in seconds
+    HzHealth health;
     void (*log)(const char *, ...);
     char *(*read)(const char *, size_t *);
 } hz;

@@ -35,8 +35,16 @@ int hw_match(void);
 int hw_refused(HwJob *out); // a mesh whose textures were missing, to be sent again later; or 0
 const char *hw_path(void);
 void hw_stop(int discard); // saves everything, or deletes the folder
+// The same without waiting: call it until it returns 1. No meshes may be handed over meanwhile.
+int hw_close(int discard);
 void hw_focus(float x, float z, int nativeRadius, int farRadius, int base);
-void hw_submit(const HwJob *job);
+int hw_submit(const HwJob *job); // 0: the worker holds the nodes, try again later
+typedef struct {
+    int files;
+    long long bytes; // both since the start
+    double longest;  // seconds for one file, since the last call
+} HwSaved;
+HwSaved hw_saved(void);
 void hw_atlas(HvAtlas atlas); // takes the texels
 int hw_busy(void);
 int hw_flush(double seconds); // waits for the queue; for tests
@@ -46,5 +54,7 @@ int hw_try_lock(void);
 void hw_lock(void);
 void hw_unlock(void);
 HwNode *hw_nodes(int level);
+enum { HW_BUCKETS = 1 << 14 };
+HwNode *hw_bucket(int i); // every node is in one of them, linked by hashNext
 HwNode *hw_find(int level, int x, int y, int z);
 int hw_released(HwRange *out, int capacity); // pool ranges of nodes that are gone

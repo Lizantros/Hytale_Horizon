@@ -2,11 +2,27 @@
 // recorder.c takes meshes from the game, world.c turns them into nodes on a thread of its own, view.c
 // chooses among those and renderer.c draws them.
 #include <string.h>
+#include "horizons/pool.h"
 #include "horizons/recorder.h"
 #include "horizons/renderer.h"
 #include "horizons/visit.h"
 
 struct HzShared hz;
+
+HzHealth hz_health(void)
+{
+    static HwSaved before;
+    HzHealth now = hz.health;
+    if (hz.available == 1)
+        pool_health(&now);
+    HwSaved saved = hw_saved();
+    now.files = saved.files - before.files;
+    now.written = (int)((saved.bytes - before.bytes) >> 20);
+    now.fileMost = saved.longest;
+    before = saved;
+    hz.health = (HzHealth){0};
+    return now;
+}
 
 void hz_setup(HzProc (*get)(const char *), char *(*read)(const char *, size_t *), void (*log)(const char *, ...),
               const char *directory)

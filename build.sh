@@ -15,11 +15,12 @@ trap 'rm -rf -- "$stage"' EXIT
 # The game's library is looked up beside this one under this name.
 "${CC:-cc}" -shared -fPIC -x c /dev/null -Wl,-soname,libSDL3.horizon-original.so -o "$stage/original.so"
 mapfile -t sources < <(find "$root"/src/{core,gl,hook,horizons,menu} -name '*.c' | LC_ALL=C sort)
+version=$(git -C "$root" describe --tags --always --dirty 2>/dev/null || echo unknown)
 flags=(-std=gnu11 -O2 -fno-math-errno -fPIC -fvisibility=hidden -shared -Wall -Wextra
        -Wno-unused-parameter -Wno-missing-field-initializers "-I$root/src")
 # Without errno, sqrtf is one instruction and not a call into a libm newer than the one in Flatpak.
 # shellcheck disable=SC2046
-"${CC:-cc}" "${flags[@]}" "-I$root/src/khronos" $(pkg-config --cflags cairo) "${sources[@]}" -o "$stage/libhorizon.so" \
+"${CC:-cc}" "${flags[@]}" "-DHORIZON_VERSION=\"$version\"" "-I$root/src/khronos" $(pkg-config --cflags cairo) "${sources[@]}" -o "$stage/libhorizon.so" \
     -Wl,-z,defs -Wl,-Bsymbolic-functions -Wl,-soname,libSDL3.so '-Wl,-rpath,$ORIGIN' "-Wl,--version-script=$root/src/hook/exports.map" \
     -Wl,--no-as-needed "$stage/original.so" -Wl,--as-needed $(pkg-config --libs cairo) -ldl -lpthread -lm
 # A function newer than that would keep the game from loading the mod.
