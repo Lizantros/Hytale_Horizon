@@ -27,13 +27,14 @@ static const char *terrainVS =
     "fragStaticLight = computeFog(positionFromCameraWS, CameraPosition, SunPositionWS, FogTopColor.rgb, FogFrontColor.rgb, "
     "FogBackColor.rgb, FogParams, FogMoodParamsA, FogHeightDensityAtViewer, uFogNoiseTexture, SceneBrightness.r) + vec4(vertTexCoords + vertDataPacked) * 1e-12;\n"
     "gl_Position = ViewProjectionMatrix * vec4(positionFromCameraWS, 1.0);\nview = gl_Position.w; }\n";
-static const char *terrainFS = "#version 410 core\nuniform sampler2DArray uTexture;\nin vec4 fragStaticLight;\nin float view;\n"
+static const char *terrainFS = "#version 410 core\nuniform sampler2DArray uTexture;\n"
+    "// uniform vec3 uLightGridResolution; uLightIndicesOrDataBufferTexture\nin vec4 fragStaticLight;\nin float view;\n"
     "const vec2 fragTexCoords = vec2(0.5), fragAtlasPages = vec2(0.0);\n"
     "layout(location=0) out vec4 color;\nlayout(location=1) out float depth;\nvoid main() {\n"
     "color = texture(uTexture, vec3(fragTexCoords, fragAtlasPages.x)) * vec4(0.5, 0.0, 0.0, 1.0);\ndepth = view / 1000.0 + fragStaticLight.x * 1e-12; }\n";
 // The pass that adds the lights of objects, one of them here.
 static const char *lightsFS = "#version 410 core\nuniform vec3 uLightGridResolution;\nuniform samplerBuffer uLightIndicesOrDataBufferTexture;\n"
-    "out vec4 outColor;\nvoid main() { outColor = texelFetch(uLightIndicesOrDataBufferTexture, 1) * 0.001 + uLightGridResolution.xyzz * 1e-9; }\n";
+    "out vec4 outColor;\nvoid main() { // fetchClusterData(texCoords, depthVS, lightIndex, pointLightCount);\noutColor = texelFetch(uLightIndicesOrDataBufferTexture, 1) * 0.001 + uLightGridResolution.xyzz * 1e-9; }\n";
 static const char *interfaceFS = "#version 410 core\nuniform sampler2DArray uMaskTextureAtlas;\nconst vec4 fragScissor = vec4(1.0);\n"
     "out vec4 outColor;\nvoid main() { outColor = fragScissor + texture(uMaskTextureAtlas, vec3(0.0)) * 1e-9; }\n";
 
