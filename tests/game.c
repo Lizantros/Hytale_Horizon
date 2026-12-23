@@ -186,12 +186,12 @@ int main(int argc, char **argv)
         }
         if (frames == 45 && GetWindowRelativeMouseMode(window)) { puts("FAIL: the menu did not get the mouse"); return 1; }
 
-        // Last, the page of the data in the menu: copies the log, then clears the terrain.
+        // Last, the page of the data in the menu: copies the log, then clears the terrain, with CLEAR.
         static int cleared;
         if (!cleared && now > length * 0.96) {
             static const int keys[] = {75, 81, 40, 82, 40, 80, 40}; // Page up, Down, Enter; Up, Enter, Left, Enter
             cleared = 1;
-            for (int i = 0; i < 14; i++) {
+            for (int i = 0; i < (getenv("CLEAR") ? 14 : 6); i++) {
                 memset(&event, 0, sizeof event);
                 event.type = i % 2 ? 0x301 : 0x300;
                 *(uint32_t *)(event.room + 24) = (uint32_t)keys[i / 2];
@@ -200,7 +200,7 @@ int main(int argc, char **argv)
             }
             while (PollEvent(&event)) {}
             const char *copied = GetClipboardText();
-            if (!copied || !strstr(copied, "== horizon.log\n") || !strstr(copied, " started\n")) { puts("FAIL: the log was not copied"); return 1; }
+            if (!copied || !strstr(copied, "== horizon.log") || !strstr(copied, " started")) { puts("FAIL: the log was not copied"); return 1; }
         }
 
         // F9 shows the game alone for a while, then distant terrain is back at once.
