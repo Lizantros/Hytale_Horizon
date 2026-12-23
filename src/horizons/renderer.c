@@ -14,6 +14,7 @@
 static struct {
     GLuint terrain, cover; // programs
     GLuint nodes, fbo, depth;
+    int failedWidth, failedHeight; // the driver has no picture of this size
     int detail;
     float waterTint[3];
 } renderer = {.detail = 100, .waterTint = {0.1f, 0.5f, 0.8f}};
@@ -65,6 +66,8 @@ static int resize(int w, int h)
 {
     if (hz.width == w && hz.height == h)
         return 1;
+    if (renderer.failedWidth == w && renderer.failedHeight == h)
+        return 0;
     hz.width = hz.height = 0;
     gl.DeleteTextures(1, &hz.color);
     gl.DeleteTextures(1, &renderer.depth);
@@ -74,8 +77,14 @@ static int resize(int w, int h)
     gl.TextureStorage2D(renderer.depth, 1, GL_DEPTH_COMPONENT32F, w, h);
     gl.NamedFramebufferTexture(renderer.fbo, GL_COLOR_ATTACHMENT0, hz.color, 0);
     gl.NamedFramebufferTexture(renderer.fbo, GL_DEPTH_ATTACHMENT, renderer.depth, 0);
-    if (gl.CheckNamedFramebufferStatus(renderer.fbo, GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+    GLenum status = gl.CheckNamedFramebufferStatus(renderer.fbo, GL_DRAW_FRAMEBUFFER);
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+        hz.log(PROBLEM "horizons: no picture of %dx%d (%x), distant terrain is not drawn", w, h, status);
+        renderer.failedWidth = w;
+        renderer.failedHeight = h;
         return 0;
+    }
+    renderer.failedWidth = renderer.failedHeight = 0;
     hz.width = w;
     hz.height = h;
     return 1;
