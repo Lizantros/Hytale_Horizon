@@ -22,7 +22,7 @@
     X(FramebufferRenderbuffer, PFNGLFRAMEBUFFERRENDERBUFFERPROC) X(GetIndexed, PFNGLGETINTEGERI_VPROC)             \
     X(IsEnabledi, PFNGLISENABLEDIPROC) X(GetTexParameteriv, PFNGLGETTEXPARAMETERIVPROC)                            \
     X(GetTexParameterfv, PFNGLGETTEXPARAMETERFVPROC) X(GetSamplerParameteriv, PFNGLGETSAMPLERPARAMETERIVPROC)      \
-    X(GetSamplerParameterfv, PFNGLGETSAMPLERPARAMETERFVPROC)
+    X(GetSamplerParameterfv, PFNGLGETSAMPLERPARAMETERFVPROC) X(GetStringi, PFNGLGETSTRINGIPROC)
 #define DEFINE(name, type) static type w_##name;
 WATCH_USED(DEFINE)
 #undef DEFINE
@@ -285,12 +285,24 @@ void watch_asked(int attribute, int value) // of SDL_GLAttr: 13 multisample buff
     if (attribute == 13 || attribute == 14) asked[attribute - 13] = value;
 }
 
+static int has(const char *wanted)
+{
+    GLint count = 0;
+    r_glGetIntegerv(GL_NUM_EXTENSIONS, &count);
+    for (int i = 0; i < count; i++) {
+        const char *name = (const char *)w_GetStringi(GL_EXTENSIONS, (GLuint)i);
+        if (name && !strcmp(name, wanted)) return 1;
+    }
+    return 0;
+}
+
 // How the game's block textures are read. Told at first and whenever it changes.
 void watch_texture(int unit)
 {
     static char known[256];
-    static int told;
+    static int told, anisotropic = -1; // not on every Mac
     if (!setting[SET_CHECK] || state <= 0 || told > 40) return;
+    if (anisotropic < 0) anisotropic = has("GL_EXT_texture_filter_anisotropic") || has("GL_ARB_texture_filter_anisotropic");
     GLint active, sampler = 0, value[5] = {0}, targets = 0;
     GLfloat bias = 0, most = 0, lod[2] = {0};
     static const GLenum names[] = {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER, GL_TEXTURE_WRAP_S, GL_TEXTURE_BASE_LEVEL, GL_TEXTURE_MAX_LEVEL};
@@ -300,13 +312,13 @@ void watch_texture(int unit)
     r_glActiveTexture((GLenum)(GL_TEXTURE0 + unit));
     for (int i = 0; i < 5; i++) w_GetTexParameteriv(GL_TEXTURE_2D_ARRAY, names[i], &value[i]);
     w_GetTexParameterfv(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_LOD_BIAS, &bias);
-    w_GetTexParameterfv(GL_TEXTURE_2D_ARRAY, 0x84FE, &most); // GL_TEXTURE_MAX_ANISOTROPY
+    if (anisotropic) w_GetTexParameterfv(GL_TEXTURE_2D_ARRAY, 0x84FE, &most); // GL_TEXTURE_MAX_ANISOTROPY
     for (int i = 0; i < 2; i++) w_GetTexParameterfv(GL_TEXTURE_2D_ARRAY, span[i], &lod[i]);
     r_glActiveTexture((GLenum)active);
     if (sampler) {
         for (int i = 0; i < 3; i++) w_GetSamplerParameteriv((GLuint)sampler, names[i], &value[i]);
         w_GetSamplerParameterfv((GLuint)sampler, GL_TEXTURE_LOD_BIAS, &bias);
-        w_GetSamplerParameterfv((GLuint)sampler, 0x84FE, &most);
+        if (anisotropic) w_GetSamplerParameterfv((GLuint)sampler, 0x84FE, &most);
         for (int i = 0; i < 2; i++) w_GetSamplerParameterfv((GLuint)sampler, span[i], &lod[i]);
     }
     r_glGetIntegerv(GL_SAMPLES, &targets);
