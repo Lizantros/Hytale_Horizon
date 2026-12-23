@@ -39,6 +39,7 @@ function Run([string]$bat, [int]$expected = 0, [string]$folder = $client, [strin
     $text
 }
 $sdlHash = Hash $Sdl
+$version = [int][regex]::Match((Get-Content "$root\src\horizons\world.c" -Raw), '\bVERSION = (\d+)').Groups[1].Value # of the terrain's files
 $record = 176 # bytes, of a Record in src/horizons/world.c
 $modHash = Hash "$built\SDL3.dll"
 
@@ -101,7 +102,7 @@ try {
         Check ((Get-Content "$Out\$way.log" -Raw) -notmatch "$([regex]::Escape($stage))|solo-Test") "no names in the log, $way"
     }
     $env:HORIZON_GL41 = $null
-    Check ([IO.File]::ReadAllBytes($old)[4] -eq 5) 'older terrain is brought up to date'
+    Check ([IO.File]::ReadAllBytes($old)[4] -eq $version) 'older terrain is brought up to date'
     $folders = @(Get-ChildItem .horizon\horizons -Directory -Filter 'solo-Test-default-*')
     Check ($folders.Count -eq 1) 'terrain has a folder for the world'
 } finally { Pop-Location }
