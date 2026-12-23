@@ -22,7 +22,7 @@ enum { HV_WATER_FIRST = 18, HV_WATER_LAST = 21, HV_LAVA = 21 };
 
 typedef struct {
     uint32_t place; // x 5, y 5, z 5, kind 3, sky light 4, then 10 bits: the octahedral normal of
-                    // leaves, or for faces 1 when they come from a model rather than a block and
+                    // leaves, or for faces 1 when they come from a model rather than a block (see HV_FALL) and
                     // 8 bits: how far the ground lies below the top of its voxel, in 1/255 of it
     uint32_t color; // r 8, g 8, b 8, detail 8 (faces: 4 x 2 bits of brightness; leaves: coverage;
                     // water: how high in its voxel the surface is). With HV_LIT, lamps shine on it:
@@ -83,6 +83,10 @@ static inline uint32_t hv_rgb(const HvSurfel *s) { return hv_lit(s) ? (s->color 
 // Ground that is only a guess, see gaps.h: at the finest level, where nothing else is a little lower.
 #define HV_GUESS (1u << 23)
 static inline int hv_guessed(const HvSurfel *s) { return (s->place >> 15 & 7) < HV_LEAF && s->place >> 22 == HV_GUESS >> 22; }
+// The side of falling water or lava: a face as of an object, 2 lower at the finest level. Coarser ones only
+// have the first bit, which nothing else has there.
+#define HV_FALL (5u << 22)
+static inline int hv_falls(const HvSurfel *s, int finest) { return (s->place >> 15 & 7) < HV_LEAF && (finest ? s->place >> 22 == HV_FALL >> 22 : s->place >> 22 & 1); }
 static inline int hv_lowered(const HvSurfel *s) { return s->place >> 23 & 255; } // faces
 static inline int hv_x(const HvSurfel *s) { return s->place & 31; }
 static inline int hv_y(const HvSurfel *s) { return s->place >> 5 & 31; }

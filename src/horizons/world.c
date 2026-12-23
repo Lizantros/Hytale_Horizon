@@ -317,7 +317,7 @@ static void welcome(HwNode *n)
     pthread_mutex_unlock(&hw.lock);
     for (int i = 0; !(n->childMask & (HW_OWN | HW_GROWN)) && i < n->data.total; i++) {
         const HvSurfel *s = &n->data.surfels[i];
-        if (hv_kind(s) == HV_LEAF || (hv_kind(s) < HV_LEAF && s->place >> 22 & 1))
+        if (hv_kind(s) == HV_LEAF || (hv_kind(s) < HV_LEAF && s->place >> 22 & 1 && !hv_falls(s, 1)))
             n->childMask |= HW_OWN;
     }
     if (n->childMask & HW_OWN)

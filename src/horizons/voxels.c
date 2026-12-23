@@ -209,6 +209,7 @@ static int octahedral(float x, float y, float z)
 typedef struct {
     float min[3], max[3], cross[3], area;
     float uv[4], mask[4]; // extent on the atlas, and of the side mask
+    float corner[6][3];   // of its two triangles
     float tint[3], sky, glow[GLOW];
     int page, maskPage;
 } Quad;
@@ -231,6 +232,7 @@ static int read_quad(Quad *q, const HvMesh *m, int first)
         v[i] = m->vertices + index;
         for (int c = 0; c < 3; c++) {
             float p = v[i]->position[c] / 512.0f;
+            q->corner[i][c] = p;
             q->min[c] = fminf(q->min[c], p);
             q->max[c] = fmaxf(q->max[c], p);
             q->tint[c] += (float)(v[i]->tint >> (c * 8) & 255) / (255 * 6);
@@ -340,6 +342,37 @@ static void accumulate(Sum *s, const float rgb[3], float sky, const float glow[G
     s->weight += weight;
 }
 
+// Roofs of tents and other slopes: seen from above and from the side they cover what they stand in front of,
+// so they become steps with both faces. Each part goes to the block where it is.
+static void add_slope(Sum *model, const Quad *q, int block, int within, int face, const float rgb[3], float share)
+{
+    enum { MOST = 48 };
+    float way = q->cross[face / 2] * (face & 1 ? 1.f : -1.f) < 0 ? -1.f : 1.f, longest = 0;
+    for (int i = 0; i < 6; i++) {
+        const float *a = q->corner[i], *b = q->corner[i / 3 * 3 + (i + 1) % 3];
+        longest = fmaxf(longest, fabsf(a[0] - b[0]) + fabsf(a[1] - b[1]) + fabsf(a[2] - b[2]));
+    }
+    int parts = within ? 1 : (int)fminf(ceilf(longest * 3), MOST);
+    float weight = share * 0.625f / (float)(parts * parts); // half of it for a triangle, and what the edges of blocks cut off
+    for (int i = 0; i < 2 * parts * parts; i++) {
+        const float(*t)[3] = &q->corner[i & 1 ? 3 : 0];
+        float u = ((float)(i / 2 % parts) + 0.5f) / (float)parts, v = ((float)(i / 2 / parts) + 0.5f) / (float)parts;
+        if (u + v > 1)
+            u = 1 - u, v = 1 - v;
+        int p[3], at = block;
+        for (int c = 0; c < 3; c++)
+            p[c] = (int)floorf(t[0][c] + (t[1][c] - t[0][c]) * u + (t[2][c] - t[0][c]) * v + 0.05f);
+        if (!within) {
+            if ((p[0] | p[1] | p[2]) & ~31) // it lies in another chunk
+                continue;
+            at = cell(p[0], p[1], p[2]);
+        }
+        for (int c = 0; c < 3; c++)
+            if (fabsf(q->cross[c]) > 0.3f * q->area)
+                accumulate(&model[at * 6 + c * 2 + (q->cross[c] * way > 0)], rgb, q->sky, q->glow, weight * fabsf(q->cross[c]));
+    }
+}
+
 // Banners and the like are larger than their block: each part goes to where it is.
 static void add_model(Sum *model, const Quad *q, int block, int face, const float rgb[3], float share)
 {
@@ -351,9 +384,12 @@ static void add_model(Sum *model, const Quad *q, int block, int face, const floa
         count[c] = last > first[c] ? last - first[c] + 1 : 1;
     }
     int parts = count[0] * count[1] * count[2];
-    // What leans fills only a part of its box, and is taken as one.
-    int leans = (count[0] > 1) + (count[1] > 1) + (count[2] > 1) > 2;
-    if (within || leans || parts > 256) {
+    float steepest = fmaxf(fmaxf(fabsf(q->cross[0]), fabsf(q->cross[1])), fabsf(q->cross[2]));
+    if (steepest < 0.95f * q->area) {
+        add_slope(model, q, block, within, face, rgb, share);
+        return;
+    }
+    if (within || parts > 256) {
         accumulate(&model[block * 6 + face], rgb, q->sky, q->glow, share * q->area);
         return;
     }
@@ -396,9 +432,11 @@ int hv_chunk(HvNode *out, const HvMesh mesh[HV_MESHES], const HvAtlas *atlas, in
                 if ((p[0] | p[1] | p[2]) & ~31)
                     continue;
                 if (kind == HV_MESH_FLUIDS) {
-                    if (face != HV_YP)
+                    if (face == HV_YN || surface(atlas, &q, 0, 0, 1, 1, rgb) <= 0)
                         continue;
-                    if (surface(atlas, &q, 0, 0, 1, 1, rgb) > 0)
+                    if (face != HV_YP && effect <= HV_WATER_LAST)
+                        push(&list, p[0], p[1], p[2], face, q.sky, HV_FALL >> 22, rgb, 0x55, q.glow);
+                    else if (face == HV_YP)
                         push(&list, p[0], p[1], p[2], HV_WATER, q.sky, effect, rgb, 255, q.glow);
                     continue;
                 }
@@ -488,8 +526,8 @@ int hv_merge(HvNode *out, const HvNode *old, const HvNode *fresh, int mesh)
     for (int i = 0; i < old->total; i++) {
         const HvSurfel *s = &old->surfels[i];
         int kind = hv_kind(s);
-        int from = kind == HV_WATER ? HV_MESH_FLUIDS : kind == HV_LEAF || s->place >> 22 & 1 ? HV_MESH_MODELS : HV_MESH_BLOCKS;
-        if (from != mesh || (kind == HV_WATER && is_crystal(s) != crystal))
+        int fall = hv_falls(s, 1), from = kind == HV_WATER || fall ? HV_MESH_FLUIDS : kind == HV_LEAF || s->place >> 22 & 1 ? HV_MESH_MODELS : HV_MESH_BLOCKS;
+        if (from != mesh || (kind == HV_WATER && is_crystal(s) != crystal) || (fall && crystal))
             list.list[list.count++] = *s;
     }
     if (fresh->total)
@@ -669,10 +707,10 @@ int hv_parent(HvNode *out, const HvNode *const part[8], int finest)
     int *waterEffect = calloc(CELLS, sizeof *waterEffect), *waterTop = calloc(CELLS, sizeof *waterTop), ok = 0;
     uint8_t *waterCount = calloc(CELLS, 1), *bush = calloc(CELLS, 1), *tree = calloc(CELLS, 1);
     uint8_t *fine = calloc(WIDE_CELLS, 1), *low = calloc(CELLS, 1), *open = calloc(CELLS, 1);
-    uint8_t *dry = calloc(CELLS, 1);
+    uint8_t *dry = calloc(CELLS, 1), *falls = calloc(CELLS, 1), *pours = calloc(CELLS, 1), *fallen = calloc(WIDE_CELLS, 1);
     Sum *herb = calloc(CELLS, sizeof *herb);
     Columns *columns = calloc(1, sizeof *columns);
-    if (!dry || !herb || !columns || !state || !faces || !queue || !sum || !leaf || !water || !solid || !border || !thin || !kept || !post || !waterEffect || !waterTop || !waterCount || !bush || !tree || !fine || !low || !open)
+    if (!dry || !falls || !pours || !fallen || !herb || !columns || !state || !faces || !queue || !sum || !leaf || !water || !solid || !border || !thin || !kept || !post || !waterEffect || !waterTop || !waterCount || !bush || !tree || !fine || !low || !open)
         goto done;
     static const int step[6] = {-1, 1, -WIDE, WIDE, -WIDE * WIDE, WIDE * WIDE};
     read_columns(columns, part);
@@ -720,12 +758,17 @@ int hv_parent(HvNode *out, const HvNode *const part[8], int finest)
             }
             state[at] = SOLID;
             fine[at] = (uint8_t)hv_lowered(s);
-            dry[coarse] |= !drowned(columns, column, p[1] * 255 + 255 - fine[at]);
+            int fall = hv_falls(s, finest);
+            falls[coarse] += fall && !fallen[at];
+            fallen[at] |= (uint8_t)fall;
+            pours[coarse] |= (uint8_t)(fall << kind);
+            dry[coarse] |= fall || !drowned(columns, column, p[1] * 255 + 255 - fine[at]);
             // An object is no part of the ground: what it has no face for is open all the same. Else it
             // would go on into the unknown air around it, as large blocks.
             faces[at] |= (uint8_t)(1 << kind | (finest && is_object(s) ? 63 : 0));
             int axis = kind / 2, u = axis == 0 ? 2 : 0, v = axis == 1 ? 2 : 1;
-            accumulate(&sum[coarse][kind][(p[u] & 1) | (p[v] & 1) << 1], rgb, sky, glow, 1);
+            // What falls lies in front of the rock, and hides it.
+            accumulate(&sum[coarse][kind][(p[u] & 1) | (p[v] & 1) << 1], rgb, sky, glow, fall ? 4 : 1);
             border[coarse] |= (uint8_t)(1 << kind);
         }
     }
@@ -746,7 +789,9 @@ int hv_parent(HvNode *out, const HvNode *const part[8], int finest)
         }
         // Ground that starts at the bottom of this node cannot be left to the one below, which
         // may have no surface of its own.
-        solid[i] = n >= 4 || (rests && (y == 0 || (y == 32 && !part[(x >> 5) | (z >> 5) << 2])));
+        // Falls are thin and lie on a cliff: a bump there, but a bright one.
+        falls[i] = falls[i] > (finest ? 1 : 2) ? falls[i] : 0;
+        solid[i] = n + falls[i] >= 4 || (rests && (y == 0 || (y == 32 && !part[(x >> 5) | (z >> 5) << 2])));
         thin[i] = (uint8_t)(solid[i] ? 0 : n);
     }
     // Too little for a voxel. Beside the ground or a cliff it is only a bump, but what stands free,
@@ -784,7 +829,7 @@ int hv_parent(HvNode *out, const HvNode *const part[8], int finest)
             low[i] = (uint8_t)(open[i] && !covered ? lowered(state, fine, i, unknown) : 0);
             covered = 1;
             // What lies under water must not come out of it, only because voxels get larger.
-            if (waterCount[i] && !dry[i]) {
+            if (waterCount[i] && (!dry[i] || (falls[i] && open[i]))) {
                 int under = 255 - waterTop[i] + 48;
                 low[i] = (uint8_t)(under > 255 ? 255 : under > low[i] ? under : low[i]);
             }
@@ -846,7 +891,7 @@ int hv_parent(HvNode *out, const HvNode *const part[8], int finest)
             for (int q = 0; q < 4; q++)
                 if (quarter[q] < 0)
                     quarter[q] = luminance(rgb);
-            push_sum(&list, p[0], p[1], p[2], k, low[i] << 1, &total, detail(quarter));
+            push_sum(&list, p[0], p[1], p[2], k, low[i] << 1 | (falls[i] && pours[i] >> k & 1), &total, detail(quarter));
         }
         // The edge of a shore belongs to the land, unless there is none: nothing would be drawn.
         if (waterCount[i] >= 2 || (waterCount[i] && !solid[i]))
@@ -891,6 +936,9 @@ done:
     free(open);
     free(dry);
     free(herb);
+    free(falls);
+    free(pours);
+    free(fallen);
     free(columns);
     return ok;
 }

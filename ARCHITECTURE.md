@@ -67,6 +67,10 @@ It does not hand over what it never drew either, such as the floor of a valley b
 fills holes of up to 40,000 blocks that have known land all around: `HW_MENDED` in `childMask`, and
 `hv_guessed` for the faces. Real ground removes the guess in its chunk. Land that just ends stays open.
 
+Slopes, such as the roofs of tents, become steps: each part of them gives its block a face towards both
+sides it leans to. Falling water and lava keep their sides as faces (`hv_falls`), solid from afar. Both
+need the shapes of the game, so land from before that shows them once it was seen again.
+
 The worker owns the nodes. The render thread reads them under `hw_lock`, and only tries to take it: when
 the worker is busy, the last view serves again.
 
