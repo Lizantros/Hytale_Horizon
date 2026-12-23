@@ -13,6 +13,7 @@ flat out vec3 color;
 flat out uint info;   // kind, sky light, detail
 flat out uint seed;
 layout(location=6) uniform float fade; // from this part of the way to its end the game's terrain turns into this one
+layout(location=7) uniform vec3 tint; // of water, from the weather
 flat out vec3 normal; // leaves
 flat out float share; // of this terrain, where the game has its own
 out vec2 uv;
@@ -33,6 +34,9 @@ void main() {
     float scale = float(node.w);
     ivec3 block = node.xyz + voxel*node.w;
     color = vec3(s.y&255u,(s.y>>8)&255u,(s.y>>16)&255u)/255.0;
+    // As in the game's MapChunkVS.glsl. White water got its color there, after it was recorded.
+    if (kind == 7u && s.x>>22 == 18u) color *= mix(vec3(1),tint,0.8);
+    else if (kind == 7u && s.x>>22 == 20u) color = mix(color,0.88*tint,0.8);
     info = kind | ((s.x>>18)&15u)<<4 | (s.y>>24)<<8;
     seed = uint(block.x*73856093) ^ uint(block.y*19349663) ^ uint(block.z*83492791);
     normal = vec3(0,1,0);

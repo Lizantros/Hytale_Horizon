@@ -61,7 +61,7 @@ static void *sdl(const char *name)
     X(GetIntegeri_v, PFNGLGETINTEGERI_VPROC) X(GetIntegerv, PFNGLGETINTEGERVPROC)                                  \
     X(GetProgramiv, PFNGLGETPROGRAMIVPROC) X(GetShaderInfoLog, PFNGLGETSHADERINFOLOGPROC)                          \
     X(GetShaderiv, PFNGLGETSHADERIVPROC) X(GetUniformBlockIndex, PFNGLGETUNIFORMBLOCKINDEXPROC)                    \
-    X(GetUniformLocation, PFNGLGETUNIFORMLOCATIONPROC) X(IsEnabled, PFNGLISENABLEDPROC)                            \
+    X(GetUniformLocation, PFNGLGETUNIFORMLOCATIONPROC) X(GetUniformfv, PFNGLGETUNIFORMFVPROC) X(IsEnabled, PFNGLISENABLEDPROC)                            \
     X(LinkProgram, PFNGLLINKPROGRAMPROC) X(MapBufferRange, PFNGLMAPBUFFERRANGEPROC)                                \
     X(PixelStorei, PFNGLPIXELSTOREIPROC) X(ProgramUniform1fv, PFNGLPROGRAMUNIFORM1FVPROC)                          \
     X(ProgramUniform1i, PFNGLPROGRAMUNIFORM1IPROC) \
@@ -97,7 +97,7 @@ static int gl_ready(void)
 
 typedef struct {
     int kind, mesh; // SHADER_*, HV_MESH_* or -1
-    int model, texture, depth, horizon, valid, reach; // uniform locations
+    int model, texture, depth, horizon, valid, reach, tint; // uniform locations
     int textureUnit, depthUnit, reachFrame, reachSet, block;
     float matrix[16];
     int moved; // matrix holds something
@@ -223,6 +223,7 @@ static void APIENTRY my_glLinkProgram(GLuint id)
             found.horizon = r_glGetUniformLocation(id, "uHookHorizon");
             found.valid = r_glGetUniformLocation(id, "uHookHorizonValid");
             found.reach = r_glGetUniformLocation(id, "uHookHorizonReach");
+            found.tint = found.mesh == HV_MESH_FLUIDS ? r_glGetUniformLocation(id, "uWaterTintColor") : -1;
             GLuint block = r_glGetUniformBlockIndex(id, "uboSceneDataBlock");
             if (block != GL_INVALID_INDEX) found.block = (int)block;
             // Never the unit of another kind of texture, not even while there is no terrain.
@@ -561,6 +562,13 @@ static void before_draw(GLsizei count, GLenum type, const void *indices, int ele
         }
         if (atlas || atlasFrame == frame)
             hz_mesh(frame, p->mesh, scene, p->matrix, (GLuint)atlas, count, (size_t)indices);
+    }
+    static int tintFrame;
+    if (p->tint >= 0 && tintFrame != frame) {
+        float tint[3] = {0};
+        tintFrame = frame;
+        r_glGetUniformfv(currentId, p->tint, tint);
+        if (tint[0] + tint[1] + tint[2] > 0) hz_water(tint);
     }
     if (p->kind == SHADER_LIGHTING) lighting(p);
     if (p->reach >= 0 && p->reachFrame != frame) {

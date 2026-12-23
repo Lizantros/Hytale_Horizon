@@ -54,6 +54,7 @@ static struct {
     int recorded;
     uint32_t mask[MASK * MASK * MASK_HIGH / 32]; // chunks Hytale has drawn in this frame, repeating every 64
     uint32_t models[MASK * MASK * MASK_HIGH / 32]; // the same for meshes of models, such as leaves
+    float waterTint[3];
     int bare, bareNear; // chunks drawn without the leaves known there, and the nearest
     int x, z; // origin of the window, in blocks
     // The block textures, copied one page every few frames.
@@ -73,7 +74,7 @@ static struct {
     char directory[4096];
     void (*log)(const char *, ...);
     char *(*read)(const char *, size_t *);
-} hz = {.detail = 100};
+} hz = {.detail = 100, .waterTint = {0.1f, 0.5f, 0.8f}};
 
 #define HZ_FUNCTIONS(X)                                                                                           \
     X(glDepthRange, PFNGLDEPTHRANGEPROC)                                                                           \
@@ -1150,6 +1151,7 @@ static void draw_view(const float *scene, int depthUnit)
     glUniform2i(5, hz.x / 32, hz.z / 32);
     glUniform1fv(8, HZ_SECTORS, hz.edge);
     glUniform1f(6, FADE);
+    glUniform3f(7, hz.waterTint[0], hz.waterTint[1], hz.waterTint[2]);
     glBindVertexArray(hz.nodeVao);
     if (hz.plain) {
         gl41_draw(view.command, view.node, view.commands);
@@ -1160,6 +1162,7 @@ static void draw_view(const float *scene, int depthUnit)
 }
 
 void hz_detail(int percent) { hz.detail = percent; }
+void hz_water(const float tint[3]) { memcpy(hz.waterTint, tint, sizeof hz.waterTint); }
 
 // The game's terrain turns into the distant one before it ends, so that nobody sees it end. A wall
 // in front of the camera says nothing about that: come closer only slowly.
