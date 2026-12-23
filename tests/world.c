@@ -197,7 +197,7 @@ static uint32_t light_of(int x, int y, int z)
 }
 
 // As the hook does it, again and again: a busy worker is not waited for.
-static void tell(const HzLamp *lamps, int count)
+static void tell_lamps(const HzLamp *lamps, int count)
 {
     for (int i = 0; i < 20; i++, usleep(10000))
         hw_lamps(lamps, count);
@@ -211,12 +211,12 @@ static void statue(const char *path)
     give(0, 3, 0);
     give(4, 3, 0);
     assert(!light_of(0, 3, 0));
-    tell(&lamp, 1);
+    tell_lamps(&lamp, 1);
     uint32_t lit = light_of(0, 3, 0);
     assert(lit & HV_LIT && (lit & 7) > (lit >> 8 & 7) && !(lit >> 17 & 3) && !light_of(4, 3, 0));
     give(0, 3, 0);
     assert(light_of(0, 3, 0) == lit);
-    tell(NULL, 0);
+    tell_lamps(NULL, 0);
     assert(light_of(0, 3, 0) == lit); // until the game shows the place again
     give(0, 3, 0);
     assert(!light_of(0, 3, 0));
