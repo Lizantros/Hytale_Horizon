@@ -1,6 +1,7 @@
 // Ground for places that were never recorded, though all the land around them was: the floor of a valley
 // that nothing showed, or chunks missed in fast flight. It is a guess, smooth from one side to the other,
 // until the game shows the real one. Without it one sees through the land, into the sky below.
+// The same for the bottom of lakes that were only seen from above, and for the cliffs down to it.
 #pragma once
 #include "horizons/voxels.h"
 

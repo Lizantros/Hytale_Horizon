@@ -74,6 +74,11 @@ tells which it has in `childMask`: `HW_OWN` from the game, `HW_GROWN` guessed. T
 It does not hand over what it never drew either, such as the floor of a valley behind a hill. `gaps.c`
 fills holes of up to 40,000 blocks that have known land all around: `HW_MENDED` in `childMask`, and
 `hv_guessed` for the faces. Real ground removes the guess in its chunk. Land that just ends stays open.
+The bottom of a lake that was only seen from above is guessed too, and the cliffs that go down to it, but only in chunks
+that were never recorded (`sink` and `add_bed`).
+
+Water has a fog of its own, which ends long before the land does. While the camera is in it, `hook/terrain.c` keeps the
+end of the game's terrain from before and leaves all of that fog closed.
 
 Whatever is no plain cube comes as a model: stairs, roofs, fences, statues, and what players make. There is no
 list of them. `hv_chunk` looks at the model of each block from its six sides, on a grid of 8 x 8, and lays one flat

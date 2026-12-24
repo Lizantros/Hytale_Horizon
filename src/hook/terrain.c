@@ -23,7 +23,7 @@ enum { NATIVE_RADIUS = 384 }; // of the game's terrain, where its fog does not t
 static unsigned horizonImage;
 static int hidden; // distant terrain, for a look at the game alone
 static int detail = 100; // see terrain_detail
-static int litFrame, followed, nearRadius, dropped;
+static int litFrame, followed, nearRadius, diving, dropped;
 static char worldName[160];
 
 // Which world this is, before anything of the frame is recorded or drawn.
@@ -56,8 +56,11 @@ static void lighting(Program *p)
     if (viewport[2] < 320 || viewport[3] < 200) return; // a picture in the interface
     litFrame = frame;
     lights_scene(scene);
-    float end = scene[205]; // the fog ends where the game's own terrain does
-    nearRadius = end >= 32 && end <= 2048 ? (int)end : NATIVE_RADIUS;
+    // The fog ends where the game's own terrain does. Not under water, which has a fog of its own: the terrain ends
+    // where it did before, and all of the fog stays, as it also hides what is not there.
+    diving = scene[135] == 1;
+    float end = scene[205];
+    if (!diving || !nearRadius) nearRadius = !diving && end >= 32 && end <= 2048 ? (int)end : NATIVE_RADIUS;
     static char fogWorld[sizeof worldName];
     if (frame % 512 == 0 && strcmp(fogWorld, worldName)) {
         strcpy(fogWorld, worldName);
@@ -118,7 +121,7 @@ static void before_draw(GLsizei count, GLenum type, const void *indices, int ele
     if (p->fogAt >= 0 && p->fogFrame != frame) {
         HzFog fog = hz_fog();
         p->fogFrame = frame;
-        r_glProgramUniform2f(programs_current_id(), p->fogAt, setting[SET_TERRAIN] && !hidden ? fog.end : 0, (float)fog.side);
+        r_glProgramUniform2f(programs_current_id(), p->fogAt, setting[SET_TERRAIN] && !hidden && !diving ? fog.end : 0, (float)fog.side);
         static int bound; // nothing else uses this unit
         if (fog.texture && bound != frame) {
             GLint unit;

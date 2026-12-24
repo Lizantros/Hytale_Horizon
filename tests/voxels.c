@@ -159,6 +159,43 @@ static void drop_water(void)
     assert(fallen_ == 32 * 4 + 2 && !wrong_);
 }
 
+// A lake at y 60 in a plain of 70, 3 by 3 chunks. The game has shown the tops of the plain and the water, and the bed at
+// y 20 in the first chunks along x, but neither the rest of it nor the cliffs. Chunks 2 up are recorded, 1 up is not.
+static HvSurfel lake_[9][2][1024];
+static HvNode lakes_[9][2];
+static int bed_, walls_, bad_;
+static int in_lake(int x, int z) { return x >= 8 && x < 88 && z >= 8 && z < 88; }
+static const HvNode *lake_node(int x, int y, int z)
+{
+    if (x < 0 || x > 2 || z < 0 || z > 2) return NULL;
+    const HvNode *n = &lakes_[z * 3 + x][y == 0];
+    return (y == 0 || y == 2) && n->total ? n : NULL;
+}
+static void lake_put(int x, int y, int z, const HvSurfel *s, int count)
+{
+    for (int i = 0; i < count; i++) {
+        const int atX = x * 32 + hv_x(&s[i]), atZ = z * 32 + hv_z(&s[i]), height = y * 32 + hv_y(&s[i]);
+        bad_ += !hv_guessed(&s[i]) || y > 1 || (y == 0 && atX < 32); // only where nothing was recorded
+        if (hv_kind(&s[i]) == HV_YP) bed_++, bad_ += !in_lake(atX, atZ) || atX < 32 || height > 63;
+        else walls_ += !in_lake(atX, atZ);
+    }
+}
+static void see_lake(void)
+{
+    for (int i = 0; i < 96 * 96; i++) {
+        const int x = i % 96, z = i / 96, k = z / 32 * 3 + x / 32, water = in_lake(x, z), y = water ? 6 : 5;
+        const uint32_t at = (uint32_t)((x & 31) | (z & 31) << 10) | 15u << 18;
+        lake_[k][0][lakes_[k][0].total++] = (HvSurfel){at | (uint32_t)y << 5 | (uint32_t)(water ? HV_WATER : HV_YP) << 15 | (water ? 19u << 22 : 0), 0x55204060u};
+        if (water && x < 32)
+            lake_[k][1][lakes_[k][1].total++] = (HvSurfel){at | 19u << 5 | (uint32_t)HV_YP << 15, 0x55204060u};
+    }
+    for (int k = 0; k < 9; k++) lakes_[k][0].surfels = lake_[k][0], lakes_[k][1].surfels = lake_[k][1];
+    hm_fill(0, 0, 3, lake_node, lake_put);
+    printf("lake: %d of its bed guessed, %d of the cliffs, %d wrong\n", bed_, walls_, bad_);
+    // The part that nobody saw, and around it all of the shore: 32 high, in the chunk that is missing.
+    assert(bed_ == 56 * 80 && !bad_ && walls_ > 24 * 32 * 2);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -431,6 +468,8 @@ int main(void)
     lay(20, 76, 30, 96);
     hm_fill(0, 0, 3, land_node, lay_guess);
     assert(!guesses && !sides);
+
+    see_lake();
 
     // Lava that falls down a cliff has sides, at every level where it is not too narrow, and keeps its color
     // in front of the rock. What comes later for the models of the chunk leaves it alone.

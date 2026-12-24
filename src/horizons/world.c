@@ -21,7 +21,7 @@
 #include <sys/syscall.h>
 #endif
 
-enum { REGION = 8, MAGIC = 0x56485541, VERSION = 9, SAVE_SECONDS = 60 };
+enum { REGION = 8, MAGIC = 0x56485541, VERSION = 10, SAVE_SECONDS = 60 };
 
 enum { WIDE = REGION * 2 }; // chunks along a file of level 1
 enum { GUESS_BLOCKS = 32 };
@@ -44,6 +44,10 @@ typedef struct {
 typedef struct {
     int x, z;
 } Column;
+
+typedef struct {
+    int x, z, version;
+} Old; // a file of an earlier version
 
 enum { HW_REFUSED = 1024 };
 // An area of 16 by 16 chunks, and when ground was last recorded there.
@@ -91,9 +95,9 @@ static struct {
     int rebuildCount[HW_LEVELS], rebuildCapacity[HW_LEVELS];
     HwJob refused[HW_REFUSED];
     int refusedCount;
-    Column *outdated;
+    Old *outdated;
     int outdatedCount, outdatedCapacity, filled;
-    Column renewed; // the one that is worked on
+    Old renewed; // the one that is worked on
     int unlit;      // columns of chunks in it that are still to be done
     // Where ground was recorded: there may be gaps to fill, or to fill in another way.
     Patch *patchy;
@@ -928,7 +932,7 @@ static void find_outdated(void)
         FILE *f = fopen(path, "rb");
         if (f && fread(head, sizeof head, 1, f) == 1 && head[0] == MAGIC && head[1] < VERSION &&
             grow(&hw.outdated, hw.outdatedCount, &hw.outdatedCapacity, sizeof *hw.outdated))
-            hw.outdated[hw.outdatedCount++] = c;
+            hw.outdated[hw.outdatedCount++] = (Old){c.x, c.z, (int)head[1]};
         if (f)
             fclose(f);
     }
@@ -1109,10 +1113,13 @@ static void renew_one(void)
             best = i;
     hw.renewed = hw.outdated[best];
     hw.outdated[best] = hw.outdated[--hw.outdatedCount];
-    fill_lakes(hw.renewed.x * WIDE, hw.renewed.z * WIDE, WIDE);
-    hs_fill(hw.renewed.x * WIDE, hw.renewed.z * WIDE, WIDE, finest, put_falls);
+    if (hw.renewed.version < 9) {
+        fill_lakes(hw.renewed.x * WIDE, hw.renewed.z * WIDE, WIDE);
+        hs_fill(hw.renewed.x * WIDE, hw.renewed.z * WIDE, WIDE, finest, put_falls);
+    }
     fill_gaps(hw.renewed.x, hw.renewed.z);
-    hw.unlit = WIDE * WIDE;
+    // Only files from before version 9 lack water, the sides of falls and light.
+    hw.unlit = hw.renewed.version < 9 ? WIDE * WIDE : 0;
 }
 
 // Goes on with that file. Earlier versions kept no light, so that of lava is worked out: for a few
