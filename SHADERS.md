@@ -66,6 +66,10 @@ mod has to do by itself what Horizon does there:
 | `MapChunkFS` for water | Give way to what was drawn before by `horizonWater()`. |
 | `DeferredFS` and `MapChunkVS` with the game's fog | Use `horizonFog(ray)` in place of `FogParams` and `horizonMood(ray)` in place of `FogMoodParamsA`. |
 
+A mod that only changes the text of the game's lighting, and leaves what Horizon looks for, needs no such line:
+`HORIZON` and the interface are there inside `main()`, and Horizon does its part as well. Functions
+before `main()` cannot use them.
+
 A shader that has neither the line nor the text Horizon looks for stays as it is, without distant terrain.
 
 ## The interface

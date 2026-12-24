@@ -48,13 +48,15 @@ static int prepare(GLuint id, Shader *shader, const char *source, GLint type)
     if (asks) {
         if (shader->kind == SHADER_OTHER) shader->kind = SHADER_GUEST;
         if (asks > HORIZON_INTERFACE) log_line(PROBLEM "a shader asks for version %d of the interface, there is only %d", asks, HORIZON_INTERFACE);
-        else text = shader_guest(source, type == GL_VERTEX_SHADER, packs_guest());
+        else text = shader_guest(source, type == GL_VERTEX_SHADER, packs_interface());
         if (text && !compiles(id, text, "a shader of another mod does not compile with distant terrain")) {
             free(text);
             text = NULL;
         }
     } else {
-        if (setting[SET_SHADERS] && shader->kind) usual = shader_patch(source, shader->kind, packs_usual());
+        // Another mod may have changed the lighting before, and use the interface there.
+        const char *lines = shader->kind == SHADER_LIGHTING ? packs_interface() : packs_usual();
+        if (setting[SET_SHADERS] && shader->kind) usual = shader_patch(source, shader->kind, lines);
         if (usual && shader->kind == SHADER_LIGHTING && packs_land()) text = shader_patch(source, shader->kind, packs_land());
         if (!usual && type == GL_FRAGMENT_SHADER && (setting[SET_SEAMS] == 2 || (setting[SET_SEAMS] == 1 && driver_forces_filtering()))) {
             usual = shader_seams(source);

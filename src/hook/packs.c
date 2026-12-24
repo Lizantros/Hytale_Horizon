@@ -39,11 +39,11 @@ const char *packs_usual(void)
     return usual.text;
 }
 
-const char *packs_guest(void)
+const char *packs_interface(void)
 {
-    static Lines guest;
-    if (!guest.read++) guest.text = join("", file("horizons/game.glsl"), file("horizons/interface.glsl"), "", strdup(""));
-    return guest.text;
+    static Lines both;
+    if (!both.read++) both.text = join("", file("horizons/game.glsl"), file("horizons/interface.glsl"), "", strdup(""));
+    return both.text;
 }
 
 const char *packs_land(void)

@@ -163,7 +163,11 @@ int main(int argc, char **argv)
         // Without distant terrain, or without Horizon, there is only the sky.
         draw_guest("#pragma horizon 1\n", example, 0, 0, seen);
         assert(seen[0][0][0] == 0);
-        draw_guest("// #pragma horizon 1\n", example, 1, 0, seen);
+        // Lighting of the game that another mod has changed has it too, with all that Horizon does there.
+        draw_guest("", example, 1, 0, seen);
+        assert(fabsf(seen[0][0][0] - 70 / 255.0f * 0.25f) < 0.001f);
+        draw_guest("// #pragma horizon 1\n", "", 1, 0, seen);
+        assert(!memcmp(seen, usual, sizeof usual));
         shaderSource = r_glShaderSource;
         draw_guest("#pragma horizon 1\n", example, 1, 0, seen);
         shaderSource = hooked;

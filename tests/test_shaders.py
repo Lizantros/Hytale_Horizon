@@ -57,11 +57,14 @@ class Shaders(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(folder.cleanup)
         cls.tool = Path(folder.name, 'patch')
+        # The lighting gets the interface for other mods as well.
+        cls.lines = [ROOT / 'files/horizons/game.glsl', Path(folder.name, 'both.glsl')]
+        cls.lines[1].write_text(cls.lines[0].read_text() + (ROOT / 'files/horizons/interface.glsl').read_text())
         Path(folder.name, 'main.c').write_text(MAIN)
         subprocess.run(['cc', '-std=gnu11', '-w', '-I', ROOT / 'src', Path(folder.name, 'main.c'), ROOT / 'src/hook/shaders.c', '-o', cls.tool], check=True)
 
     def patch(self, text, vertex):
-        run = subprocess.run([self.tool, ROOT / 'files/horizons/game.glsl', str(int(vertex))], input=text, text=True, capture_output=True, check=True)
+        run = subprocess.run([self.tool, self.lines[int('getSSAOValue(' in text and not vertex)], str(int(vertex))], input=text, text=True, capture_output=True, check=True)
         return [int(n) for n in run.stderr.split()], run.stdout
 
     def compiles(self, text, vertex):
