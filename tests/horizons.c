@@ -649,7 +649,10 @@ int main(int argc, char **argv)
     groundEffect = 21;
     ground(4, 20, 31);
     groundEffect = 0;
-    uint32_t water = liquids_at(3, -1, 4), both = liquids_at(3, 4, 4), swapped = liquids_at(4, 3, 4), lava = liquids_at(4, -1, 4);
+    uint32_t water = liquids_at(3, -1, 4), both = liquids_at(3, 4, 4), swapped = liquids_at(4, 3, 4);
+    liquids_at(4, -1, 4); // one that is not drawn may be at the edge of the view: it goes after a second
+    usleep(1100000);
+    uint32_t lava = liquids_at(4, -1, 4);
     printf("liquids: water %x, with lava %x, the other way around %x, lava alone %x\n", water, both, swapped, lava);
     assert(water && lava && !(water & lava) && both == (water | lava) && swapped == both);
     // The last one goes: nothing is drawn any more, which shows close by alone.
