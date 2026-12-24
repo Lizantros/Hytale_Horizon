@@ -150,6 +150,16 @@ void open_menu(int open)
     if (open) menu.x = menu.windowW / 2, menu.y = menu.windowH / 2, hover();
 }
 
+void menu_select(int which)
+{
+    for (int i = 0; i < ROWS_COUNT; i++)
+        if (rows[i].kind == CHOICE && rows[i].which == which) {
+            menu.page = rows[i].page;
+            menu.selected[menu.page] = i;
+            menu.dirty = 1;
+        }
+}
+
 static void click(void)
 {
     hover();

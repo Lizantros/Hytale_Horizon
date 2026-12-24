@@ -115,10 +115,10 @@ static int at(uint32_t type, float x, float y)
     else any.event.button.button = 1, any.event.button.x = x, any.event.button.y = y;
     return menu_event(&any);
 }
-static void save_buttons(const char *folder, const MenuPicture *p)
+static void save_buttons(const char *folder, const char *name, const MenuPicture *p)
 {
     char path[4200];
-    snprintf(path, sizeof path, "%s/buttons.ppm", folder);
+    snprintf(path, sizeof path, "%s/%s.ppm", folder, name);
     FILE *file = fopen(path, "wb");
     assert(file);
     fprintf(file, "P6 %d %d 255\n", p->width, p->height);
@@ -347,7 +347,7 @@ int main(int argc, char **argv)
     MenuPicture buttons = menu_buttons(&place);
     assert(buttons.pixels && buttons.changed && buttons.x == 500 && buttons.y == 986 && buttons.height == 44 && buttons.width == 364);
     assert(!menu_buttons(&place).changed);
-    if (folder) save_buttons(folder, &buttons);
+    if (folder) save_buttons(folder, "buttons", &buttons);
     assert(!at(MOUSE_MOTION, 520, 1000) && menu_buttons(&place).changed); // lit up, and the game sees the pointer too
     assert(!at(BUTTON_DOWN, 677, 1000) && !at(BUTTON_UP, 677, 1000));     // between the two
     assert(at(BUTTON_DOWN, 700, 1000) && !others && at(BUTTON_UP, 700, 1000) && others == 1);
@@ -357,5 +357,18 @@ int main(int argc, char **argv)
     shows = 0;
     assert(menu_buttons(&place).pixels && at(BUTTON_DOWN, 520, 1000) && at(BUTTON_UP, 520, 1000) && menu_captures());
     assert(!menu_buttons(&place).pixels);
+    // Where a new world is made, there is one button, which tells how much land comes and leads to that choice.
+    menu.open = 0;
+    menu.page = PAGE_DATA;
+    MenuButtons creating = {BUTTONS_NEW_WORLD, 1307, 868, 1};
+    for (int chunks = 0; chunks <= 128; chunks += 128) {
+        setting[SET_AHEAD] = chunks;
+        buttons = menu_buttons(&creating);
+        assert(buttons.pixels && buttons.changed && buttons.width == 274 && buttons.x == 1307);
+        if (folder) save_buttons(folder, chunks ? "ahead" : "ahead-off", &buttons);
+    }
+    assert(!at(BUTTON_DOWN, 1307 + 290, 880) && !at(BUTTON_UP, 1307 + 290, 880));
+    assert(at(BUTTON_DOWN, 1500, 880) && at(BUTTON_UP, 1500, 880) && menu_captures());
+    assert(menu.page == PAGE_TERRAIN && chosen_row(menu.page) == row_of(SET_AHEAD));
     puts("PASS: menu");
 }

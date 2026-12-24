@@ -40,5 +40,6 @@ int page_shown(int page);
 int button_at(float x, float y); // in the window, from 1, or 0; also none while a mod shows its own menu
 void button_press(int button);
 void open_menu(int open);
+void menu_select(int which); // goes to a setting
 void menu_settle(void);   // leaves pages and rows that are no longer shown
 double rail_y(int page);  // middle of the button of a page

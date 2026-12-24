@@ -103,6 +103,7 @@ On Windows, the shader mod Mizue can be there as well: install, update and remov
 | **Ctrl + F9** | Compare the game, the remembered terrain alone, and a map of it |
 
 The game's own settings page has a **Horizon** button too, at the lower edge. It opens the same menu.
+Where you create a world, a button beside **Create** shows how much land ahead you chose, and lets you change it.
 
 The menu is in English, and can be switched to French.
 

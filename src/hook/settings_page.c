@@ -19,12 +19,40 @@ static struct {
 
 SettingsPage settings_page(void) { return s.page; }
 
-int settings_page_from(const Quad *quad, int count, int width, int height, SettingsPage *page)
+static float usual_scale(float found, int units, float width, float height)
+{
+    const float whole = fminf(width / 1920, height / 1080); // the lines were rounded to pixels
+    return fabsf(found - whole) * (float)units < 1.01f ? whole : found;
+}
+
+static int new_world_from(const Quad *quad, int count, float w, float h, SettingsPage *page)
+{
+    enum { LINES = 64, WIDE = 1319, APART = 579 };
+    const Quad *line[LINES];
+    int lines = 0;
+    for (int i = 0; i < count && lines < LINES; i++) {
+        const Quad *q = &quad[i];
+        const float high = q->y1 - q->y0;
+        if (high > 0.5f && high < 9 && q->x1 - q->x0 > w * 0.25f && fabsf(q->x0 + q->x1 - w) < 3)
+            line[lines++] = q;
+    }
+    for (int i = 0; i < lines * lines; i++) {
+        const Quad *upper = line[i / lines], *lower = line[i % lines];
+        const float found = (lower->y0 - upper->y0) / APART;
+        if (found < 0.4f || found > 4 || fabsf(upper->x1 - upper->x0 - WIDE * found) > 4 || fabsf(lower->x1 - lower->x0 - WIDE * found) > 4)
+            continue;
+        const float scale = usual_scale(found, APART, w, h);
+        *page = (SettingsPage){PAGE_NEW_WORLD, w / 2 + 347 * scale, lower->y0 + 85 * scale, scale};
+        return 1;
+    }
+    return 0;
+}
+
+static int settings_from(const Quad *quad, int count, float w, float h, SettingsPage *page)
 {
     enum { LINES = 64 };
     const Quad *line[LINES];
     int lines = 0;
-    const float w = (float)width, h = (float)height;
     for (int i = 0; i < count && lines < LINES; i++) {
         const Quad *q = &quad[i];
         const float high = q->y1 - q->y0;
@@ -33,9 +61,7 @@ int settings_page_from(const Quad *quad, int count, int width, int height, Setti
     }
     for (int i = 0; i < lines * lines; i++) {
         const Quad *upper = line[i / lines], *lower = line[i % lines];
-        float scale = (lower->y0 - upper->y0) / 46;
-        const float whole = fminf(w / 1920, h / 1080); // what it usually is: the lines were rounded to pixels
-        if (fabsf(scale * 46 - whole * 46) < 1.01f) scale = whole;
+        const float scale = usual_scale((lower->y0 - upper->y0) / 46, 46, w, h);
         if (scale < 0.4f || scale > 4 || fabsf(upper->y1 - upper->y0 - 2 * scale) > 1.01f || fabsf(lower->y1 - lower->y0 - 2 * scale) > 1.01f ||
             fabsf(upper->x0 - lower->x0) > 1 || fabsf(upper->x1 - lower->x1) > 1)
             continue;
@@ -45,11 +71,17 @@ int settings_page_from(const Quad *quad, int count, int width, int height, Setti
             const float room = (w - q->x1) / scale;
             if (fabsf(h - q->y1 - 50 * scale) > 2 || (fabsf(room - 50) > 2 && fabsf(room - 80) > 2) || q->y1 - q->y0 > 46 * scale)
                 continue;
-            *page = (SettingsPage){1, (w - 920 * scale) / 2, h - 94 * scale, scale};
+            *page = (SettingsPage){PAGE_SETTINGS, (w - 920 * scale) / 2, h - 94 * scale, scale};
             return 1;
         }
     }
     return 0;
+}
+
+int settings_page_from(const Quad *quad, int count, int width, int height, SettingsPage *page)
+{
+    const float w = (float)width, h = (float)height;
+    return settings_from(quad, count, w, h, page) || new_world_from(quad, count, w, h, page);
 }
 
 // ---- The quads of the game
@@ -186,9 +218,9 @@ void settings_page_frame(int width, int height)
             q->x0 *= (float)width, q->x1 *= (float)width, q->y0 *= (float)height, q->y1 *= (float)height;
         }
         if (!settings_page_from(s.quad, s.count, width, height, &s.page)) s.page = (SettingsPage){0};
-        static int told;
-        if (s.page.shown && !was && !told++)
-            log_line("settings page of the game: found among %d quads, one unit is %.2f pixels, buttons at %.0f, %.0f", s.count, s.page.scale, s.page.x, s.page.y);
+        static int told[PAGE_NEW_WORLD + 1];
+        if (s.page.shown && !was && !told[s.page.shown]++)
+            log_line("%s of the game: found among %d quads, one unit is %.2f pixels, buttons at %.0f, %.0f", s.page.shown == PAGE_SETTINGS ? "settings page" : "page for a new world", s.count, s.page.scale, s.page.x, s.page.y);
         s.looked = now;
     }
     if (!input_free()) s.page = (SettingsPage){0};

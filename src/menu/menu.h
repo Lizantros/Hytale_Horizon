@@ -33,9 +33,11 @@ typedef struct {
     int x, y, width, height, stride, changed;
     float alpha, shift;
 } MenuPicture;
-// The buttons of the mods on the game's settings page: one for this menu, and one for each mod that asks for it.
+// The buttons on pages of the game. Among its settings: one for this menu, and one for each mod that asks for it. Where a
+// new world is made: one that tells how much land is made ahead, and leads to that choice.
+enum { BUTTONS_NONE, BUTTONS_SETTINGS, BUTTONS_NEW_WORLD };
 typedef struct {
-    int shown;
+    int shown; // BUTTONS_...
     float x, y, scale; // of the left end of their row, see hook/settings_page.h
 } MenuButtons;
 MenuPicture menu_buttons(const MenuButtons *place); // after menu_draw
