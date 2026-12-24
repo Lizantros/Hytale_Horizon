@@ -30,8 +30,8 @@ class HorizonPlace(unittest.TestCase):
         self.data = Path(folder.name)
         (self.data / 'Logs').mkdir()
         source = self.data / 'main.c'
-        source.write_text('#include "horizons/place.h"\n#include <stdio.h>\nint main(int c,char**v){(void)c;hp_open(v[1]);'
-                          'const HpPlace*p=hp_poll();printf("%d %d %d %u %s",p->known,p->ready,p->vague,p->visit,p->name);}')
+        source.write_text('#include "horizons/place.h"\n#include <stdio.h>\nint main(int c,char**v){hp_open(v[1]);'
+                          'const HpPlace*p=hp_poll();if(c>2){printf("%s\\n%s\\n",p->name,p->before);return 0;}printf("%d %d %d %u %s",p->known,p->ready,p->vague,p->visit,p->name);}')
         self.tool = self.data / 'main'
         subprocess.run(['cc', '-std=gnu11', '-I', ROOT / 'src', source, ROOT / 'src/horizons/place.c', '-o', self.tool], check=True)
 
@@ -57,6 +57,17 @@ class HorizonPlace(unittest.TestCase):
         self.assertNotEqual(self.place(solo('C'), put('default'), JOIN)[3], first[3])
         self.save('A b', 'two==')  # deleted, then made again under the same name
         self.assertNotEqual(self.place(solo('A b'), put('default'), JOIN)[3], first[3])
+
+    def test_backslash_after_the_name(self):
+        # Windows writes one when a world is opened, but not when it is made: both are the same world.
+        def opened(end):
+            log = self.data / 'Logs/1_client.log'
+            log.write_text('\n'.join([APP + f'AppStartup|Connecting to singleplayer world "A b{end}"... ', *solo('A b')[1:], *put('default'), *JOIN]) + '\n')
+            return subprocess.run([self.tool, log, 'more'], capture_output=True, text=True, check=True).stdout.splitlines()
+        made, later = opened(''), opened('\\')
+        self.assertEqual(made[0], later[0])
+        self.assertEqual(made[1], '')
+        self.assertRegex(later[1], r'^solo-A_b_-default-[0-9a-f]{8}$')  # as before, to find its terrain again
 
     def test_other_players_do_not_count(self):
         ready = self.place(solo('A'), put('default'), JOIN, put('cave', 'someone-else'), JOIN)

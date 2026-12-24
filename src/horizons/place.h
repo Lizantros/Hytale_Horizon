@@ -7,6 +7,7 @@ typedef struct {
     int vague;      // the dimension has no name here (servers) or a passing one (instances)
     unsigned visit; // changes with every world joined
     char name[160]; // a folder name of its own for the world
+    char before[160];  // the one that earlier versions gave it, when that was another; or empty
 } HpPlace;
 
 void hp_open(const char *path); // a log to follow instead of the game's; for tests

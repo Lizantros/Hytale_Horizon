@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include "context.h"
 // With what these keep to themselves.
@@ -1031,6 +1032,30 @@ int main(int argc, char **argv)
     for (int i = 0; i < H; i++)
         for (int j = 0; j < W; j++)
             assert(!(pixels[i][j][3] > 0) || !((unsigned)pixels[i][j][1] >> 16 & 1));
+
+    // The folder that an earlier version gave a world goes on under the new name; what was there stays beside it.
+    for (int i = 0; i < 2; i++) {
+        here = (HpPlace){.known = 1, .ready = 1, .visit = 51 + (unsigned)i, .name = "solo-sea"};
+        strcpy(here.before, i ? "solo-lake" : "");
+        hz_place(&here);
+        while (hz.closing)
+            hz_place(&here), usleep(1000);
+        assert(hz_visit());
+        if (!i) { // an empty one would go
+            char mark[4300];
+            snprintf(mark, sizeof mark, "%s/mark", hw_path());
+            FILE *f = fopen(mark, "w");
+            assert(f && !fclose(f));
+        }
+    }
+    char path[4200];
+    struct stat info;
+    snprintf(path, sizeof path, "%s/../horizons/solo-lake", argv[1]);
+    assert(stat(path, &info));
+    snprintf(path, sizeof path, "%s/../horizons/solo-sea.first", argv[1]);
+    assert(!stat(path, &info));
+    snprintf(path, sizeof path, "%s/../horizons/solo-sea", argv[1]);
+    assert(!strcmp(strrchr(hw_path(), '/'), "/solo-sea") && !stat(path, &info));
 
     hz_select(0);
     assert(problems == 1); // the one above

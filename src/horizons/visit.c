@@ -22,6 +22,22 @@ static char candidate[HW_CANDIDATES][4200]; // folders this world may have
 
 void visit_setup(const char *path) { snprintf(directory, sizeof directory, "%s", path); }
 
+// Solo worlds on Windows had one folder for their first session and another one for all later ones. The later one is
+// kept for good, and the first one stays beside it.
+static void take_over(const char *root, const char *path)
+{
+    char before[4200], first[4300];
+    struct stat info;
+    snprintf(before, sizeof before, "%.3990s/%s", root, place.before);
+    if (!place.before[0] || stat(before, &info))
+        return;
+    snprintf(first, sizeof first, "%s.first", path);
+    if (!stat(path, &info) && rename(path, first))
+        hz.log(PROBLEM "horizons: cannot put the terrain of the first session aside: %s", strerror(errno));
+    else if (rename(before, path))
+        hz.log(PROBLEM "horizons: cannot take over the terrain of an earlier version: %s", strerror(errno));
+}
+
 // The folder of the world the player is in. Where the dimension has no name, several folders share
 // one: a new one is begun, and left for the right one as soon as the terrain is recognised.
 static void open_world(const char *known)
@@ -39,7 +55,7 @@ static void open_world(const char *known)
     if (known)
         snprintf(path, sizeof path, "%s", known);
     else if (!place.vague)
-        snprintf(path, sizeof path, "%.3990s/%s", root, place.name);
+        snprintf(path, sizeof path, "%.3990s/%s", root, place.name), take_over(root, path);
     else {
         // A world that was cleared leaves a gap, and there are others behind it.
         char other[4200];

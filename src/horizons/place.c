@@ -19,6 +19,7 @@ static struct {
     char place[256]; // save folder, or address of the server
     char world[256]; // solo: the world the player was last put in
     int solo, connecting;
+    int slash; // the name of the save came with one at its end
     HpPlace now;
 } hp = {.file = -1};
 
@@ -157,12 +158,27 @@ static void world_id(char *out, size_t size)
         copy_until(out, size, at + 1, "\"");
 }
 
+// A folder name out of what tells the world from others.
+static void name_world(char *out, size_t size, const char *place, const char *world, const char *id)
+{
+    char key[700];
+    snprintf(key, sizeof key, "%s|%s|%s|%s", hp.solo ? "solo" : "server", place, world, id);
+    uint32_t hash = 2166136261u;
+    for (const char *c = key; *c; c++)
+        hash = (hash ^ (unsigned char)*c) * 16777619u;
+    int n = snprintf(out, size, "%s-%.48s%s%.48s", hp.solo ? "solo" : "server", place, world[0] ? "-" : "", world);
+    for (int i = 0; i < n; i++)
+        if (!((out[i] >= 'a' && out[i] <= 'z') || (out[i] >= 'A' && out[i] <= 'Z') || (out[i] >= '0' && out[i] <= '9') || out[i] == '-'))
+            out[i] = '_';
+    snprintf(out + n, size - (size_t)n, "-%08x", hash);
+}
+
 static void arrive(void)
 {
     hp.connecting = 0;
     if (!hp.place[0])
         return; // nowhere known: better no distant terrain than that of another world
-    char id[64] = "", key[700], world[256];
+    char id[64] = "", world[256];
     snprintf(world, sizeof world, "%s", hp.solo ? hp.world : "");
     hp.now.vague = !hp.solo || !world[0];
     if (hp.solo && !strncmp(world, "instance-", 9)) {
@@ -173,16 +189,13 @@ static void arrive(void)
         hp.now.vague = 1;
     } else if (hp.solo && world[0])
         world_id(id, sizeof id);
-    snprintf(key, sizeof key, "%s|%s|%s|%s", hp.solo ? "solo" : "server", hp.place, world, id);
-    uint32_t hash = 2166136261u;
-    for (const char *c = key; *c; c++)
-        hash = (hash ^ (unsigned char)*c) * 16777619u;
-    char *out = hp.now.name;
-    int n = snprintf(out, sizeof hp.now.name, "%s-%.48s%s%.48s", hp.solo ? "solo" : "server", hp.place, world[0] ? "-" : "", world);
-    for (int i = 0; i < n; i++)
-        if (!((out[i] >= 'a' && out[i] <= 'z') || (out[i] >= 'A' && out[i] <= 'Z') || (out[i] >= '0' && out[i] <= '9') || out[i] == '-'))
-            out[i] = '_';
-    snprintf(out + n, sizeof hp.now.name - (size_t)n, "-%08x", hash);
+    name_world(hp.now.name, sizeof hp.now.name, hp.place, world, id);
+    hp.now.before[0] = 0;
+    if (hp.slash) { // Windows, and not in the first session of a world: it had two names
+        char place[sizeof hp.place + 1];
+        snprintf(place, sizeof place, "%s\\", hp.place);
+        name_world(hp.now.before, sizeof hp.now.before, place, world, id);
+    }
     hp.now.visit++;
     hp.now.ready = 1;
 }
@@ -216,6 +229,10 @@ static void read_line(char *line)
         }
     } else if (starts(text, "Connecting to singleplayer world \"")) {
         copy_until(hp.place, sizeof hp.place, strchr(text, '"') + 1, "/\"");
+        size_t length = strlen(hp.place);
+        hp.slash = length && hp.place[length - 1] == '\\';
+        if (hp.slash)
+            hp.place[length - 1] = 0;
         hp.solo = hp.connecting = 1;
         hp.world[0] = hp.now.ready = 0;
     } else if (starts(text, "Connecting to server ") || starts(text, "Connecting to multiplayer server ") ||
