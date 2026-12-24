@@ -305,6 +305,11 @@ int main(int argc, char **argv)
         menu_did(ACT_COPY, 1);
         save(folder, language == 1 ? "en-copied" : "fr-copied", 1920, 1080);
     }
+    for (int language = 1; language < 3; language++) {
+        setting[SET_LANGUAGE] = language;
+        menu_select(SET_AHEAD);
+        save(folder, language == 1 ? "en-ahead" : "fr-ahead", 1920, 1080);
+    }
     setting[SET_LANGUAGE] = 1;
     setting[SET_TARGET] = 60;
     menu.page = PAGE_LOOKS;
