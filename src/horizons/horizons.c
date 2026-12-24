@@ -5,6 +5,7 @@
 #include <string.h>
 #include "core/clock.h"
 #include "core/log.h"
+#include "horizons/cull.h"
 #include "horizons/pool.h"
 #include "horizons/recorder.h"
 #include "horizons/renderer.h"
@@ -55,6 +56,7 @@ void hz_setup(HzProc (*get)(const char *), char *(*read)(const char *, size_t *)
     }
     if (!gpu_supported(get) || !renderer_setup())
         return;
+    cull_setup(get);
     if (!recorder_setup()) {
         log(PROBLEM "horizons: cannot map the transfer buffers");
         return;

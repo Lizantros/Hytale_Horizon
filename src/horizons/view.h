@@ -15,7 +15,15 @@ typedef struct {
     int nodes, commands;
     int kept; // pictures in a row for which it was not chosen anew
     int32_t node[MAX_DRAWS][4]; // see voxel.vert
-    GLuint command[MAX_COMMANDS][5]; // of glMultiDrawElementsIndirect
+    GLuint command[MAX_COMMANDS][5]; // of glMultiDrawElementsIndirect: those of near nodes first
+    int near;                        // how many of them are
+    int boxes;                       // around each of the other nodes, see cull.h
+    struct {
+        float low[3];
+        int first; // command
+        float high[3];
+        int count;
+    } box[MAX_DRAWS];
 } View;
 
 extern View view; // the last one chosen

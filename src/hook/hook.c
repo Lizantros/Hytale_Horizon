@@ -116,7 +116,8 @@ static void log_health(int detail)
                  "missing %d times; %d chunks known; detail %d",
                  h.spent * 1000 / h.pictures, h.spentMost * 1000, h.kept, h.pictures, h.keptMost, dropped, h.known, detail);
     if (h.timed)
-        log_line("terrain: %.2f ms of the graphics card for each frame, %.2f at most", h.card / h.timed, h.cardMost);
+        log_line("terrain: %.2f ms of the graphics card for each frame, %.2f at most; hidden parts left out in %d of %d frames",
+                 h.card / h.timed, h.cardMost, h.culled, h.pictures);
     if (h.pictures)
         log_line("terrain on the card: %d of %d MB, no room in %d frames; saved %d files, %d MB, %.0f ms at most for one", h.used, h.room,
                  h.crowded, h.files, h.written, h.fileMost * 1000);

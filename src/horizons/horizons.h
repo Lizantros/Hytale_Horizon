@@ -44,6 +44,7 @@ HzFog hz_fog(void);
 // What went on since the last call, for the log.
 typedef struct {
     int pictures, kept, keptMost; // kept: with the nodes chosen for an earlier one, and how often in a row
+    int culled;                   // and for how many the parts behind others were left out, see cull.h
     int chosen;                   // for how many of them the nodes were chosen anew
     double spent, spentMost;      // seconds of the game's thread, in all and in the worst frame
     double card, cardMost; // milliseconds of the graphics card, in all and for the worst picture

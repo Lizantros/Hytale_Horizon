@@ -203,6 +203,31 @@ static GLuint render(void)
     return hz_render(frame++, scene, 2, 96, sight);
 }
 
+// The same picture whether parts behind others are left out or not. Returns how many commands were.
+static int hidden(void)
+{
+    static float with[H][W][4];
+    static GLuint command[MAX_COMMANDS][5];
+    int off = 0, others = 0;
+    hz.hidden = 1;
+    render();
+    readTexture(hz.color, GL_FLOAT, with);
+    if (!hz.plain)
+        ((PFNGLGETNAMEDBUFFERSUBDATAPROC)proc("glGetNamedBufferSubData"))(hz.buffer[COMMANDS], 0, view.commands * (int)sizeof *command, command);
+    for (int i = view.near; !hz.plain && i < view.commands; i++)
+        off += !command[i][1];
+    hz.hidden = -1;
+    render();
+    readTexture(hz.color, GL_FLOAT, pixels);
+    hz.hidden = 0;
+    for (int i = 0; i < H; i++)
+        for (int j = 0; j < W; j++)
+            others += memcmp(with[i][j], pixels[i][j], sizeof with[i][j]) != 0;
+    printf("%d of %d distant parts left out, %d pixels differ, error %x\n", off, view.commands - view.near, others, error());
+    assert(!others);
+    return off;
+}
+
 // Lets the worker read what the camera needs and the GPU receive it.
 static void settle(void)
 {
@@ -213,6 +238,7 @@ static void settle(void)
     }
     for (int i = 0; i < 20; i++)
         assert(render());
+    hidden();
 }
 
 // Without the pixels where the game has its own terrain, which this one only fades into.
@@ -384,6 +410,13 @@ int main(int argc, char **argv)
                 unsigned color = (unsigned)pixels[i][j][0], info = (unsigned)pixels[i][j][1];
                 assert(color == 255 && (info >> 17 & 15) == 15 && !(info & 0x210000)); // red, open sky, a plain face
             }
+    // What the game covers hides the parts behind it.
+    int open = hidden();
+    float covered = 0.5f;
+    ((PFNGLCLEARTEXSUBIMAGEPROC)proc("glClearTexSubImage"))(depth, 0, 0, H / 4, 0, W, H - H / 4, 1, GL_RED, GL_FLOAT, &covered);
+    int behind = hidden();
+    assert(hz.plain || (behind > open && behind < view.commands - view.near));
+    clear(depth, W, H, GL_RED, GL_FLOAT, &one);
     for (int z = -TILES / 2; z < TILES / 2; z++)
         for (int x = -TILES / 2; x < TILES / 2; x++)
             chunk(0, x, 1, z, 0);

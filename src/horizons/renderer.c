@@ -4,6 +4,7 @@
 #include "core/clock.h"
 #include "core/log.h"
 #include "horizons/compare.h"
+#include "horizons/cull.h"
 #include "horizons/native.h"
 #include "horizons/pool.h"
 #include "horizons/reach.h"
@@ -101,6 +102,27 @@ static int resize(int w, int h)
     return 1;
 }
 
+// The commands from `first` on.
+static void draw_nodes(const float *scene, int depthUnit, int first, int count)
+{
+    gl.BindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, hz.buffer[SURFELS]);
+    gl.BindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, hz.buffer[depthUnit < 0 ? NONE : NATIVE]);
+    gl.UseProgram(renderer.terrain);
+    gl.UniformMatrix4fv(0, 1, GL_FALSE, scene + 64);
+    gl.Uniform3f(4, scene[132] - (float)view.x, scene[133], scene[134] - (float)view.z);
+    gl.Uniform2i(5, view.x / 32, view.z / 32);
+    gl.Uniform1fv(8, HZ_SECTORS, native_edge());
+    gl.Uniform1f(6, FADE);
+    gl.Uniform3f(7, renderer.waterTint[0], renderer.waterTint[1], renderer.waterTint[2]);
+    gl.BindVertexArray(renderer.nodes);
+    if (hz.plain) {
+        gl41_draw(view.command + first, view.node, count);
+        return;
+    }
+    gl.BindBuffer(GL_DRAW_INDIRECT_BUFFER, hz.buffer[COMMANDS]);
+    gl.MultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_SHORT, (const void *)(first * sizeof *view.command), count, 0);
+}
+
 void renderer_draw(const float *scene, int depthUnit)
 {
     gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, renderer.fbo);
@@ -137,23 +159,17 @@ void renderer_draw(const float *scene, int depthUnit)
         gl.ColorMaski(0, 1, 1, 1, 1);
     }
     gl.DepthFunc(GL_LESS);
-    gl.BindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, hz.buffer[SURFELS]);
-    gl.BindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, hz.buffer[depthUnit < 0 ? NONE : NATIVE]);
-    gl.UseProgram(renderer.terrain);
-    gl.UniformMatrix4fv(0, 1, GL_FALSE, scene + 64);
-    gl.Uniform3f(4, scene[132] - (float)view.x, scene[133], scene[134] - (float)view.z);
-    gl.Uniform2i(5, view.x / 32, view.z / 32);
-    gl.Uniform1fv(8, HZ_SECTORS, native_edge());
-    gl.Uniform1f(6, FADE);
-    gl.Uniform3f(7, renderer.waterTint[0], renderer.waterTint[1], renderer.waterTint[2]);
-    gl.BindVertexArray(renderer.nodes);
     if (!counting)
         gl.BeginConditionalRender(renderer.open, GL_QUERY_WAIT);
-    if (hz.plain)
-        gl41_draw(view.command, view.node, view.commands);
-    else {
-        gl.BindBuffer(GL_DRAW_INDIRECT_BUFFER, hz.buffer[COMMANDS]);
-        gl.MultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_SHORT, NULL, view.commands, 0);
+    if (depthUnit >= 0 && cull_begins()) {
+        if (view.near)
+            draw_nodes(scene, depthUnit, 0, view.near);
+        cull_test(scene);
+        draw_nodes(scene, depthUnit, view.near, view.commands - view.near);
+        hz.health.culled++;
+    } else {
+        cull_restore();
+        draw_nodes(scene, depthUnit, 0, view.commands);
     }
     if (!counting)
         gl.EndConditionalRender();

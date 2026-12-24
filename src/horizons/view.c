@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "core/clock.h"
+#include "horizons/cull.h"
 #include "horizons/native.h"
 #include "horizons/pool.h"
 #include "horizons/reach.h"
@@ -19,10 +20,12 @@ enum { ALL = 64 }; // as in voxel.frag
 typedef struct {
     float from, to;
 } Part;
+static GLuint distant[MAX_COMMANDS][5]; // commands of the nodes that are not near
+static int distants;
 static int bare, bareNear; // chunks the game draws without the leaves known there, and the nearest
 
 // Draws the surfels of a node from that kind on.
-static void emit(const HwNode *n, const float lo[3], float side, int first, Part part)
+static void emit(const HwNode *n, const float lo[3], float side, float distance, int first, Part part)
 {
     int from = (int)(part.from * ALL + 0.5f), to = (int)(part.to * ALL + 0.5f);
     if (view.nodes == MAX_DRAWS || from == to)
@@ -32,7 +35,7 @@ static void emit(const HwNode *n, const float lo[3], float side, int first, Part
     o[1] = n->y * (32 << n->level);
     o[2] = n->z * (32 << n->level) - view.z;
     o[3] = 1 << n->level | (to - from == ALL ? 0 : from << 6 | to << 13);
-    int at = n->gpuAt, open = -1;
+    int at = n->gpuAt, open = -1, near = distance < 2 * (float)view.base, before = distants;
     for (int k = 0; k <= HV_KINDS; at += k < HV_KINDS ? n->gpuCount[k] : 0, k++) {
         // Faces that all turn their back to the camera are left out.
         int show = k >= first && k < HV_KINDS && n->gpuCount[k] &&
@@ -40,8 +43,8 @@ static void emit(const HwNode *n, const float lo[3], float side, int first, Part
         if (show && open < 0)
             open = at;
         if (!show && open >= 0 && (k == HV_KINDS || n->gpuCount[k])) {
-            for (; open < at && view.commands < MAX_COMMANDS; open += COMMAND_QUADS) {
-                GLuint *c = view.command[view.commands++];
+            for (; open < at && view.commands + distants < MAX_COMMANDS; open += COMMAND_QUADS) {
+                GLuint *c = near ? view.command[view.commands++] : distant[distants++];
                 c[0] = (GLuint)(at - open < COMMAND_QUADS ? at - open : COMMAND_QUADS) * 6;
                 c[1] = 1;
                 c[2] = 0;
@@ -50,6 +53,16 @@ static void emit(const HwNode *n, const float lo[3], float side, int first, Part
             }
             open = -1;
         }
+    }
+    if (distants > before) {
+        const float voxel = (float)(1 << n->level);
+        for (int i = 0; i < 3; i++) { // plants reach a little beyond their voxels
+            const float corner = i == 0 ? (float)o[0] : i == 1 ? (float)o[1] : (float)o[2];
+            view.box[view.boxes].low[i] = corner + ((float)n->gpuLow[i] - 1) * voxel;
+            view.box[view.boxes].high[i] = corner + ((float)n->gpuHigh[i] + 2) * voxel;
+        }
+        view.box[view.boxes].first = before;
+        view.box[view.boxes++].count = distants - before;
     }
     view.nodes++;
 }
@@ -110,7 +123,7 @@ static void visit(HwNode *n, Part part)
     if (!n->level && !view.all && native_inside(across) && native_has(n->x, n->y, n->z, view.eye)) {
         n->gpuUsed = hz.rendered;
         if (n->data.count[HV_WATER] && pool_resident(n) && visible(lo, side))
-            emit(n, lo, side, HV_WATER, part);
+            emit(n, lo, side, d, HV_WATER, part);
         return; // Hytale's
     }
     // Close by the game shows all the ground there is.
@@ -130,7 +143,7 @@ static void visit(HwNode *n, Part part)
                 visit(n->child[i ^ nearest], (Part){part.from, border});
     }
     if (finer < 1 && pool_resident(n) && visible(lo, side))
-        emit(n, lo, side, 0, (Part){border, part.to});
+        emit(n, lo, side, d, 0, (Part){border, part.to});
 }
 
 typedef struct {
@@ -223,11 +236,16 @@ void view_choose(const float *scene, int height, int nativeRadius, int farRadius
     view.choice++;
     hz.health.chosen++;
     view.all = all;
-    view.nodes = view.commands = bare = 0;
+    view.nodes = view.commands = view.boxes = distants = bare = 0;
     view.x = (int)floorf(view.eye[0] / 32) * 32 - WINDOW * 16;
     view.z = (int)floorf(view.eye[2] / 32) * 32 - WINDOW * 16;
     pool_begin();
     visit_all();
+    view.near = view.commands;
+    memcpy(view.command[view.near], distant, (size_t)distants * sizeof *distant);
+    view.commands += distants;
+    for (int i = 0; i < view.boxes; i++)
+        view.box[i].first += view.near;
     pool_evict();
     reach_update();
     hw_unlock();
@@ -239,4 +257,5 @@ void view_choose(const float *scene, int height, int nativeRadius, int farRadius
         return;
     gl.NamedBufferSubData(hz.buffer[NODES], 0, view.nodes * 16, view.node);
     gl.NamedBufferSubData(hz.buffer[COMMANDS], 0, view.commands * (int)sizeof *view.command, view.command);
+    cull_choose();
 }

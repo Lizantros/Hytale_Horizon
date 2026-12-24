@@ -103,6 +103,19 @@ void pool_evict(void)
     evict(pool.full ? 2 : 1200);
 }
 
+static void measure(HwNode *n)
+{
+    uint32_t used[3] = {0};
+    for (int i = 0; i < n->data.total; i++) {
+        const HvSurfel *s = &n->data.surfels[i];
+        used[0] |= 1u << hv_x(s), used[1] |= 1u << hv_y(s), used[2] |= 1u << hv_z(s);
+    }
+    for (int i = 0; i < 3; i++) {
+        n->gpuLow[i] = (uint8_t)__builtin_ctz(used[i]);
+        n->gpuHigh[i] = (uint8_t)(31 - __builtin_clz(used[i]));
+    }
+}
+
 int pool_resident(HwNode *n)
 {
     enum { BUDGET = 3 << 20 };
@@ -124,6 +137,7 @@ int pool_resident(HwNode *n)
     n->gpuAt = at;
     n->gpuSize = size;
     n->gpuStale = 0;
+    measure(n);
     memcpy(n->gpuCount, n->data.count, sizeof n->gpuCount);
     gl.NamedBufferSubData(hz.buffer[SURFELS], (GLintptr)at * 8, (GLsizeiptr)n->data.total * 8, n->data.surfels);
     pool.uploaded += size * 8;

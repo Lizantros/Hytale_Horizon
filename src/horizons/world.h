@@ -23,6 +23,7 @@ typedef struct HwNode {
     // Render thread, under the lock.
     int gpuAt, gpuSize; // surfels in the pool; size 0 when not there
     int gpuCount[HV_KINDS], gpuStale, gpuUsed;
+    uint8_t gpuLow[3], gpuHigh[3]; // the voxels with something in them, along each axis
     float finer; // how much of its children is drawn instead of it, from 0 to 1
     unsigned chosen; // the choice of nodes that `finer` is of
 } HwNode;
