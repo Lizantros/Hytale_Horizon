@@ -3,6 +3,7 @@
 #include "hook/pace.h"
 
 static const float LEAST = 25, LOWER = 0.8f, HIGHER = 1.15f;
+static const float SMALL = 0.1f, DEARER = 1.3f; // small: the part of a frame that is not worth less detail; dearer: the cost after HIGHER
 static const double WINDOW = 1, SETTLE = 0.7, PAUSE = 0.25; // seconds; settle: until a change has its effect; pause: the game was loading
 static const double WAIT = 4, WAIT_MOST = 120;              // before more detail is tried
 
@@ -46,8 +47,9 @@ int pace_detail(int target, int most, float cost, double now)
     double passed = now - pace.from;
     if (passed < WINDOW || pace.frames < 10) return (int)(pace.detail + 0.5f);
     double rate = pace.frames / passed;
-    // Where distant terrain takes next to nothing, less of it would not make the game faster.
-    int matters = cost < 0 || cost > 0.05f * 1000 / (float)target;
+    // Where distant terrain takes next to nothing of a frame, less of it would not make the game faster.
+    float small = SMALL * 1000 / (float)rate;
+    int matters = cost < 0 || cost > small, spare = cost >= 0 && cost * DEARER < small;
     if (rate < target * 0.95 && matters && pace.detail > LEAST) {
         // Too much was tried: longer until the next time, or it would go up and down forever.
         if (pace.tried) pace.wait = fmin(pace.wait * 2, WAIT_MOST);
@@ -59,6 +61,9 @@ int pace_detail(int target, int most, float cost, double now)
         if (pace.tried) pace.wait = fmax(pace.wait / 2, WAIT); // the last try was right
         pace.raiseAfter = now + (rate > target * 1.1 ? SETTLE : pace.wait);
         pace.tried = 1;
+        change(HIGHER, now);
+    } else if (rate < target * 0.95 && spare && pace.detail < (float)most) { // what is slow is something else: give it back
+        pace.tried = 0;
         change(HIGHER, now);
     } else measure_from(now);
     return (int)(pace.detail + 0.5f);

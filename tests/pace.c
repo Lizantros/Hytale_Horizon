@@ -44,9 +44,15 @@ int main(void)
     // The game alone is too slow: there is nothing to win.
     play(5, 0, 100, 30, 0.2, 1000);
     assert(play(30, 60, 100, 30, 0.2, 1000) == 100);
-    // Too slow whatever it does: it stops at the least, and a pause of the game does not count.
+    // Neither is there once the forest is left, though the game never gets as fast as wished.
+    play(60, 144, 100, 5, 6, 1000);
+    assert(play(1, 144, 100, 5, 6, 1000) < 100);
+    assert(play(60, 144, 100, 9, 0.5, 1000) == 100);
+    play(30, 144, 100, 9, 0.5, 1000);
+    assert(!changes);
+    // Too slow whatever it does: it stops where it is a small part, and a pause of the game does not count.
     int least = play(60, 144, 100, 30, 20, 1000);
-    assert(least == 25);
+    assert(least >= 25 && least < 35);
     now += 20;
     assert(play(1, 144, 100, 30, 20, 1000) == least);
     // Another choice counts at once.
