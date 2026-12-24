@@ -493,6 +493,14 @@ int main(void)
     assert(hv_merge(&up, &node, &(HvNode){0}, HV_MESH_MODELS) && up.total == 5);
     hv_free(&node), hv_free(&up);
 
+    // A damaged file may hold any code for a part of a side: in water, too, it stays as it is.
+    for (uint32_t code = 100; code < 512 - HV_PATCH; code++) {
+        HvSurfel odd[2] = {{HV_XN << 15 | 1u << 22 | (code + HV_PATCH) << 23, 0x55808080u}, {HV_WATER << 15 | 18u << 22, 0xe0ff0000u}};
+        file = (HvNode){.surfels = odd, .total = 2};
+        hv_bushes(&file);
+        assert(odd[0].place >> 23 == code + HV_PATCH);
+    }
+
     // Land from when only their tops were kept gets them back: a fall from a cliff that ends on the ground,
     // and none where a lake meets its shore.
     drop_water();

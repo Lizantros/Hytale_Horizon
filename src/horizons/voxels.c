@@ -821,8 +821,8 @@ static void sink(HvSurfel *s)
         s->color = (s->color & 0xffffff) | low << 24;
     } else if (hv_kind(s) != HV_YN) {
         int code = (int)(s->place >> 23) - HV_PATCH, up = code / 10;
-        // From n to 4 becomes n to 3, but for the last quarter.
-        if (span[up][1] == 4 && span[up][0] < 3)
+        // From n to 4 becomes n to 3, but for the last quarter. A damaged file may hold any code.
+        if (up < (int)(sizeof span / sizeof *span) && span[up][1] == 4 && span[up][0] < 3)
             s->place = (s->place & ((1u << 23) - 1)) | (uint32_t)(code - 10 + HV_PATCH) << 23;
     }
 }
