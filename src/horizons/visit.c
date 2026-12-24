@@ -170,6 +170,20 @@ void visit_recognise(void)
         restart(candidate[match], 1);
 }
 
+void hz_ahead(int chunks)
+{
+    if (hz_visit()) // what is forgotten after a visit would have to be made again for each one
+        hw_ahead(place.ahead, hz.mode == 2 ? chunks : 0);
+}
+
+HzAhead hz_ahead_state(void)
+{
+    if (!hz_visit() || !place.ahead[0] || hz.mode != 2)
+        return (HzAhead){0};
+    AheadState state = hw_ahead_state();
+    return (HzAhead){.here = 1, .answers = state.all > 0, .part = state.all ? (float)state.done / (float)state.all : 0};
+}
+
 void hz_select(int mode)
 {
     if (mode == hz.mode)

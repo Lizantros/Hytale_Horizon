@@ -58,6 +58,15 @@ static void world_text(char *text, size_t size, const MenuFacts *facts)
     if (hash && strlen(hash) == 9) *hash = 0;
 }
 
+static void ahead_text(char *text, size_t size, const MenuFacts *facts)
+{
+    if (!setting[SET_AHEAD]) snprintf(text, size, "–");
+    else if (facts->ahead == AHEAD_NOT_HERE) snprintf(text, size, "%s", french() ? "seulement dans vos mondes solo" : "only in your solo worlds");
+    else if (facts->ahead == AHEAD_WAITS) snprintf(text, size, "%s", french() ? "à la prochaine ouverture du monde" : "when you open the world again");
+    else if (facts->ahead >= 100) snprintf(text, size, "%s", french() ? "terminé" : "done");
+    else snprintf(text, size, french() ? "%d %%" : "%d%%", facts->ahead);
+}
+
 static void size_text(char *text, size_t size, long long bytes)
 {
     double n = (double)bytes / 1024;
@@ -120,6 +129,7 @@ static void draw_row(int row, const MenuFacts *facts)
     char text[256];
     if (it->kind == FACT) {
         if (it->which == FACT_WORLD) world_text(text, sizeof text, facts);
+        else if (it->which == FACT_AHEAD) ahead_text(text, sizeof text, facts);
         else if (it->which == FACT_ALL) size_text(text, sizeof text, facts->all);
         else if (it->which == FACT_HERE && !facts->visit) snprintf(text, sizeof text, "–");
         else if (it->which == FACT_HERE) size_text(text, sizeof text, facts->here);

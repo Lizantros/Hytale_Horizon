@@ -1,0 +1,10 @@
+{
+  "Group": "Horizon",
+  "Name": "LandAhead",
+  "Version": "1.0.0",
+  "Description": "Makes land ahead of you for Hytale Horizon, in solo worlds alone. Does nothing until you choose it in Horizon's menu.",
+  "Authors": [{"Name": "Hytale Horizon"}],
+  "Website": "https://github.com/Lizantros/Hytale_Horizon",
+  "ServerVersion": "*",
+  "Main": "horizon.ahead.LandAhead"
+}

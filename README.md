@@ -108,6 +108,10 @@ The menu is in English, and can be switched to French.
 
 - Terrain appears in the distance once you have been near it. Each world, server and dimension has
   its own.
+- **Land ahead**, on the first page of the menu, shows land you have not been to yet in your own solo worlds: 16 to 128
+  chunks around you, made by the game out of the seed. It is off until you choose it, and begins the next time you open
+  the world. Horizon then adds a small mod, **LandAhead**, to that world; you can switch it off in the world's list of
+  mods. It never works in multiplayer, and stops when you open your world to others.
 - Distant terrain costs graphics power. If the game gets slow, choose a shorter distance in the
   menu, set **Distant detail** to Low on its page **Looks**, or lower the view distance of the game.
   High and Ultra show more detail and cost more. **Automatic detail** lowers it only while the game
@@ -138,7 +142,8 @@ repair Hytale in its launcher.
 [ARCHITECTURE.md](ARCHITECTURE.md) explains how the code is laid out, and [SHADERS.md](SHADERS.md) how
 shader packs and other mods can change the look of distant terrain.
 
-`build-windows.sh` builds the Windows version on Linux with MinGW-w64, `build-macos.sh` the Mac
+`addon/build.sh` builds the part for land ahead and needs a JDK of version 21 or later; run it before `./install.sh` on
+Linux to have that option. `build-windows.sh` builds the Windows version on Linux with MinGW-w64, `build-macos.sh` the Mac
 version on a Mac, and `tools/package.sh Windows|macOS` puts the download together. GitHub does all of
 that and runs `tests/windows.ps1` and `tests/macos.sh` for each push. On Linux:
 

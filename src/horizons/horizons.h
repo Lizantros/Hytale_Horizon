@@ -64,6 +64,14 @@ typedef struct {
     long long here, all; // of the open world; of all worlds
 } HzDisk;
 HzDisk hz_disk(void);
+// Land made ahead of the player out of the seed, in lasting solo worlds alone, see ahead.h.
+void hz_ahead(int chunks); // so far around the player, 0 for none; in every frame
+typedef struct {
+    int here;    // possible in the open world
+    int answers; // the add-on in the world is at work
+    float part;  // that is done, from 0 to 1
+} HzAhead;
+HzAhead hz_ahead_state(void);
 unsigned hz_visit(void); // tells one stay in a world from the next; 0 while no world is open
 int hz_clear(void);      // deletes the terrain of the open world, which then starts anew; 0 when none is open
 double hz_spent(void); // seconds of the game's thread for terrain since the start

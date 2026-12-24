@@ -12,7 +12,9 @@ typedef struct {
     int detail; // of distant terrain now, in percent
     long long here, all; // bytes on the disk, of this world and of all; negative while not known
     unsigned visit;      // of the open world, 0 for none
+    int ahead;           // land made ahead: percent done, AHEAD_WAITS or AHEAD_NOT_HERE
 } MenuFacts;
+enum { AHEAD_NOT_HERE = -2, AHEAD_WAITS };
 int menu_event(const void *event);      // 1: not for the game
 int menu_captures(void);                // the menu has the mouse and the keyboard
 int menu_compares(void);                // Ctrl+F9: show what is recorded

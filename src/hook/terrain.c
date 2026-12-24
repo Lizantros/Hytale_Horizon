@@ -43,6 +43,7 @@ static void follow_world(void)
     hz_select(setting[SET_TERRAIN]);
     hz_looks(&(HzLooks){.detail = detail, .smooth = setting[SET_SMOOTH], .shadows = setting[SET_SHADOWS]});
     hz_place(place);
+    hz_ahead(setting[SET_AHEAD]);
 }
 
 static void lighting(Program *p)

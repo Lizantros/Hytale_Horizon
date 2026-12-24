@@ -30,8 +30,8 @@ class HorizonPlace(unittest.TestCase):
         self.data = Path(folder.name)
         (self.data / 'Logs').mkdir()
         source = self.data / 'main.c'
-        source.write_text('#include "horizons/place.h"\n#include <stdio.h>\nint main(int c,char**v){hp_open(v[1]);'
-                          'const HpPlace*p=hp_poll();if(c>2){printf("%s\\n%s\\n",p->name,p->before);return 0;}printf("%d %d %d %u %s",p->known,p->ready,p->vague,p->visit,p->name);}')
+        source.write_text('#include "horizons/place.h"\n#include <stdio.h>\nstatic void tell(const char*p){printf("opening %s\\n",p);}int main(int c,char**v){hp_open(v[1]);'
+                          'if(c>2)hp_on_opening(tell);const HpPlace*p=hp_poll();if(c>2){printf("%s\\n%s\\n%s\\n",p->name,p->before,p->ahead);return 0;}printf("%d %d %d %u %s",p->known,p->ready,p->vague,p->visit,p->name);}')
         self.tool = self.data / 'main'
         subprocess.run(['cc', '-std=gnu11', '-I', ROOT / 'src', source, ROOT / 'src/horizons/place.c', '-o', self.tool], check=True)
 
@@ -68,6 +68,23 @@ class HorizonPlace(unittest.TestCase):
         self.assertEqual(made[0], later[0])
         self.assertEqual(made[1], '')
         self.assertRegex(later[1], r'^solo-A_b_-default-[0-9a-f]{8}$')  # as before, to find its terrain again
+        self.assertEqual(later[2], f'{self.data}/Saves/A b/mods/Horizon_LandAhead/default')
+
+    def test_land_ahead_only_in_lasting_solo_worlds(self):
+        def ahead(*parts):
+            log = self.data / 'Logs/1_client.log'
+            log.write_text('\n'.join(line for part in parts for line in part) + '\n')
+            return subprocess.run([self.tool, log, 'more'], capture_output=True, text=True, check=True).stdout.split('\n')[2]
+        self.assertTrue(ahead(solo('A'), put('cave'), JOIN).endswith('/cave'))
+        self.assertEqual(ahead(solo('A'), put('instance-Hub-4febccc7-99cc-4adc-910c-9edb9bd2b4c9'), JOIN), '')
+        self.assertEqual(ahead(solo('A'), put('default'), JOIN, [APP + 'AppGameLoading|Connecting to server a.b:1 '], JOIN), '')
+        self.assertEqual(ahead(solo('..'), put('default'), JOIN), '')
+
+    def test_tells_of_a_world_about_to_open(self):
+        log = self.data / 'Logs/1_client.log'
+        log.write_text(APP + 'Program|Saved mod configuration to C:\\x y\\UserData\\Saves\\A b\\config.json \r\n')
+        out = subprocess.run([self.tool, log, 'more'], capture_output=True, text=True, check=True).stdout
+        self.assertTrue(out.startswith('opening C:/x y/UserData/Saves/A b/config.json\n'), out)
 
     def test_other_players_do_not_count(self):
         ready = self.place(solo('A'), put('default'), JOIN, put('cave', 'someone-else'), JOIN)

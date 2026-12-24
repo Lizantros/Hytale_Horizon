@@ -16,6 +16,7 @@ start() { # name, command
 start check tests/check.sh
 start log tests/log.sh
 start log-threads env SANITIZE=thread tests/log.sh
+start ahead tests/ahead.sh
 start world tests/world.sh
 start world-threads env SANITIZE=thread tests/world.sh
 start menu tests/menu.sh

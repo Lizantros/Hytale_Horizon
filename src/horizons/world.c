@@ -74,6 +74,11 @@ static struct {
     // Folders of worlds that this one may be.
     char candidate[HW_CANDIDATES][4200];
     int candidates, match;
+    struct {
+        char folder[1200];
+        int radius, begins, anew; // begins: with a new wish; anew: nothing of this world is known yet
+        AheadState state;
+    } ahead;
     // Worker only.
     HzLamp shining[HW_LAMPS];
     int shiningCount;
@@ -1134,6 +1139,104 @@ static void renew_more(void)
         hw.log("horizons: the last file of an earlier version is being brought up to date, %d columns of water were missing", hw.filled);
 }
 
+// ---- Land made ahead, see ahead.h
+
+static int only_guessed(const HvNode *data)
+{
+    for (int i = 0; i < data->total; i++)
+        if (!hv_guessed(&data->surfels[i]))
+            return 0;
+    return 1;
+}
+
+// Takes in an area of land made ahead, where nothing was recorded. The file goes once all of it is saved.
+static void take_ahead(const char *folder, int x, int z)
+{
+    char path[1500];
+    ahead_file(path, sizeof path, folder, x, z);
+    uint32_t count = 0, i = 0;
+    int version = 0, lit = 0;
+    FILE *f = open_block(path, &count, &version);
+    Record r;
+    HvNode data;
+    if (!block_of(0, x * REGION, z * REGION)) {
+        if (f)
+            fclose(f);
+        return;
+    }
+    const HwNode *last = NULL;
+    for (; f && i < count && read_node(f, version, 1, x, z, &r, &data); i++) {
+        HwNode *n = find(0, r.x, r.y, r.z);
+        if (!data.total || (n && n->data.total && (n->childMask & HW_OWN || !only_guessed(&n->data)))) {
+            hv_free(&data);
+            continue;
+        }
+        if (!n) {
+            pthread_mutex_lock(&hw.lock);
+            n = insert(0, r.x, r.y, r.z);
+            pthread_mutex_unlock(&hw.lock);
+        }
+        if (!n) {
+            hv_free(&data);
+            continue;
+        }
+        for (int s = 0; s < data.total; s++)
+            lit |= hv_lit(&data.surfels[s]);
+        hv_bushes(&data);
+        store(n, data, HW_OWN);
+        last = n;
+    }
+    if (f)
+        fclose(f);
+    if (!f || i < count)
+        hw.log(PROBLEM "horizons: an area of land made ahead is damaged, %u of %u chunks read", (unsigned)i, (unsigned)count);
+    if (last)
+        ground_seen(last); // guesses beside it are made anew
+    for (int k = 0; lit && k < REGION * REGION * HL_UP; k++)
+        light_chunk(x * REGION + k % REGION, k / (REGION * REGION), z * REGION + k / REGION % REGION);
+    Block *b = block_of(0, x * REGION, z * REGION); // it may have moved
+    if (b && b->unsaved)
+        save_block(b);
+    if (!b || !b->unsaved)
+        unlink(path);
+}
+
+// Asks for land around the player, and takes in one area of it. Returns whether there may be more.
+static int bring_ahead(double now)
+{
+    enum { WALKED = 8 }; // chunks, until it is asked for around another place
+    static AheadWish wish;
+    static double looked;
+    int areaX, areaZ;
+    char folder[sizeof hw.ahead.folder];
+    pthread_mutex_lock(&hw.lock);
+    const int radius = hw.ahead.radius, begins = hw.ahead.begins, anew = hw.ahead.anew, x = (int)floorf(hw.x / HV_SIDE), z = (int)floorf(hw.z / HV_SIDE);
+    snprintf(folder, sizeof folder, "%s", hw.ahead.folder);
+    hw.ahead.begins = 0;
+    if (radius)
+        hw.ahead.anew = 0;
+    pthread_mutex_unlock(&hw.lock);
+    if (!radius && begins && ahead_asked(folder))
+        ahead_ask(folder, &(AheadWish){0}); // no longer
+    if (!radius || (!begins && now - looked < 1))
+        return 0;
+    if (begins || abs(x - wish.x) > WALKED || abs(z - wish.z) > WALKED) {
+        wish = (AheadWish){x, z, radius, anew};
+        if (!ahead_ask(folder, &wish))
+            hw.log(PROBLEM "horizons: cannot ask for land ahead: %s", strerror(errno));
+    }
+    const AheadState state = ahead_state(folder);
+    pthread_mutex_lock(&hw.lock);
+    hw.ahead.state = state;
+    pthread_mutex_unlock(&hw.lock);
+    if (ahead_next(folder, &areaX, &areaZ)) {
+        take_ahead(folder, areaX, areaZ);
+        return 1;
+    }
+    looked = now;
+    return 0;
+}
+
 static void clean_up(void);
 
 static void *work(void *unused)
@@ -1204,7 +1307,7 @@ static void *work(void *unused)
             more = 1;
         }
         else if (!quit && !more && !waiting && !rebuilds())
-            more |= mend_one(now - 5);
+            more |= mend_one(now - 5) || (focused && bring_ahead(now));
         if (quit) {
             while (seconds() - now < 1 && mend_one(now))
                 ;
@@ -1283,12 +1386,17 @@ void hw_start(const char *directory, int fresh, char (*candidate)[4200], int can
     hw_stop(0);
     snprintf(hw.path, sizeof hw.path, "%s", directory);
     hw.log = log;
-    if (mkdir(hw.path, 0755) && errno != EEXIST)
+    const int made = !mkdir(hw.path, 0755);
+    if (!made && errno != EEXIST)
         log(PROBLEM "horizons: no folder for the terrain, it cannot be kept: %s", strerror(errno));
     if (fresh)
         clear_folder();
     hw.quit = hw.focused = hw.discard = hw.compared = hw.refusedCount = 0;
     hw.lampCount = hw.lampsChanged = hw.shiningCount = 0;
+    hw.ahead.radius = hw.ahead.begins = 0;
+    hw.ahead.folder[0] = 0;
+    hw.ahead.anew = made || fresh;
+    hw.ahead.state = (AheadState){0};
     memset(hw.same, 0, sizeof hw.same);
     memset(hw.different, 0, sizeof hw.different);
     hw.match = -1;
@@ -1390,6 +1498,29 @@ HwSaved hw_saved(void)
         hw_unlock();
     } else
         last.longest = 0;
+    return last;
+}
+
+void hw_ahead(const char *folder, int radius)
+{
+    if (!*folder || !hw_try_lock()) // the next time, then
+        return;
+    if (radius != hw.ahead.radius || strcmp(folder, hw.ahead.folder)) {
+        snprintf(hw.ahead.folder, sizeof hw.ahead.folder, "%s", folder);
+        hw.ahead.radius = radius;
+        hw.ahead.begins = 1;
+        hw.ahead.state = (AheadState){0};
+    }
+    hw_unlock();
+}
+
+AheadState hw_ahead_state(void)
+{
+    static AheadState last;
+    if (hw_try_lock()) {
+        last = hw.ahead.state;
+        hw_unlock();
+    }
     return last;
 }
 

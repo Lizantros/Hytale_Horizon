@@ -10,6 +10,7 @@
 #include "core/crash.h"
 #include "core/files.h"
 #include "core/settings.h"
+#include "hook/addon.h"
 #include "hook/camera.h"
 #include "hook/frame.h"
 #include "hook/generator.h"
@@ -156,6 +157,9 @@ EXPORT bool SDL_GL_SwapWindow(void *target)
 
     MenuFacts facts = {.shown = generator_shown(), .generated = generator_most(), .reflex = generator_reflex(), .status = generator_status(),
                        .world = terrain_world(), .hidden = menu_hides(), .cost = hz_cost(), .here = -1, .all = -1, .visit = hz_visit()};
+    HzAhead ahead = hz_ahead_state();
+    facts.ahead = !ahead.here ? AHEAD_NOT_HERE : !ahead.answers ? AHEAD_WAITS : (int)(ahead.part * 100);
+    addon_follow();
     if (menu_measures()) {
         HzDisk disk = hz_disk();
         facts.here = disk.here;

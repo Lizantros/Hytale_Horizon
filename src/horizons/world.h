@@ -1,6 +1,7 @@
 // Horizons: the terrain known in one world slot, as a tree of nodes six levels deep. A worker
 // thread turns captured meshes into nodes, builds the coarser ones and keeps them on disk.
 #pragma once
+#include "horizons/ahead.h"
 #include "horizons/horizons.h"
 #include "horizons/voxels.h"
 
@@ -59,6 +60,9 @@ typedef struct {
     int meshes, alike; // that came to it, and how many of them were as before
 } HwSaved;
 HwSaved hw_saved(void);
+// Land made ahead of the player, see ahead.h: from this folder, so many chunks around them. 0 or no folder: none.
+void hw_ahead(const char *folder, int radius);
+AheadState hw_ahead_state(void);
 void hw_atlas(HvAtlas atlas); // takes the texels
 enum { HW_LAMPS = 64 };
 void hw_lamps(const HzLamp *lamps, int count); // all there are, see hz_lamps; may be told again and again

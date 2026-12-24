@@ -14,6 +14,7 @@ src/core      settings, files, clock, the log and crashes
 src/gl        what OpenGL 4.1 lacks, for Macs
 src/canvas    the few Cairo functions the menu needs, for Windows and macOS
 src/windows   the few POSIX functions the mod needs, for Windows
+addon         makes land ahead inside the server of solo worlds: Java, a mod of the game
 files         shaders and fonts, installed in .horizon/files
 ```
 
@@ -52,6 +53,8 @@ struct, and its header says what others may do with it.
 | `shade.c` | how high the shadows of hills and trees reach, from the nodes, for the lighting: a fine map nearby and a coarse one | render |
 | `timer.c` | what that picture costs the graphics card, for the menu and the log | render |
 | `compare.c`, `visit.c`, `place.c` | the compare view; opening, clearing and closing the folder of the world; where the player is | render |
+| `ahead.c` | asks the add-on for land that was never seen, and finds the files with it | worker |
+| `cull.c` | leaves out nodes that lie behind others: tested on the graphics card, in the same picture | render |
 | `disk.c` | how much room the files take, while the menu shows it | its own |
 
 A *node* is a cube of 32³ voxels. At level 0 it is a chunk of the game, and each level doubles the size
@@ -88,6 +91,25 @@ water itself, or one would see through both. The mask in `native.c` also tells w
 
 The worker owns the nodes. The render thread reads them under `hw_lock`, and only tries to take it: when
 the worker is busy, the last view serves again.
+
+## Land ahead
+
+In solo worlds, when the player chooses so, land appears that they have not seen yet. The game itself makes it, out of
+the seed: Horizon has no generator of its own. `addon/` is a mod for the game's server in Java. `hook/addon.c` puts it
+among the mods of the game and switches it on in the settings of a solo world just before that opens, unless the player
+has decided there themselves.
+
+The add-on lets the world's generator work out chunks at low priority, two at a time, and throws them away once it has
+written what shows of them: nothing is loaded, changed or saved in the world. The files are those of level 0 of
+`world.c`, for 8 by 8 chunks. `take_ahead` in `world.c` puts them where nothing was recorded, and deletes them.
+`ahead.h` tells which files both sides share.
+
+**Never in multiplayer.** `place.c` names no folder for a server or a passing dimension, so nothing is asked for. The
+add-on does nothing on a server, and stops for good once a solo world is opened to others. Caves are left out: whatever
+lies under four solid blocks counts as solid (`Surface.java`).
+
+`addon/api` holds the names and types of the server that the add-on uses, to compile against, and none of its code. When
+an update of the game changes one of them, the add-on says so in the server's log and gives up; the world goes on.
 
 ## Frame generation
 

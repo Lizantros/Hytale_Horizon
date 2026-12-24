@@ -123,6 +123,10 @@ def install(client, terrain, wanted):
     loads(client, source, part)
     folder.mkdir(exist_ok=True)
     copy_folder(ROOT / 'files', folder / 'files')
+    addon = ROOT / 'build/addon/Horizon-LandAhead.jar'
+    if addon.is_file():  # built by addon/build.sh: land ahead in solo worlds
+        (folder / 'files/addon').mkdir()
+        shutil.copy2(addon, folder / 'files/addon')
     if part:
         copy_folder(PART, folder / 'framegen')
     else:

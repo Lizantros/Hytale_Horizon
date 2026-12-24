@@ -23,6 +23,9 @@ static struct {
     HpPlace now;
 } hp = {.file = -1};
 
+static void (*opening)(const char *config);
+void hp_on_opening(void (*tell)(const char *config)) { __atomic_store_n(&opening, tell, __ATOMIC_RELEASE); }
+
 static void open_log(const char *path)
 {
     if (hp.file >= 0)
@@ -173,6 +176,15 @@ static void name_world(char *out, size_t size, const char *place, const char *wo
     snprintf(out + n, size - (size_t)n, "-%08x", hash);
 }
 
+// Where the add-on of ahead.h keeps its files: in the folder that the game gives it in the save.
+static void name_ahead(const char *world)
+{
+    const char *logs = strstr(hp.path, "/Logs/");
+    hp.now.ahead[0] = 0;
+    if (hp.solo && !hp.now.vague && logs && !strstr(hp.place, "..") && !strstr(world, "..") && !strpbrk(world, "/\\:"))
+        snprintf(hp.now.ahead, sizeof hp.now.ahead, "%.*s/Saves/%s/mods/Horizon_LandAhead/%s", (int)(logs - hp.path), hp.path, hp.place, world);
+}
+
 static void arrive(void)
 {
     hp.connecting = 0;
@@ -196,6 +208,7 @@ static void arrive(void)
         snprintf(place, sizeof place, "%s\\", hp.place);
         name_world(hp.now.before, sizeof hp.now.before, place, world, id);
     }
+    name_ahead(world);
     hp.now.visit++;
     hp.now.ready = 1;
 }
@@ -235,6 +248,15 @@ static void read_line(char *line)
             hp.place[length - 1] = 0;
         hp.solo = hp.connecting = 1;
         hp.world[0] = hp.now.ready = 0;
+    } else if (starts(text, "Saved mod configuration to ")) {
+        void (*tell)(const char *) = __atomic_load_n(&opening, __ATOMIC_ACQUIRE);
+        char *config = text + strlen("Saved mod configuration to "), *end = config + strlen(config);
+        while (end > config && (end[-1] == ' ' || end[-1] == '\r'))
+            *--end = 0;
+        for (char *c = config; *c; c++)
+            *c = *c == '\\' ? '/' : *c;
+        if (tell && strstr(config, "/Saves/"))
+            tell(config);
     } else if (starts(text, "Connecting to server ") || starts(text, "Connecting to multiplayer server ") ||
                starts(text, "Connecting to the assigned match at ")) {
         // Written from several places of the game. The address comes last.

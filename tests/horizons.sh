@@ -8,7 +8,7 @@ trap 'rm -rf -- "$stage"' EXIT
 mkdir "$stage/files"
 libraries=(-lEGL)
 [[ $(uname) == Darwin ]] && libraries=(-Wno-deprecated-declarations)
-"${CC:-cc}" -std=gnu11 -O2 "-I$root/src" "-I$root/src/khronos" "$root/tests/horizons.c" "$root"/src/horizons/{horizons,gpu,native,pool,reach,renderer,timer,cull,view,visit,disk,world,voxels,lakes,falls,crowns,gaps,glow,place}.c "$root/src/gl/gl41.c" \
+"${CC:-cc}" -std=gnu11 -O2 "-I$root/src" "-I$root/src/khronos" "$root/tests/horizons.c" "$root"/src/horizons/{horizons,gpu,native,pool,reach,renderer,timer,cull,view,visit,disk,world,ahead,voxels,lakes,falls,crowns,gaps,glow,place}.c "$root/src/gl/gl41.c" \
     -o "$stage/test" "${libraries[@]}" -lpthread -lm
 "${CC:-cc}" -std=gnu11 -g -fsanitize=address,undefined "-I$root/src" "$root/tests/voxels.c" "$root/src/horizons/voxels.c" "$root"/src/horizons/{lakes,falls,crowns,gaps,glow}.c -o "$stage/voxels" -lm
 ASAN_OPTIONS=detect_leaks=0 "$stage/voxels"

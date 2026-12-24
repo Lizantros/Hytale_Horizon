@@ -13,7 +13,7 @@ printf '%s\0' "${sources[@]}" | xargs -0 -P "$(nproc)" -I{} sh -c 'case $1 in sr
 # A name or a cast that the macros build looks wrong only to cppcheck.
 cppcheck -q -j "$(nproc)" --error-exitcode=1 --enable=warning,performance,portability --std=c11 -Isrc -Isrc/khronos -Isrc/canvas \
     --suppress=missingIncludeSystem --suppress='*:src/khronos/*' --suppress=CastIntegerToAddressAtReturn "${sources[@]}" || status=1
-shellcheck -S warning ./*.sh tests/*.sh tools/*.sh installers/macos/*.sh || status=1
+shellcheck -S warning ./*.sh addon/*.sh tests/*.sh tools/*.sh installers/macos/*.sh || status=1
 # The player's log must say of everything that fails that it is a problem, or nobody finds it.
 if grep -rnE 'log(_line)?\("[^"]*(cannot|missing |failed|broken)' src --include=*.c; then
     echo 'Begin these messages with PROBLEM (core/log.h).'; status=1

@@ -20,13 +20,14 @@ const Setting settingInfo[SETTINGS] = {
     [SET_TARGET] = {"fps_target", 0, 6, {0, 30, 60, 90, 120, 144}}, // of the game; 0: the detail stays as chosen
     [SET_LIGHTS] = {"distant_lights", 1, 2, {0, 1}},
     [SET_SHADOWS] = {"distant_shadows", 1, 2, {0, 1}},
+    [SET_AHEAD] = {"land_ahead", 0, 5, {0, 16, 32, 64, 128}}, // chunks around the player, in solo worlds alone
     [SET_HOOK] = {"hook", 1, 2, {0, 1}},       // 0: the game's OpenGL is left alone, only the checks run
     [SET_SHADERS] = {"shaders", 1, 2, {0, 1}}, // 0: the game's shaders stay as they are, without distant terrain
     [SET_OVERLAY] = {"overlay", 1, 2, {0, 1}}, // 0: neither menu nor counter
     [SET_CHECK] = {"check", 1, 3, {0, 1, 2}},  // 1: swaps are timed, 2: every picture is looked at too, see src/hook/watch.c
     [SET_SEAMS] = {"seams", 1, 3, {0, 1, 2}},  // no lines between blocks: never, when the driver forces its filtering, always
 };
-int setting[SETTINGS] = {2, 2048, 100, 0, 0, 0, 74, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1};
+int setting[SETTINGS] = {2, 2048, 100, 0, 0, 0, 74, 1, 1, 1, 0, 1, 1, 0, 1, 1, 1, 1, 1};
 
 static int allowed(const Setting *info, int value)
 {
