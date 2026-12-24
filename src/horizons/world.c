@@ -21,7 +21,7 @@
 #include <sys/syscall.h>
 #endif
 
-enum { REGION = 8, MAGIC = 0x56485541, VERSION = 9, SAVE_SECONDS = 20 };
+enum { REGION = 8, MAGIC = 0x56485541, VERSION = 9, SAVE_SECONDS = 60 };
 
 enum { WIDE = REGION * 2 }; // chunks along a file of level 1
 enum { GUESS_BLOCKS = 32 };
@@ -65,6 +65,8 @@ static struct {
     HwRange *released;
     int releasedCount, releasedCapacity;
     HvAtlas atlas, nextAtlas;
+    int atlases;         // how many there were
+    int meshes, alike;   // worker only: how many came, and how many of those were as before
     HzLamp lamp[HW_LAMPS]; // see hw_lamps
     int lampCount, lampsChanged;
     float x, z;
@@ -570,10 +572,46 @@ static void store(HwNode *n, HvNode data, uint8_t leaves)
 
 static void ground_seen(const HwNode *n);
 
+static uint64_t mix(uint64_t sum, const void *data, size_t size)
+{
+    enum { LANES = 4 };
+    uint64_t lane[LANES] = {sum, sum ^ 0x9e3779b97f4a7c15u, sum + 0x2545f4914f6cdd1du, ~sum}, word[LANES] = {0};
+    const char *at = data;
+    while (size) {
+        size_t part = size < sizeof word ? size : sizeof word;
+        memcpy(word, at, part); // the last ones keep some of those before
+        for (int i = 0; i < LANES; i++)
+            lane[i] = (lane[i] ^ word[i]) * 0xff51afd7ed558ccdu, lane[i] ^= lane[i] >> 32;
+        at += part;
+        size -= part;
+    }
+    for (int i = 0; i < LANES; i++)
+        sum = (sum ^ lane[i]) * 0xc4ceb9fe1a85ec53u, sum ^= sum >> 29;
+    return sum;
+}
+
+// Most meshes come again as they were: telling that takes a small part of what working them out does.
+static uint64_t sum_of(const HwJob *job)
+{
+    if (job->kind == HV_MESH_FLUIDS || job->last || job->gone) // the first may be in several parts
+        return 0;
+    const HvMesh *m = &job->mesh;
+    uint64_t sum = (uint64_t)hw.atlases << 32 ^ (uint64_t)m->indexCount;
+    sum = mix(sum, m->vertices, (size_t)m->vertexCount * sizeof *m->vertices);
+    return mix(sum, m->indices, (size_t)m->indexCount * sizeof *m->indices) | 1;
+}
+
 static void take(HwJob *job)
 {
     block_of(0, job->x, job->z);
     HwNode *n = find(0, job->x, job->y, job->z);
+    const uint64_t sum = sum_of(job);
+    hw.meshes++;
+    if (n && sum && n->mesh[job->kind] == sum) {
+        __atomic_fetch_sub(job->pending, 1, __ATOMIC_ACQ_REL);
+        hw.alike++;
+        return;
+    }
     HvNode fresh, merged;
     HvMesh mesh[HV_MESHES] = {{0}};
     mesh[job->kind] = job->mesh;
@@ -602,6 +640,7 @@ static void take(HwJob *job)
     hv_free(&fresh);
     if (!ok)
         return;
+    n->mesh[job->kind] = sum;
     hv_bushes(&merged);
     hg_lamps(&merged, job->x, job->y, job->z, hw.shining, hw.shiningCount);
     uint8_t leaves = job->kind == HV_MESH_MODELS ? HW_OWN : n->childMask & (HW_OWN | HW_GROWN);
@@ -989,10 +1028,34 @@ static int mend_one(double since)
     return 0;
 }
 
+// So that the chunks around a lamp are worked out again, though their meshes are the same.
+static void forget_meshes(const HzLamp *lamp)
+{
+    int from[3], to[3];
+    for (int c = 0; c < 3; c++) {
+        from[c] = (int)floorf((lamp->at[c] - hg_reach(lamp)) / HV_SIDE);
+        to[c] = (int)floorf((lamp->at[c] + hg_reach(lamp)) / HV_SIDE);
+    }
+    for (int z = from[2]; z <= to[2]; z++)
+        for (int y = from[1]; y <= to[1]; y++)
+            for (int x = from[0]; x <= to[0]; x++) {
+                HwNode *n = find(0, x, y, z);
+                if (n)
+                    memset(n->mesh, 0, sizeof n->mesh);
+            }
+}
+
 // Lamps that were not there before shine on the chunks around them. What one that is gone has left there goes
 // when the game shows the place again.
 static void shine(const HzLamp *lamps, int count)
 {
+    for (int i = 0; i < hw.shiningCount; i++) {
+        int stays = 0;
+        for (int l = 0; l < count; l++)
+            stays |= !memcmp(&hw.shining[i], &lamps[l], sizeof *lamps);
+        if (!stays)
+            forget_meshes(&hw.shining[i]);
+    }
     for (int l = 0; l < count; l++) {
         const HzLamp *lamp = &lamps[l];
         int known = 0, from[3], to[3];
@@ -1086,7 +1149,12 @@ static void *work(void *unused)
     for (;;) {
         HwJob batch[8];
         int count = 0;
+        struct timespec used = {0};
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &used);
         pthread_mutex_lock(&hw.lock);
+        hw.saved.worked = (double)used.tv_sec + (double)used.tv_nsec * 1e-9;
+        hw.saved.meshes = hw.meshes;
+        hw.saved.alike = hw.alike;
         if (!hw.quit && !hw.jobCount && !more) {
             hw.busy = 0;
             struct timespec until;
@@ -1106,6 +1174,7 @@ static void *work(void *unused)
             free(hw.atlas.texels);
             hw.atlas = hw.nextAtlas;
             hw.nextAtlas = (HvAtlas){0};
+            hw.atlases++;
         }
         while (hw.atlas.texels && hw.jobAt < hw.jobCount && count < 8 && !quit)
             batch[count++] = hw.jobs[hw.jobAt++]; // the oldest first: a chunk may be there twice

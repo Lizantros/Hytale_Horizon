@@ -30,10 +30,10 @@ static HvVertex vertex[4];
 static uint32_t indices[6] = {0, 1, 2, 0, 2, 3};
 static char root[4000];
 
-static void give(int x, int y, int z)
+static void give_mesh(int x, int y, int z, int last)
 {
     int pending = 1;
-    HwJob job = {.x = x, .y = y, .z = z, .mesh = {vertex, indices, 4, 6}, .pending = &pending, .last = 1};
+    HwJob job = {.x = x, .y = y, .z = z, .mesh = {vertex, indices, 4, 6}, .pending = &pending, .last = last};
     while (!hw_submit(&job)) usleep(100);
     while (__atomic_load_n(&pending, __ATOMIC_ACQUIRE)) usleep(100);
 }
@@ -46,6 +46,27 @@ static void begin(const char *path)
     assert(hv_atlas(&atlas, green, 32, 32, 1));
     hw_start(path, 0, NULL, 0, say);
     hw_atlas(atlas);
+}
+
+static void give(int x, int y, int z) { give_mesh(x, y, z, 1); }
+
+// A mesh that comes again as it was is not worked out again, but one with other light is.
+static void again(const char *path)
+{
+    begin(path);
+    const int meshes = hw.meshes, alike = hw.alike;
+    give_mesh(0, 3, 0, 0);
+    give_mesh(0, 3, 0, 0);
+    give_mesh(0, 3, 0, 0);
+    assert(hw_flush(60) && hw.meshes == meshes + 3 && hw.alike == alike + 2);
+    const HvVertex before = vertex[0];
+    for (int k = 0; k < 4; k++)
+        vertex[k].light ^= 0x0f0f0f00u;
+    give_mesh(0, 3, 0, 0);
+    assert(hw_flush(60) && hw.alike == alike + 2);
+    for (int k = 0; k < 4; k++)
+        vertex[k].light = before.light;
+    hw_stop(0);
 }
 
 // Opens the world, waits until all of it is read, and counts the nodes of the finest level.
@@ -299,6 +320,7 @@ int main(int argc, char **argv)
                                .normal = 128 | 255 << 8 | 128 << 16, .tint = 0xffffff, .light = 0xff000000u};
     const char *world = in(root, "world"), *file = in(root, "world/v0.0.0.bin"), *aside = in(root, "world/v0.0.0.bin.damaged");
 
+    again(in(root, "again"));
     forest(in(root, "forest"));
     gap(in(root, "gap"));
     woods(in(root, "woods"));

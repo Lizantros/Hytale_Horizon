@@ -17,6 +17,7 @@ typedef struct HwNode {
     uint8_t childMask;         // children with surfels, whether they are in memory or not; HW_* of a chunk
     uint8_t queued;            // worker: waits to be rebuilt; for a chunk: for its wood to be looked at
     uint8_t bare;              // worker: a chunk that waits for leaves
+    uint64_t mesh[HV_MESHES];  // worker: what its surfels are from, see sum_of; 0 when that is not known
     struct HwNode *parent, *child[8];
     struct HwNode *hashNext, *next, *previous; // the list of its level
     // Render thread, under the lock.
@@ -53,6 +54,8 @@ typedef struct {
     int files;
     long long bytes; // both since the start
     double longest;  // seconds for one file, since the last call
+    double worked;   // seconds of the processor for the worker, since it began
+    int meshes, alike; // that came to it, and how many of them were as before
 } HwSaved;
 HwSaved hw_saved(void);
 void hw_atlas(HvAtlas atlas); // takes the texels
