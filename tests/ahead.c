@@ -165,6 +165,14 @@ int main(int argc, char **argv)
     assert(hk_made_ahead(&made));
     made.surfels[0].color ^= 1u << 24;
     assert(!hk_made_ahead(&made));
+    // Water that has no color yet takes that of the place, though the ground was drawn.
+    HvSurfel gray = {(uint32_t)(3 | 4 << 5 | 5 << 10 | HV_WATER << 15) | (uint32_t)HV_WATER_FIRST << 22, 0xffeeefef};
+    HvNode lake = {.surfels = &gray, .total = 1};
+    lake.count[HV_WATER] = 1;
+    assert(hk_gray_water(&lake));
+    gray.color = 0xffd88319;
+    assert(!hk_gray_water(&lake));
+
     // And the log tells what looked otherwise.
     HvNode drawn = {.surfels = malloc(sizeof own), .total = 1};
     drawn.count[HV_YP] = 1;
@@ -182,11 +190,14 @@ int main(int argc, char **argv)
     snprintf(path, sizeof path, "%s/v0.0.0.bin", world);
     assert(!access(path, F_OK));
     hw_ahead(ahead, 0);
-    usleep(400000);
     snprintf(path, sizeof path, "%s/request.txt", ahead);
-    f = fopen(path, "rb");
-    assert(f && fscanf(f, "1 %d %d %d", &cx, &cz, &radius) == 3 && radius == 0);
-    fclose(f);
+    for (int i = 0; i < 400 && radius; i++) { // the worker may be at something else
+        usleep(50000);
+        f = fopen(path, "rb");
+        assert(f && fscanf(f, "1 %d %d %d", &cx, &cz, &radius) == 3);
+        fclose(f);
+    }
+    assert(!radius);
     hw_stop(0);
     puts("PASS: ahead");
     return 0;

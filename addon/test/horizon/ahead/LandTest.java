@@ -22,10 +22,12 @@ public final class LandTest {
     }
 
     private static final Look STONE = look(Look.Kind.CUBE, 0.5f, 0.5f, 0.53f), GRASS = look(Look.Kind.CUBE, 1, 1, 1),
-        LEAVES = look(Look.Kind.LEAVES, 0.2f, 0.6f, 0.1f), WATER = look(Look.Kind.WATER, 0.1f, 0.2f, 0.9f);
+        LEAVES = look(Look.Kind.LEAVES, 0.2f, 0.6f, 0.1f), WATER = look(Look.Kind.WATER, 1, 1, 1), LAVA = look(Look.Kind.LAVA, 1, 0.5f, 0.1f);
 
     static {
         GRASS.face[Look.UP].biome = 1;
+        WATER.face[Look.UP].biome = 1;
+        LAVA.shines = true;
     }
 
     static int height(int x, int z) {
@@ -42,6 +44,11 @@ public final class LandTest {
                 if (y <= top) return y == top ? GRASS : STONE;
                 if (y <= 96) return WATER;
                 return Math.abs(x - 16) < 3 && Math.abs(z - 16) < 3 && y > top + 4 && y < top + 9 ? LEAVES : Look.AIR;
+            }
+
+            @Override
+            public int waterTint(int x, int y, int z) {
+                return 0x1983d9;
             }
 
             @Override
@@ -82,12 +89,68 @@ public final class LandTest {
         check(top.count[Look.UP] + alone.node[2 + 1].count[7] >= 1024, "ground or water everywhere");
         check(top.count[6] > 20 && top.count[6] < 5 * 5 * 4, "leaves at the outside of the crown");
         check((top.of[Look.UP][1] & 0xffffff) == 0x20c040, "the color of the place, red in the lowest bits");
+        check(new Surface(hills(2, 0)).node[3].of[7][1] == (255 << 24 | 0xd88319), "the color of the water of the place");
         for (Surface.Node n : alone.node) {
             for (int k = 0; n != null && k < n.of.length; k++) {
                 for (int s = 0; s < n.count[k]; s++) check((n.of[k][s * 2 + 1] & Look.LIT) == 0, "no lamp shines here");
             }
         }
         check(Surface.octahedral(0, 1, 0) == 528, "upright as in voxels.c");
+
+        // Lava that falls over a cliff at the side of a chunk: its top shines, and so do its sides, but not those within it.
+        Column cliff = new Column() {
+            @Override
+            public Look at(int x, int y, int z) {
+                return x < 8 && y < 60 || y < 40 ? STONE : x == 8 && z < 2 && y <= 60 ? LAVA : Look.AIR;
+            }
+
+            @Override
+            public int waterTint(int x, int y, int z) {
+                return 0;
+            }
+
+            @Override
+            public int tint(int x, int z) {
+                return 0;
+            }
+
+            @Override
+            public boolean empty(int y) {
+                return y >= 64;
+            }
+        };
+        Surface fall = new Surface(cliff), before = new Surface(new Column() {
+            @Override
+            public Look at(int x, int y, int z) {
+                return y < 40 ? STONE : Look.AIR;
+            }
+
+            @Override
+            public int waterTint(int x, int y, int z) {
+                return 0;
+            }
+
+            @Override
+            public int tint(int x, int z) {
+                return 0;
+            }
+
+            @Override
+            public boolean empty(int y) {
+                return y >= 64;
+            }
+        });
+        fall.close(before, before, before, before);
+        int falls = 0;
+        for (int f : new int[] {Look.WEST, Look.EAST, Look.NORTH, Look.SOUTH}) {
+            for (int i = 0; i < fall.node[1].count[f]; i++) {
+                if (fall.node[1].of[f][i * 2] >>> 22 != 5) continue;
+                falls++;
+                check((fall.node[1].of[f][i * 2 + 1] & 0x70707) == 0x70707, "lava shines");
+            }
+        }
+        check(falls == 2 * 21 + 21 + 21 + 2, "the sides of the fall: " + falls);
+        check(fall.node[1].count[7] == 2, "and its top");
 
         // The mean of a picture leaves out what is transparent.
         BufferedImage image = new BufferedImage(2, 1, BufferedImage.TYPE_INT_ARGB);
@@ -116,11 +179,11 @@ public final class LandTest {
         check(progress[0].equals(progress[1]) && files(folder).size() == Integer.parseInt(progress[0]), "all of it");
 
         // Another session goes on where this one ended, and a wish for nothing ends it.
-        int before = made;
+        int already = made;
         Land later = new Land(folder, generator);
         ask(folder, 4, 4, 12, 8);
         later.listen();
-        check(!later.work() && made == before, "nothing twice");
+        check(!later.work() && made == already, "nothing twice");
         ask(folder, 4, 4, 0, 9);
         later.listen();
         check(later.asked() == 0, "no longer");

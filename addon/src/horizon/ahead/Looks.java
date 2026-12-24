@@ -8,6 +8,7 @@ import com.hypixel.hytale.protocol.ShaderType;
 import com.hypixel.hytale.server.core.asset.type.blocktype.config.BlockType;
 import com.hypixel.hytale.server.core.asset.type.blocktype.config.BlockTypeTextures;
 import com.hypixel.hytale.server.core.asset.type.blocktype.config.CustomModelTexture;
+import com.hypixel.hytale.server.core.asset.type.environment.config.Environment;
 import com.hypixel.hytale.server.core.asset.type.fluid.Fluid;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -17,8 +18,11 @@ final class Looks {
     private static final String[] SHAPED = {"Stairs", "Roof", "Half", "Slab", "Beam", "Wall", "Slope", "Ramp"};
     private static final String[] UPRIGHT = {"Trunk", "Branch", "Log", "Fence", "Post", "Pillar"};
 
+    private static final int PLAIN_WATER = 0x1983d9; // where the environment has none, the weather decides: most lakes have this
+
     private final Textures textures = new Textures();
     private final Map<Integer, Look> block = new ConcurrentHashMap<>(), fluid = new ConcurrentHashMap<>();
+    private final Map<Integer, Integer> water = new ConcurrentHashMap<>();
 
     Look ofBlock(int id) {
         return id == 0 ? Look.AIR : block.computeIfAbsent(id, i -> look((BlockType) BlockType.getAssetMap().getAsset(i)));
@@ -26,6 +30,15 @@ final class Looks {
 
     Look ofFluid(int id) {
         return id == 0 ? Look.AIR : fluid.computeIfAbsent(id, i -> look((Fluid) Fluid.getAssetMap().getAsset(i)));
+    }
+
+    /** The color of the water of an environment, as in Column.waterTint. */
+    int waterOf(int environment) {
+        return water.computeIfAbsent(environment, i -> {
+            Environment place = (Environment) Environment.getAssetMap().getAsset(i);
+            Color tint = place == null ? null : place.getWaterTint();
+            return tint == null ? PLAIN_WATER : (tint.red & 255) << 16 | (tint.green & 255) << 8 | tint.blue & 255;
+        });
     }
 
     private static boolean has(String name, String[] words) {
@@ -147,6 +160,7 @@ final class Looks {
         Look.Face face = new Look.Face();
         float[] mean = shown.cubeTextures == null || shown.cubeTextures.length == 0 ? null : textures.mean(shown.cubeTextures[0].top);
         face.rgb = mean != null ? mean : lava ? new float[] {0.9f, 0.45f, 0.1f} : new float[] {0.2f, 0.4f, 0.7f};
+        face.biome = water ? 1 : 0;
         look.face[Look.UP] = face;
         look.shines = lava;
         return look;

@@ -44,6 +44,11 @@ final class GameColumn implements Column {
     }
 
     @Override
+    public int waterTint(int x, int y, int z) {
+        return looks.waterOf(blocks.getEnvironment(x, y, z));
+    }
+
+    @Override
     public int tint(int x, int z) {
         return blocks.getTint(x, z);
     }

@@ -4,6 +4,7 @@
 #include "core/clock.h"
 #include "core/log.h"
 #include "horizons/atlas.h"
+#include "horizons/liquids.h"
 #include "horizons/native.h"
 #include "horizons/recorder.h"
 
@@ -28,16 +29,6 @@ typedef struct {
     int watched;                                         // pictures in a row with all of the chunk in view, see gone()
     float at;                                            // when it was recorded, by recorder.now
 } Seen;
-
-// The transparent meshes of a chunk: water, lava and crystals may each have their own. They are known by
-// what all of them together were in the last picture, and recorded as one.
-typedef struct {
-    int x, y, z, used, frame; // frame: when they were recorded
-    int count, parts;         // in this picture and the one before
-    int blank, taken;         // as in Seen
-    unsigned sum, whole, recorded; // of the sizes: so far in this picture, of the one before, when recorded
-    float at;                      // as in Seen
-} Liquids;
 
 static struct {
     Stage stage[STAGES + 1]; // the last one for a single mesh too large for the others
@@ -279,9 +270,8 @@ static void begin(int frame, GLuint atlas)
     for (HwJob job; hw_refused(&job);) {
         if (job.kind == HV_MESH_FLUIDS) {
             Liquids *l = liquids(job.x, job.y, job.z);
-            if (l && l->recorded) {
-                l->recorded = 0;
-                l->frame = frame + 100 * ++l->blank;
+            if (l && l->got) {
+                lq_forget(l, frame + 100 * ++l->blank);
                 recorder.refused++;
                 atlas_hurry();
             }
@@ -368,30 +358,15 @@ static void liquid(const int at[3], int frame, int count)
     Liquids *l = liquids(at[0], at[1], at[2]);
     if (!l)
         return;
-    if (l->used != frame) {
-        l->whole = l->used == recorder.before ? l->sum : 0; // else it was out of view: wait for the next picture
-        l->parts = l->count;
-        l->count = 0;
-        l->sum = 0;
-        l->used = frame;
-    }
-    int part = l->count++;
-    l->sum += mix((unsigned)count);
-    if (!l->whole || (l->blank && frame < l->frame) ||
-        (l->whole == l->recorded && !rested(l->at, l->frame, l->taken, at)))
+    int what = lq_mesh(l, frame, l->used == recorder.before || l->used == frame, rested(l->at, l->frame, l->taken, at), recorder.now, count);
+    if (what == LQ_NOTHING)
         return;
-    if (!record(at[0], at[1], at[2], HV_MESH_FLUIDS, count, l->blank >= TRIES_BLANK, part)) {
-        recorder.crowded = l->whole != l->recorded ? frame : recorder.crowded;
-        l->whole = 0; // no room: all of them again in the next picture
-        return;
+    if (!record(at[0], at[1], at[2], HV_MESH_FLUIDS, count, l->blank >= TRIES_BLANK, what == LQ_MORE)) {
+        recorder.crowded = l->again ? recorder.crowded : frame;
+        return; // it goes on with this one in the next picture
     }
-    recorder.recorded += l->whole != l->recorded;
-    if (l->count == l->parts && l->sum == l->whole) {
-        l->taken = l->whole == l->recorded ? l->taken + 1 : 0;
-        l->recorded = l->whole;
-        l->frame = frame;
-        l->at = recorder.now;
-    }
+    recorder.recorded += !l->again;
+    lq_took(l, frame, recorder.now, count);
 }
 
 static int all_in_view(const float *scene, const int chunk[3])
@@ -434,7 +409,7 @@ static void gone(Seen *ground, const float *scene, const float *corner, int fram
                 l = b, drawn = b->used;
         }
         // Once without having seen it at all: it may be from an earlier visit.
-        int late = drawn ? frame - drawn > WHILE && (s ? s->count : l->recorded != 0) : ground->watched == WHILE;
+        int late = drawn ? frame - drawn > WHILE && (s ? s->count : l->got != 0) : ground->watched == WHILE;
         static int pending; // nobody waits for it
         HwJob job = {.x = at[0], .y = at[1], .z = at[2], .kind = kind, .last = 1, .gone = 1, .pending = &pending};
         if (!late || !hw_submit(&job))
@@ -442,7 +417,7 @@ static void gone(Seen *ground, const float *scene, const float *corner, int fram
         if (s)
             s->count = 0;
         if (l)
-            l->recorded = 0;
+            lq_forget(l, frame);
     }
 }
 

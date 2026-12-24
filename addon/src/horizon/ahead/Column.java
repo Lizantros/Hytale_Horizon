@@ -12,4 +12,7 @@ interface Column {
 
     /** Whether there is nothing at all in the 32 blocks from y on. */
     boolean empty(int y);
+
+    /** The color that the place gives its water, like that of tint. */
+    int waterTint(int x, int y, int z);
 }

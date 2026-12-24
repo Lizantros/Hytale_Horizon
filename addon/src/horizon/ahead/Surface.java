@@ -8,8 +8,8 @@ import java.util.Arrays;
  */
 final class Surface {
     private static final int SIDE = Column.SIDE, HEIGHT = Column.HEIGHT, COVER = 4;
-    private static final int LEAF = 6, WATER = 7, KINDS = 8, POST = 1023, SHINES = 0x30707 | Look.LIT;
-    private static final int OPEN_SKY = 15, EVEN = 0x55, PLAIN_WATER = 18, LAVA = 21, FALL = 5;
+    private static final int LEAF = 6, WATER = 7, KINDS = 8, POST = 1023, SHINES = 0x70707;
+    private static final int OPEN_SKY = 15, EVEN = 0x55, TINTED_WATER = 19, LAVA = 21, FALL = 5;
     private static final int[][] STEP = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
 
     private static final int[] SIDES = {Look.WEST, Look.EAST, Look.NORTH, Look.SOUTH};
@@ -43,6 +43,7 @@ final class Surface {
     /** The looks of the solid blocks and liquids at the four sides of the chunk, whose faces depend on the chunk beside it. */
     private Look[][] edge = new Look[4][SIDE * HEIGHT];
     private byte[][] edgeSky = new byte[4][SIDE * HEIGHT];
+    private int[][] edgeTint = new int[4][SIDE * HEIGHT];
     private final int[] tint = new int[SIDE * SIDE];
 
     private static int cell(int x, int y, int z) {
@@ -73,7 +74,7 @@ final class Surface {
                 for (int x = 0; x < SIDE; x++) {
                     Look look = cells[cell(x, y, z)];
                     if (look != null && look != Look.AIR) {
-                        show(cells, sky, look, x, y, z);
+                        show(cells, sky, look, x, y, z, look.kind == Look.Kind.WATER ? from.waterTint(x, y, z) : tint[x + SIDE * z]);
                     }
                 }
             }
@@ -110,17 +111,19 @@ final class Surface {
                 default -> { }
             }
             if (look.kind == Look.Kind.CUBE || look.isLiquid()) {
-                if (x == 0) keep(0, z + SIDE * y, look, light);
-                if (x == SIDE - 1) keep(1, z + SIDE * y, look, light);
-                if (z == 0) keep(2, x + SIDE * y, look, light);
-                if (z == SIDE - 1) keep(3, x + SIDE * y, look, light);
+                int place = look.kind == Look.Kind.WATER ? from.waterTint(x, y, z) : tint[x + SIDE * z];
+                if (x == 0) keep(0, z + SIDE * y, look, light, place);
+                if (x == SIDE - 1) keep(1, z + SIDE * y, look, light, place);
+                if (z == 0) keep(2, x + SIDE * y, look, light, place);
+                if (z == SIDE - 1) keep(3, x + SIDE * y, look, light, place);
             }
         }
     }
 
-    private void keep(int side, int at, Look look, int light) {
+    private void keep(int side, int at, Look look, int light, int place) {
         edge[side][at] = look;
         edgeSky[side][at] = (byte) (light / 2);
+        edgeTint[side][at] = place;
     }
 
     private Node nodeAt(int y) {
@@ -128,8 +131,7 @@ final class Surface {
         return node[i] == null ? node[i] = new Node() : node[i];
     }
 
-    private void show(Look[] cells, byte[] sky, Look look, int x, int y, int z) {
-        int place = tint[x + SIDE * z];
+    private void show(Look[] cells, byte[] sky, Look look, int x, int y, int z, int place) {
         int light = sky[cell(x, y, z)];
         switch (look.kind) {
             case CUBE -> {
@@ -152,7 +154,7 @@ final class Surface {
                 if (above != null && above.kind != Look.Kind.AIR && above.kind != Look.Kind.PLANT) {
                     return;
                 }
-                nodeAt(y).add(x, y & 31, z, WATER, light, look.kind == Look.Kind.LAVA ? LAVA : PLAIN_WATER, colorOf(look, Look.UP, place), 255);
+                nodeAt(y).add(x, y & 31, z, WATER, light, look.kind == Look.Kind.LAVA ? LAVA : TINTED_WATER, colorOf(look, Look.UP, place), 255);
             }
             case LEAVES -> {
                 if (!shows(cells, x, y, z)) {
@@ -243,11 +245,12 @@ final class Surface {
                 int x = side == 0 ? 0 : side == 1 ? 31 : along, z = side == 2 ? 0 : side == 3 ? 31 : along;
                 int a = side == 0 ? 31 : side == 1 ? 0 : along, c = side == 2 ? 31 : side == 3 ? 0 : along;
                 if (!beside[side].hides(look.isLiquid(), a, y, c)) {
-                    face(look, SIDES[side], x, y, z, edgeSky[side][i], tint[x + SIDE * z]);
+                    face(look, SIDES[side], x, y, z, edgeSky[side][i], edgeTint[side][i]);
                 }
             }
         }
         edge = null;
         edgeSky = null;
+        edgeTint = null;
     }
 }

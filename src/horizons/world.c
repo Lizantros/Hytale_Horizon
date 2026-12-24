@@ -1178,6 +1178,10 @@ static void take_ahead(const char *folder, int x, int z)
     for (; f && i < count && read_node(f, version, 1, x, z, &r, &data); i++) {
         HwNode *n = find(0, r.x, r.y, r.z);
         if (!data.total || (n && n->data.total && (n->childMask & HW_OWN || !only_guessed(&n->data)) && !hk_made_ahead(&n->data))) {
+            // The game has drawn the ground, but perhaps never the water on it.
+            HvNode merged;
+            if (n && hk_gray_water(&n->data) && hk_only(&data, HV_MESH_FLUIDS) && hv_merge(&merged, &n->data, &data, HV_MESH_FLUIDS))
+                store(n, merged, n->childMask);
             hv_free(&data);
             continue;
         }
@@ -1257,7 +1261,7 @@ static void *work(void *unused)
     hc_forget();
     hw.kinds = hw.looked = hw.looking = 0;
     hw.lookedAt = 0;
-    double lastRebuild = seconds();
+    double lastRebuild = seconds(), lastAhead = lastRebuild;
     int more = 0;
     for (;;) {
         HwJob batch[8];
@@ -1319,6 +1323,10 @@ static void *work(void *unused)
         }
         else if (!quit && !more && !waiting && !rebuilds())
             more |= mend_one(now - 5) || (focused && bring_ahead(now));
+        else if (!quit && focused && now - lastAhead > 1) { // land ahead waits for the game, but not forever
+            bring_ahead(now);
+            lastAhead = now;
+        }
         if (quit) {
             while (seconds() - now < 1 && mend_one(now))
                 ;

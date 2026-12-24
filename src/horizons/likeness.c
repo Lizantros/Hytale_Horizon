@@ -39,7 +39,7 @@ int hk_made_ahead(const HvNode *data)
 
 static int mesh_of(const HvSurfel *s)
 {
-    return hv_kind(s) == HV_WATER ? HV_MESH_FLUIDS : hv_kind(s) == HV_LEAF ? HV_MESH_MODELS : s->place >> 22 ? -1 : HV_MESH_BLOCKS;
+    return hv_kind(s) == HV_WATER || hv_falls(s, 1) ? HV_MESH_FLUIDS : hv_kind(s) == HV_LEAF ? HV_MESH_MODELS : s->place >> 22 ? -1 : HV_MESH_BLOCKS;
 }
 
 static Pair *pair_of(uint32_t color, int kind)
@@ -53,6 +53,32 @@ static Pair *pair_of(uint32_t color, int kind)
             return p;
     }
     return NULL;
+}
+
+int hk_gray_water(const HvNode *data)
+{
+    int found = 0;
+    for (int i = data->total - data->count[HV_WATER]; i < data->total; i++) {
+        const uint32_t color = hv_rgb(&data->surfels[i]);
+        const int red = (int)(color & 255), blue = (int)(color >> 16 & 255);
+        if (data->surfels[i].place >> 22 != HV_WATER_FIRST || red < 200 || abs(red - blue) > 8)
+            return 0;
+        found = 1;
+    }
+    return found;
+}
+
+int hk_only(HvNode *data, int mesh)
+{
+    int count = 0;
+    memset(data->count, 0, sizeof data->count);
+    for (int i = 0; i < data->total; i++)
+        if (mesh_of(&data->surfels[i]) == mesh) {
+            data->surfels[count++] = data->surfels[i];
+            data->count[hv_kind(&data->surfels[i])]++;
+        }
+    data->total = count;
+    return count;
 }
 
 void hk_note(const HvNode *ahead, const HvNode *drawn, int mesh)
