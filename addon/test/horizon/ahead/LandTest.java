@@ -21,7 +21,7 @@ public final class LandTest {
         return look;
     }
 
-    private static final Look STONE = look(Look.Kind.CUBE, 0.5f, 0.5f, 0.5f), GRASS = look(Look.Kind.CUBE, 1, 1, 1),
+    private static final Look STONE = look(Look.Kind.CUBE, 0.5f, 0.5f, 0.53f), GRASS = look(Look.Kind.CUBE, 1, 1, 1),
         LEAVES = look(Look.Kind.LEAVES, 0.2f, 0.6f, 0.1f), WATER = look(Look.Kind.WATER, 0.1f, 0.2f, 0.9f);
 
     static {
@@ -82,6 +82,11 @@ public final class LandTest {
         check(top.count[Look.UP] + alone.node[2 + 1].count[7] >= 1024, "ground or water everywhere");
         check(top.count[6] > 20 && top.count[6] < 5 * 5 * 4, "leaves at the outside of the crown");
         check((top.of[Look.UP][1] & 0xffffff) == 0x20c040, "the color of the place, red in the lowest bits");
+        for (Surface.Node n : alone.node) {
+            for (int k = 0; n != null && k < n.of.length; k++) {
+                for (int s = 0; s < n.count[k]; s++) check((n.of[k][s * 2 + 1] & Look.LIT) == 0, "no lamp shines here");
+            }
+        }
         check(Surface.octahedral(0, 1, 0) == 528, "upright as in voxels.c");
 
         // The mean of a picture leaves out what is transparent.
@@ -120,13 +125,23 @@ public final class LandTest {
         later.listen();
         check(later.asked() == 0, "no longer");
 
+        // What an earlier version made is made again.
+        List<String> list = Files.readAllLines(folder.resolve("done.txt"));
+        Files.write(folder.resolve("done.txt"), list.subList(1, list.size()));
+        ask(folder, 4, 4, 12, 9);
+        later.listen();
+        check(!Files.exists(folder.resolve("done.txt")) && later.asked() == 9, "an earlier look");
+        ask(folder, 4, 4, 0, 9);
+        later.listen();
+        Files.write(folder.resolve("done.txt"), list);
+
         // It waits while nobody takes the files.
         ask(folder, 4, 4, 100, 10);
         later.listen();
         for (int i = 0; i < 40; i++) later.work();
         check(files(folder).size() == 16, "waits: " + files(folder).size());
         for (String name : List.copyOf(files(folder))) {
-            if (!Files.readAllLines(folder.resolve("done.txt")).subList(0, Integer.parseInt(progress[0])).contains(name.substring(3, name.length() - 4).replace('.', ' '))) {
+            if (!Files.readAllLines(folder.resolve("done.txt")).subList(1, 1 + Integer.parseInt(progress[0])).contains(name.substring(3, name.length() - 4).replace('.', ' '))) {
                 Files.delete(folder.resolve(name)); // tests/ahead.sh takes those of the first wish
             }
         }

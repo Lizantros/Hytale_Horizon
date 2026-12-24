@@ -2,7 +2,7 @@
 // an add-on inside its solo server (addon/) lets it work out the chunks and writes what shows of them, in the format of
 // the files of world.c. Both sides only share a folder, which place.c names, and only for solo worlds.
 //   request.txt         from here: around which chunk, how far, and a number that is another one each time
-//   done.txt            of the add-on: areas that were made, in earlier sessions too; deleted from here for those to come again
+//   done.txt            of the add-on: which look they have, then the areas that were made, in earlier sessions too; deleted from here for those to come again
 //   progress.txt        from the add-on: areas done, and all there are to do
 //   v0.<x>.<z>.bin      from the add-on: an area of 8 by 8 chunks, deleted here once it is taken in
 #pragma once

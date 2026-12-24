@@ -6,6 +6,8 @@ final class Look {
 
     /** The order of the faces in a surfel, see src/horizons/voxels.h. */
     static final int WEST = 0, EAST = 1, DOWN = 2, UP = 3, NORTH = 4, SOUTH = 5, FACES = 6;
+    /** In the color of a surfel: that lamps shine on it. The lowest bits of the others then tell their light, not its color. */
+    static final int LIT = 0x10000;
     static final Look AIR = new Look(Kind.AIR);
 
     /** Part of a face that takes a tint: all of its texture, or a mask that lies over it. */
@@ -23,7 +25,7 @@ final class Look {
                 float value = mask == null ? rgb[i] * t : rgb[i] * (1 - over) + mask[i] * t * over;
                 all |= Math.round(Math.clamp(value, 0f, 1f) * 255) << (8 * i);
             }
-            return all; // red in the lowest bits, as in a surfel
+            return all & ~LIT; // red in the lowest bits, as in a surfel
         }
     }
 
@@ -33,5 +35,9 @@ final class Look {
 
     Look(Kind kind) {
         this.kind = kind;
+    }
+
+    boolean isLiquid() {
+        return kind == Kind.WATER || kind == Kind.LAVA;
     }
 }

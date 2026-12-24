@@ -90,6 +90,8 @@ int main(int argc, char **argv)
     HvAtlas atlas;
     static uint8_t green[32 * 32 * 4];
     memset(green, 255, sizeof green);
+    for (int i = 0; i < 16; i++) // one corner is darker, as nothing the add-on makes
+        memset(green + i * 32 * 4, 90, 16 * 3);
     assert(hv_atlas(&atlas, green, 32, 32, 1));
     hw_atlas(atlas);
     static HvVertex v[4];
@@ -154,6 +156,15 @@ int main(int argc, char **argv)
     }
     hw_unlock();
     assert(slope > 500);
+
+    // What an earlier version made comes again in other colors, what the game has drawn does not.
+    HvNode made = {.surfels = malloc(sizeof own), .total = 1};
+    made.count[HV_YP] = 1;
+    made.surfels[0] = own;
+    assert(is_made_ahead(&made));
+    made.surfels[0].color ^= 1u << 24;
+    assert(!is_made_ahead(&made));
+    hv_free(&made);
 
     // It is saved, and not asked for any more once the player does not want it.
     snprintf(path, sizeof path, "%s/v0.0.0.bin", world);

@@ -30,6 +30,8 @@ final class Land {
     private static final int KNOWN = 160;   // chunks kept in memory
     private static final int WAITING = 16; // files that Horizon has not taken yet
     private static final long SLOW = 60;   // seconds for one chunk
+    /** The first line of the list of what was made. Another number when land comes to look different: all is made again. */
+    private static final String LOOK = "look 2";
 
     private record Area(int x, int z) { }
 
@@ -60,11 +62,16 @@ final class Land {
         done.clear();
         Path list = folder.resolve("done.txt");
         if (Files.exists(list)) {
-            for (String line : Files.readAllLines(list)) {
-                String[] word = line.split(" ");
-                if (word.length == 2) {
-                    done.add(new Area(Integer.parseInt(word[0]), Integer.parseInt(word[1])));
+            List<String> lines = Files.readAllLines(list);
+            if (!lines.isEmpty() && lines.getFirst().equals(LOOK)) {
+                for (String line : lines.subList(1, lines.size())) {
+                    String[] word = line.split(" ");
+                    if (word.length == 2) {
+                        done.add(new Area(Integer.parseInt(word[0]), Integer.parseInt(word[1])));
+                    }
                 }
+            } else {
+                Files.delete(list);
             }
         }
         plan();
@@ -151,7 +158,9 @@ final class Land {
         AreaFile.write(folder, area.x, area.z, chunk);
         left.removeLast();
         done.add(area);
-        Files.writeString(folder.resolve("done.txt"), area.x + " " + area.z + "\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        Path list = folder.resolve("done.txt");
+        String first = Files.exists(list) ? "" : LOOK + "\n";
+        Files.writeString(list, first + area.x + " " + area.z + "\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         tell();
         keep(area, ring);
         return true;

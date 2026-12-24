@@ -148,6 +148,7 @@ final class Looks {
         float[] mean = shown.cubeTextures == null || shown.cubeTextures.length == 0 ? null : textures.mean(shown.cubeTextures[0].top);
         face.rgb = mean != null ? mean : lava ? new float[] {0.9f, 0.45f, 0.1f} : new float[] {0.2f, 0.4f, 0.7f};
         look.face[Look.UP] = face;
+        look.shines = lava;
         return look;
     }
 }

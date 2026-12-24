@@ -1156,7 +1156,22 @@ static int only_guessed(const HvNode *data)
     return 1;
 }
 
-// Takes in an area of land made ahead, where nothing was recorded. The file goes once all of it is saved.
+// Whether the add-on made this (addon/src/horizon/ahead/Surface.java) and the game never drew it. Each kind of
+// surface has one detail there; in a chunk that was drawn, hardly any two faces are shaded alike in all quarters.
+static int is_made_ahead(const HvNode *data)
+{
+    for (int i = 0; i < data->total; i++) {
+        const HvSurfel *s = &data->surfels[i];
+        int kind = hv_kind(s), detail = (int)(s->color >> 24);
+        if (kind == HV_LEAF ? detail != 230 && detail != 130 && detail != 60 : kind == HV_WATER ? detail != 255 : detail != 0x55)
+            return 0;
+        if (kind < HV_LEAF && s->place >> 22 && !hv_guessed(s) && !hv_falls(s, 1))
+            return 0; // from a model
+    }
+    return 1;
+}
+
+// Takes in an area of land made ahead, where nothing was recorded, in place of what an earlier version made. The file goes once all of it is saved.
 static void take_ahead(const char *folder, int x, int z)
 {
     char path[1500];
@@ -1174,7 +1189,7 @@ static void take_ahead(const char *folder, int x, int z)
     const HwNode *last = NULL;
     for (; f && i < count && read_node(f, version, 1, x, z, &r, &data); i++) {
         HwNode *n = find(0, r.x, r.y, r.z);
-        if (!data.total || (n && n->data.total && (n->childMask & HW_OWN || !only_guessed(&n->data)))) {
+        if (!data.total || (n && n->data.total && (n->childMask & HW_OWN || !only_guessed(&n->data)) && !is_made_ahead(&n->data))) {
             hv_free(&data);
             continue;
         }
