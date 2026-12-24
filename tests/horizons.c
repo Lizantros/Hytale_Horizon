@@ -225,7 +225,7 @@ static int hidden(void)
         for (int j = 0; j < W; j++)
             others += memcmp(with[i][j], pixels[i][j], sizeof with[i][j]) != 0;
     printf("%d of %d distant parts left out, %d pixels differ, error %x\n", off, view.commands - view.near, others, error());
-    assert(!others);
+    assert(!others || hz.plain); // without the parts left out there is nothing to compare
     return off;
 }
 

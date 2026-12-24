@@ -370,8 +370,8 @@ int main(int argc, char **argv)
         glClearBufferfv(GL_DEPTH, 0, one);
         glUseProgram(program[0]);
         glBindVertexArray(array[0]);
-        // First all chunks load, then only the near ones are left.
-        int radius = now < length * 0.4 ? 12 : 3, cz = (int)floorf(scene[134] / 32);
+        // First all chunks load, for longer where that takes few pictures a second, then only the near ones are left.
+        int radius = now < length * 0.4 || (frames < 60 && now < length * 0.6) ? 12 : 3, cz = (int)floorf(scene[134] / 32);
         for (int z = -radius; z <= radius; z++)
             for (int x = -radius; x <= radius; x++) {
                 float matrix[16] = {[0] = 1, [5] = 1, [10] = 1, [15] = 1, [12] = (float)x * 32 - scene[132], [13] = 32 - scene[133],
