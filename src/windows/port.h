@@ -60,8 +60,10 @@ char *port_stpcpy(char *to, const char *from);
 #define strdup _strdup
 #undef CLOCK_REALTIME
 #undef CLOCK_MONOTONIC
+#undef CLOCK_THREAD_CPUTIME_ID
 #define CLOCK_REALTIME 0
 #define CLOCK_MONOTONIC 1
+#define CLOCK_THREAD_CPUTIME_ID 2
 #define clock_gettime port_clock
 #undef localtime_r
 #define localtime_r(from, to) (localtime_s(to, from) ? NULL : (to))

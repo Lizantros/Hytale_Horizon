@@ -74,6 +74,12 @@ int port_clock(int which, struct timespec *now)
         QueryPerformanceCounter(&at);
         now->tv_sec = (time_t)(at.QuadPart / rate.QuadPart);
         now->tv_nsec = (long)(at.QuadPart % rate.QuadPart * 1000000000 / rate.QuadPart);
+    } else if (which == CLOCK_THREAD_CPUTIME_ID) {
+        FILETIME began, ended, kernel, user;
+        GetThreadTimes(GetCurrentThread(), &began, &ended, &kernel, &user);
+        uint64_t used = ((uint64_t)kernel.dwHighDateTime << 32 | kernel.dwLowDateTime) + ((uint64_t)user.dwHighDateTime << 32 | user.dwLowDateTime);
+        now->tv_sec = (time_t)(used / 10000000);
+        now->tv_nsec = (long)(used % 10000000 * 100);
     } else {
         FILETIME file;
         GetSystemTimeAsFileTime(&file);
