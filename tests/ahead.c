@@ -17,10 +17,11 @@ static void (*tell)(const char *);
 void hp_on_opening(void (*to)(const char *)) { tell = to; }
 const HpPlace *hp_poll(void) { return NULL; }
 
-static int problems;
+static int problems, said;
 static void say(const char *format, ...)
 {
     va_list values;
+    said++;
     problems += !strncmp(format, PROBLEM, sizeof PROBLEM - 1);
     va_start(values, format);
     vprintf(format, values);
@@ -161,10 +162,21 @@ int main(int argc, char **argv)
     HvNode made = {.surfels = malloc(sizeof own), .total = 1};
     made.count[HV_YP] = 1;
     made.surfels[0] = own;
-    assert(is_made_ahead(&made));
+    assert(hk_made_ahead(&made));
     made.surfels[0].color ^= 1u << 24;
-    assert(!is_made_ahead(&made));
+    assert(!hk_made_ahead(&made));
+    // And the log tells what looked otherwise.
+    HvNode drawn = {.surfels = malloc(sizeof own), .total = 1};
+    drawn.count[HV_YP] = 1;
+    made.surfels[0] = drawn.surfels[0] = own;
+    drawn.surfels[0].color = 0x12ff0000;
+    for (int i = 0; i < 40000; i++) hk_note(&made, &drawn, HV_MESH_BLOCKS);
+    said = 0;
+    hk_tell(say);
+    hk_tell(say);
+    assert(said == 2);
     hv_free(&made);
+    hv_free(&drawn);
 
     // It is saved, and not asked for any more once the player does not want it.
     snprintf(path, sizeof path, "%s/v0.0.0.bin", world);

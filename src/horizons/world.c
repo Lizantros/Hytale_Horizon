@@ -3,6 +3,7 @@
 #include "core/log.h"
 #include "horizons/crowns.h"
 #include "horizons/falls.h"
+#include "horizons/likeness.h"
 #include "horizons/gaps.h"
 #include "horizons/glow.h"
 #include "horizons/lakes.h"
@@ -644,6 +645,8 @@ static void take(HwJob *job)
         n = insert(0, job->x, job->y, job->z);
         pthread_mutex_unlock(&hw.lock);
     }
+    if (n && !job->part)
+        hk_note(&n->data, &fresh, job->kind);
     // A chunk has several transparent meshes at times, and they come one after the other.
     ok = n && (job->part ? hv_add(&merged, &n->data, &fresh) : hv_merge(&merged, &n->data, &fresh, job->kind));
     hv_free(&fresh);
@@ -1156,21 +1159,6 @@ static int only_guessed(const HvNode *data)
     return 1;
 }
 
-// Whether the add-on made this (addon/src/horizon/ahead/Surface.java) and the game never drew it. Each kind of
-// surface has one detail there; in a chunk that was drawn, hardly any two faces are shaded alike in all quarters.
-static int is_made_ahead(const HvNode *data)
-{
-    for (int i = 0; i < data->total; i++) {
-        const HvSurfel *s = &data->surfels[i];
-        int kind = hv_kind(s), detail = (int)(s->color >> 24);
-        if (kind == HV_LEAF ? detail != 230 && detail != 130 && detail != 60 : kind == HV_WATER ? detail != 255 : detail != 0x55)
-            return 0;
-        if (kind < HV_LEAF && s->place >> 22 && !hv_guessed(s) && !hv_falls(s, 1))
-            return 0; // from a model
-    }
-    return 1;
-}
-
 // Takes in an area of land made ahead, where nothing was recorded, in place of what an earlier version made. The file goes once all of it is saved.
 static void take_ahead(const char *folder, int x, int z)
 {
@@ -1189,7 +1177,7 @@ static void take_ahead(const char *folder, int x, int z)
     const HwNode *last = NULL;
     for (; f && i < count && read_node(f, version, 1, x, z, &r, &data); i++) {
         HwNode *n = find(0, r.x, r.y, r.z);
-        if (!data.total || (n && n->data.total && (n->childMask & HW_OWN || !only_guessed(&n->data)) && !is_made_ahead(&n->data))) {
+        if (!data.total || (n && n->data.total && (n->childMask & HW_OWN || !only_guessed(&n->data)) && !hk_made_ahead(&n->data))) {
             hv_free(&data);
             continue;
         }
@@ -1316,6 +1304,7 @@ static void *work(void *unused)
             shine(lamp, lamps);
         for (int i = 0; i < count; i++)
             take(&batch[i]);
+        hk_tell(hw.log);
         double now = seconds();
         more = quit ? 0 : focused && load_one();
         // Meshes come in bursts, several for one parent: wait for the end of the burst.

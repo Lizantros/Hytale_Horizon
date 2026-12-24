@@ -46,6 +46,7 @@ struct, and its header says what others may do with it.
 | `falls.c` | the sides of falling water and lava, for land recorded when only their tops were kept; no OpenGL | worker |
 | `gaps.c` | ground for places that were never recorded, guessed from their edges; no OpenGL | worker |
 | `crowns.c` | leaves for trees that were seen without: learns their shape and color from whole trees | worker |
+| `likeness.c` | compares land made ahead with what the game draws there later, and tells the log where colors are off | worker |
 | `glow.c` | light that is not in the recorded terrain: of lava, for terrain from before light was kept, and of objects | worker |
 | `view.c`, `native.c` | what to draw: finer nearby, nothing where the game draws | render |
 | `reach.c` | where the land is known, so that the game's fog stays off it | render |
