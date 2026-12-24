@@ -17,6 +17,9 @@
 #include "../src/horizons/reach.h"
 #include "../src/horizons/view.h"
 
+unsigned hz_visit(void) { return 1; } // one stay in one world, and no card to test what is hidden
+void cull_choose(void) {}
+
 enum { BATCHES = 6, EACH = 48, NATIVE_END = 200, SIGHT = 2048, LAYERS = 24, QUADS = 32 * 32 * 24 };
 struct HzShared hz;
 struct HzGl gl;
