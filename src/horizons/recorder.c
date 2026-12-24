@@ -329,16 +329,19 @@ void recorder_reset(void)
 
 // Edits nearly always change the number of indices, but light does not, and it often comes after the mesh.
 // So a new one is looked at again soon, as well as those around an edit, and any of them now and then. By time and
-// not by frame: a fast game would have all of its meshes copied every few seconds.
-static float rest(int taken, const int chunk[3])
+// not by frame: a fast game would have all of its meshes copied every few seconds. But never within a few frames: in a
+// slow game that would leave little room for what is new.
+static int rested(float at, int frame, int taken, const int chunk[3])
 {
     static const float again[] = {1, 5, 30, 120}; // seconds
-    enum { AGAIN = sizeof again / sizeof *again, SPREAD = 64 };
+    enum { AGAIN = sizeof again / sizeof *again, SPREAD = 64, FRAMES = 30 };
     float wait = again[taken < AGAIN ? taken : AGAIN - 1];
     unsigned part = place_of(chunk[0], chunk[1], chunk[2], 0) % SPREAD; // not all at once
     if (hz.frame - recorder.crowded <= 1) // what is new goes first
-        return INFINITY;
-    return hz.eager ? 0.2f : wait + wait * (float)part / (3 * SPREAD);
+        return 0;
+    if (hz.eager)
+        return recorder.now - at >= 0.2f;
+    return hz.frame - frame >= FRAMES && recorder.now - at >= wait + wait * (float)part / (3 * SPREAD);
 }
 
 // The light of what was built or taken away also reaches the chunks around it, whose own meshes stay the same.
@@ -375,7 +378,7 @@ static void liquid(const int at[3], int frame, int count)
     int part = l->count++;
     l->sum += mix((unsigned)count);
     if (!l->whole || (l->blank && frame < l->frame) ||
-        (l->whole == l->recorded && recorder.now - l->at < rest(l->taken, at)))
+        (l->whole == l->recorded && !rested(l->at, l->frame, l->taken, at)))
         return;
     if (!record(at[0], at[1], at[2], HV_MESH_FLUIDS, count, l->blank >= TRIES_BLANK, part)) {
         recorder.crowded = l->whole != l->recorded ? frame : recorder.crowded;
@@ -473,7 +476,7 @@ void hz_mesh(int frame, int kind, const float *scene, const float *model, unsign
     Seen *s = seen(chunk[0], chunk[1], chunk[2], kind);
     if (s && kind == HV_MESH_BLOCKS && s->frame && s->count > 0)
         gone(s, scene, &model[12], frame);
-    if (!s || (s->count == count && recorder.now - s->at < rest(s->taken, chunk)) || (s->count < 0 && frame < s->frame))
+    if (!s || (s->count == count && !rested(s->at, s->frame, s->taken, chunk)) || (s->count < 0 && frame < s->frame))
         return;
     if (record(chunk[0], chunk[1], chunk[2], kind, count, s->blank >= TRIES_BLANK, 0)) {
         if (s->count > 0 && s->count != count)

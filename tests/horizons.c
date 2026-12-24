@@ -414,7 +414,8 @@ int main(int argc, char **argv)
     // What the game covers hides the parts behind it.
     int open = hidden();
     float covered = 0.5f;
-    ((PFNGLCLEARTEXSUBIMAGEPROC)proc("glClearTexSubImage"))(depth, 0, 0, H / 4, 0, W, H - H / 4, 1, GL_RED, GL_FLOAT, &covered);
+    if (!hz.plain) // OpenGL 4.1 has no such function, and leaves nothing out
+        ((PFNGLCLEARTEXSUBIMAGEPROC)proc("glClearTexSubImage"))(depth, 0, 0, H / 4, 0, W, H - H / 4, 1, GL_RED, GL_FLOAT, &covered);
     int behind = hidden();
     assert(hz.plain || (behind > open && behind < view.commands - view.near));
     clear(depth, W, H, GL_RED, GL_FLOAT, &one);
