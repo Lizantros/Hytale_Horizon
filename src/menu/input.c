@@ -141,7 +141,7 @@ static void hover(void)
     menu.dirty = 1;
 }
 
-static void open_menu(int open)
+void open_menu(int open)
 {
     menu.open = open;
     forget();
@@ -253,6 +253,25 @@ static int event_locked(const Event *event)
         return 1;
     }
     int captures = menu.open && !menu.lent;
+    if (!captures && event->type == MOUSE_MOTION) {
+        int over = button_at(event->motion.x, event->motion.y);
+        menu.renewed |= over != menu.over;
+        menu.over = over;
+        return 0; // the game follows the pointer all the same
+    }
+    if (!captures && event->type == BUTTON_DOWN && event->button.button == 1 && (menu.pressed = button_at(event->button.x, event->button.y))) {
+        menu.buttons[1] = 1;
+        menu.renewed = 1;
+        return 1;
+    }
+    if (event->type == BUTTON_UP && event->button.button == 1 && menu.pressed) { // as in the game: where it was pressed
+        int pressed = menu.pressed;
+        menu.pressed = 0;
+        menu.buttons[1] = 0;
+        menu.renewed = 1;
+        if (button_at(event->button.x, event->button.y) == pressed) button_press(pressed);
+        return 1;
+    }
     switch (event->type) {
     case TEXT_EDITING:
     case TEXT_INPUT:

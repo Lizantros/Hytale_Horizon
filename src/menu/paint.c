@@ -10,15 +10,25 @@
 
 cairo_t *dc;
 static cairo_surface_t *surface;
+static struct {
+    cairo_t *dc;
+    cairo_surface_t *surface;
+} pictures[PICTURES];
+static double scaled = 1; // of the one being drawn
 
-int paint_begin(double width, double height, double scale)
+int paint_begin(int picture, double width, double height, double scale)
 {
+    dc = pictures[picture].dc;
+    surface = pictures[picture].surface;
+    scaled = scale;
     int w = (int)ceil(width * scale), h = (int)ceil(height * scale);
     if (!surface || cairo_image_surface_get_width(surface) != w || cairo_image_surface_get_height(surface) != h) {
         if (dc) cairo_destroy(dc);
         if (surface) cairo_surface_destroy(surface);
         surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
         dc = cairo_create(surface);
+        pictures[picture].dc = dc;
+        pictures[picture].surface = surface;
         if (cairo_status(dc) != CAIRO_STATUS_SUCCESS) return 0;
     }
     cairo_identity_matrix(dc);
@@ -88,6 +98,30 @@ void panel(double x, double y, double w, double h, double r)
     for (int i = 5; i; i--) box(x - i * 1.6, y - i * 1.6 + 3, w + i * 3.2, h + i * 3.2, r + i * 1.6, 0x0B1016, 0.045);
     box(x, y, w, h, r, PAPER, 0.955);
     border(x, y, w, h, r, WHITE, 0.9, 1.2);
+}
+
+// Between the borders it is stretched: `side` and `top` are what the borders measure in the picture that is drawn.
+void paint_image(const Image *image, double x, double y, double w, double h, double side, double top)
+{
+    cairo_surface_flush(surface);
+    unsigned char *to = cairo_image_surface_get_data(surface);
+    const int stride = cairo_image_surface_get_stride(surface), wide = cairo_image_surface_get_width(surface), high = cairo_image_surface_get_height(surface);
+    const double borderX = side * image->density, borderY = top * image->density;
+    for (int py = (int)fmax(ceil(y * scaled - 0.5), 0); py < high && py + 0.5 < (y + h) * scaled; py++)
+        for (int px = (int)fmax(ceil(x * scaled - 0.5), 0); px < wide && px + 0.5 < (x + w) * scaled; px++) {
+            double at[2] = {(px + 0.5) / scaled - x, (py + 0.5) / scaled - y}, room[2] = {w, h}, edge[2] = {side, top}, wideEdge[2] = {borderX, borderY};
+            const double size[2] = {image->width, image->height};
+            for (int i = 0; i < 2; i++) {
+                if (at[i] < edge[i]) at[i] *= image->density;
+                else if (at[i] > room[i] - edge[i]) at[i] = size[i] - (room[i] - at[i]) * image->density;
+                else at[i] = wideEdge[i] + (at[i] - edge[i]) / fmax(room[i] - 2 * edge[i], 1e-6) * (size[i] - 2 * wideEdge[i]);
+            }
+            float color[4];
+            image_sample(image, at[0], at[1], color); // premultiplied
+            unsigned char *p = to + py * stride + px * 4;
+            for (int i = 0; i < 4; i++) p[i] = (unsigned char)fmin(p[i] * (1 - color[3]) + color[i == 3 ? 3 : 2 - i] * 255 + 0.5, 255);
+        }
+    cairo_surface_mark_dirty(surface);
 }
 
 void font(double size, int weight)

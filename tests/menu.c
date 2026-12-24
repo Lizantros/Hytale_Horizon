@@ -1,5 +1,5 @@
 // The menu without a game: events, what the game sees of them, and pictures of every page.
-// Usage: menu <folder of the mod> [folder for PNG files]
+// Usage: menu <folder of the mod> [folder for PNG files] [folder with pictures as those of the game]
 #define _GNU_SOURCE
 #include <assert.h>
 #include <stdio.h>
@@ -93,10 +93,47 @@ static void save(const char *folder, const char *name, int w, int h)
 }
 #endif
 
+static const char *picture; // a folder with the pictures of the game, or NULL
+static char *from_folder(const char *name, size_t *size)
+{
+    char path[4200];
+    snprintf(path, sizeof path, "%s/%s", picture, name);
+    FILE *file = fopen(path, "rb");
+    if (!file) return NULL;
+    char *text = malloc(1 << 16);
+    *size = fread(text, 1, 1 << 16, file);
+    fclose(file);
+    return text;
+}
+static int others, shows;
+static void note_open(void) { others++; }
+static int tell_open(void) { return shows; }
+static int at(uint32_t type, float x, float y)
+{
+    Any any = {.event = {.type = type}};
+    if (type == MOUSE_MOTION) any.event.motion.x = x, any.event.motion.y = y;
+    else any.event.button.button = 1, any.event.button.x = x, any.event.button.y = y;
+    return menu_event(&any);
+}
+static void save_buttons(const char *folder, const MenuPicture *p)
+{
+    char path[4200];
+    snprintf(path, sizeof path, "%s/buttons.ppm", folder);
+    FILE *file = fopen(path, "wb");
+    assert(file);
+    fprintf(file, "P6 %d %d 255\n", p->width, p->height);
+    for (int i = 0; i < p->width * p->height; i++) {
+        const unsigned char *from = p->pixels + i / p->width * p->stride + i % p->width * 4;
+        for (int c = 2; c >= 0; c--) fputc(from[c] + 20 * (255 - from[3]) / 255, file);
+    }
+    fclose(file);
+}
+
 int main(int argc, char **argv)
 {
     assert(argc > 1 && sizeof(Event) <= 128);
     const char *folder = argc > 2 ? argv[2] : NULL;
+    picture = argc > 3 ? argv[3] : NULL;
 #ifdef _WIN32
     _putenv_s("HORIZON_DIR", argv[1]);
 #else
@@ -272,11 +309,53 @@ int main(int argc, char **argv)
     menu.selected[PAGE_LOOKS] = row_of(SET_TARGET);
     menu.dirty = 1;
     save(folder, "automatic", 1920, 1080);
+    setting[SET_TARGET] = 0;
     // Escape closes it, and the game does not see that Escape.
     assert(key(ESC, 1) && !menu_captures());
     keys[ESC] = 1;
     menu_keys(keys, 512);
     assert(!keys[ESC] && key(ESC, 0) && !key(ESC, 1));
     save(folder, "counter", 1920, 1080);
+
+    // A picture of the game, and what cannot be one.
+    Image image;
+    size_t size = 0;
+    unsigned char *file = picture ? (unsigned char *)from_folder("Buttons/Secondary@2x.png", &size) : NULL;
+    if (picture) {
+        assert(file && image_read(&image, file, size) && image.width == 60 && image.height == 88);
+        for (int i = 0; i < 60 * 88; i++) { // as tests/menu.sh made it
+            const int x = i % 60, y = i / 60, expected[4] = {x * 4, y * 2, (x * y) & 255, x < 4 ? 0 : 255};
+            for (int c = 0; c < 4; c++) assert(image.pixels[i * 4 + c] == expected[c]);
+        }
+        free(image.pixels);
+        for (size_t cut = 0; cut + 24 < size; cut += 7) assert(!image_read(&image, file, cut));
+        for (size_t i = 41; i < size; i += 3) { // damaged: anything but a crash
+            file[i] ^= 0x55;
+            if (image_read(&image, file, size)) free(image.pixels);
+            file[i] ^= 0x55;
+        }
+        free(file);
+        menu_game_files(from_folder);
+    }
+    // The buttons on the settings page: hidden without it, and while another mod shows its menu.
+    MenuButtons place = {1, 500, 986, 1};
+    at(BUTTON_UP, 0, 0); // still held from before
+    assert(!menu_register("", note_open, tell_open) && !menu_register("Mizue", NULL, tell_open));
+    assert(menu_register("Mizue", note_open, tell_open) && menu_register("Mizue", note_open, tell_open));
+    settle(1920, 1080);
+    assert(!menu_buttons(&(MenuButtons){0}).pixels);
+    MenuPicture buttons = menu_buttons(&place);
+    assert(buttons.pixels && buttons.changed && buttons.x == 500 && buttons.y == 986 && buttons.height == 44 && buttons.width == 364);
+    assert(!menu_buttons(&place).changed);
+    if (folder) save_buttons(folder, &buttons);
+    assert(!at(MOUSE_MOTION, 520, 1000) && menu_buttons(&place).changed); // lit up, and the game sees the pointer too
+    assert(!at(BUTTON_DOWN, 677, 1000) && !at(BUTTON_UP, 677, 1000));     // between the two
+    assert(at(BUTTON_DOWN, 700, 1000) && !others && at(BUTTON_UP, 700, 1000) && others == 1);
+    assert(at(BUTTON_DOWN, 700, 1000) && at(BUTTON_UP, 10, 10) && others == 1); // let go elsewhere
+    shows = 1;
+    assert(!menu_buttons(&place).pixels && !at(BUTTON_DOWN, 700, 1000) && !at(BUTTON_UP, 700, 1000) && others == 1);
+    shows = 0;
+    assert(menu_buttons(&place).pixels && at(BUTTON_DOWN, 520, 1000) && at(BUTTON_UP, 520, 1000) && menu_captures());
+    assert(!menu_buttons(&place).pixels);
     puts("PASS: menu");
 }

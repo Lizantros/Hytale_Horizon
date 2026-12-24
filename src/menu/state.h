@@ -3,6 +3,7 @@
 #pragma once
 #include <pthread.h>
 #include <stdint.h>
+#include "menu/menu.h"
 #include "menu/rows.h"
 
 enum { MENU_W = 800, MENU_H = 640, TOP = 24, RAIL = 62, RADIUS = 31, STEP = 118, PANEL = 136, PANEL_W = 636, PANEL_H = 548,
@@ -13,6 +14,10 @@ typedef struct {
     int part, index;
 } Hit;
 extern struct Menu {
+    // The buttons, see buttons.c.
+    MenuButtons place;
+    int over, pressed, renewed; // which one, from 1; renewed: to be drawn again
+
     int open, lent, compares, hides, page, selected[PAGES], dirty, most, reflex; // most, reflex: see MenuFacts; lent: Ctrl gives the controls back to the game
     int asking, sure;   // whether to clear the terrain; the keyboard is at the button that does it
     int copies, did, well; // copies: see menu_copies; did: the ACT_* that was last done, or 0
@@ -32,5 +37,8 @@ int row_last(int which);
 int row_shown(int row);   // on this computer, with the parts of the mod that are installed
 int row_place(int row);   // among those shown on its page
 int page_shown(int page);
+int button_at(float x, float y); // in the window, from 1, or 0; also none while a mod shows its own menu
+void button_press(int button);
+void open_menu(int open);
 void menu_settle(void);   // leaves pages and rows that are no longer shown
 double rail_y(int page);  // middle of the button of a page

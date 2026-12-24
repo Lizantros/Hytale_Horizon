@@ -39,6 +39,12 @@ static const char *lightsFS = "#version 410 core\nuniform vec3 uLightGridResolut
 static const char *interfaceFS = "#version 410 core\nuniform sampler2DArray uMaskTextureAtlas;\nconst vec4 fragScissor = vec4(1.0);\n"
     "out vec4 outColor;\nvoid main() { outColor = fragScissor + texture(uMaskTextureAtlas, vec3(0.0)) * 1e-9; }\n";
 
+// The interface as the game draws it, from quads in units of the window.
+static const char *quadVS = "#version 410 core\nuniform mat4 uMVPMatrix;\nin vec2 vertPosition;\nin vec4 vertFillColor;\nout vec4 fill;\n"
+    "void main() { fill = vertFillColor; gl_Position = uMVPMatrix * vec4(vertPosition, 0.0, 1.0); }\n";
+static const char *quadFS = "#version 410 core\nuniform sampler2DArray uMaskTextureAtlas;\nconst vec4 fragScissor = vec4(1.0);\nin vec4 fill;\n"
+    "out vec4 outColor;\nvoid main() { outColor = fill * fragScissor + texture(uMaskTextureAtlas, vec3(0.0)) * 1e-9; }\n";
+
 typedef struct { int16_t at[4]; uint16_t uv[4]; uint32_t normal, tint, glow, flags; } Vertex;
 
 static void multiply(float *out, const float *a, const float *b)
@@ -48,6 +54,101 @@ static void multiply(float *out, const float *a, const float *b)
             out[c * 4 + r] = 0;
             for (int k = 0; k < 4; k++) out[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];
         }
+}
+
+// The settings page of the game: a click on the button of the mod is not for the game, and opens the mod's menu.
+typedef struct { float at[2]; uint8_t color[4]; } Corner;
+static int othersOpened, othersOpen;
+static void open_other(void) { othersOpened++; }
+static int is_other_open(void) { return othersOpen; }
+static int settings_page(void *window, GLuint program)
+{
+    SDL(bool, GL_SwapWindow, void *); SDL(bool, PollEvent, void *); SDL(bool, PushEvent, void *); SDL(bool, SetWindowRelativeMouseMode, void *, bool);
+    GL(PFNGLGENBUFFERSPROC, glGenBuffers); GL(PFNGLBINDBUFFERPROC, glBindBuffer); GL(PFNGLBUFFERDATAPROC, glBufferData);
+    GL(PFNGLGENVERTEXARRAYSPROC, glGenVertexArrays); GL(PFNGLBINDVERTEXARRAYPROC, glBindVertexArray); GL(PFNGLDRAWELEMENTSPROC, glDrawElements);
+    GL(PFNGLGETATTRIBLOCATIONPROC, glGetAttribLocation); GL(PFNGLVERTEXATTRIBPOINTERPROC, glVertexAttribPointer); GL(PFNGLENABLEVERTEXATTRIBARRAYPROC, glEnableVertexAttribArray);
+    GL(PFNGLGETUNIFORMLOCATIONPROC, glGetUniformLocation); GL(PFNGLPROGRAMUNIFORMMATRIX4FVPROC, glProgramUniformMatrix4fv); GL(PFNGLUSEPROGRAMPROC, glUseProgram);
+    GL(PFNGLCLEARCOLORPROC, glClearColor); GL(PFNGLCLEARPROC, glClear); GL(PFNGLREADBUFFERPROC, glReadBuffer); GL(PFNGLREADPIXELSPROC, glReadPixels);
+    GL(PFNGLBINDFRAMEBUFFERPROC, glBindFramebuffer); GL(PFNGLGETERRORPROC, glGetError); GL(PFNGLVIEWPORTPROC, glViewport);
+    int (*registers)(const char *, void (*)(void), int (*)(void)) = (int (*)(const char *, void (*)(void), int (*)(void)))dlsym(library, "HorizonRegisterMod");
+    if (!registers || !registers("Mizue", open_other, is_other_open)) { puts("FAIL: no button for another mod"); return 0; }
+    const float s = H / 1080.0f, row = H - 94 * s, left = (W - 920 * s) / 2;
+    // The background, the two lines around the tabs, and the button at the lower right; other things before them.
+    const float quad[][4] = {{0, 0, W, H}, {300, 300, 340, 302}, {0, 110 * s, W, 112 * s}, {0, 156 * s, W, 158 * s}, {W - 270 * s, row, W - 50 * s, H - 50 * s}};
+    static const uint8_t color[][4] = {{14, 18, 25, 255}, {255, 255, 255, 255}, {40, 45, 52, 255}, {40, 45, 52, 255}, {60, 80, 100, 255}};
+    enum { QUADS = sizeof quad / sizeof *quad };
+    Corner corner[QUADS * 4];
+    uint16_t index[QUADS * 6];
+    static const int order[6] = {0, 1, 2, 0, 2, 3};
+    for (int i = 0; i < QUADS; i++) {
+        for (int k = 0; k < 4; k++) {
+            corner[i * 4 + k] = (Corner){{quad[i][k == 1 || k == 2 ? 2 : 0], quad[i][k >= 2 ? 3 : 1]}, {0}};
+            memcpy(corner[i * 4 + k].color, color[i], 4);
+        }
+        for (int k = 0; k < 6; k++) index[i * 6 + k] = (uint16_t)(i * 4 + order[k]);
+    }
+    GLuint array, buffer[2];
+    glGenVertexArrays(1, &array);
+    glGenBuffers(2, buffer);
+    glBindVertexArray(array);
+    glBindBuffer(GL_ARRAY_BUFFER, buffer[0]);
+    glBufferData(GL_ARRAY_BUFFER, sizeof corner, corner, GL_DYNAMIC_DRAW);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffer[1]);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof index, index, GL_STATIC_DRAW);
+    GLint at = glGetAttribLocation(program, "vertPosition"), fill = glGetAttribLocation(program, "vertFillColor");
+    glEnableVertexAttribArray((GLuint)at);
+    glEnableVertexAttribArray((GLuint)fill);
+    glVertexAttribPointer((GLuint)at, 2, GL_FLOAT, GL_FALSE, sizeof(Corner), NULL);
+    glVertexAttribPointer((GLuint)fill, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(Corner), (void *)8);
+    const float matrix[16] = {[0] = 2.0f / W, [5] = -2.0f / H, [10] = 1, [12] = -1, [13] = 1, [15] = 1};
+    glProgramUniformMatrix4fv(program, glGetUniformLocation(program, "uMVPMatrix"), 1, GL_FALSE, matrix);
+    SetWindowRelativeMouseMode(window, false);
+    const float y = row + 22 * s, first = left + 86 * s, second = left + (182 + 86) * s;
+    // Where a click goes, and whether the page is there: on the button, on that of the other mod, while that one shows
+    // its menu, and on the same place without the page.
+    const struct { float x; int page, open, game, others; } step[] = {{first, 1, 0, 0, 0}, {second, 1, 0, 0, 1}, {second, 1, 1, 1, 1}, {first, 0, 0, 1, 1}, {left - 30, 1, 0, 1, 1}};
+    for (int i = 0; i < 5; i++) {
+        int seen = 0, escapes = 0, drawn = 0;
+        othersOpen = step[i].open;
+        struct timespec begin, now;
+        clock_gettime(CLOCK_MONOTONIC, &begin);
+        for (int frame = 0, done = 0; !done; frame++) {
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            done = frame > 20 && (double)(now.tv_sec - begin.tv_sec) + (double)(now.tv_nsec - begin.tv_nsec) * 1e-9 > 0.8;
+            union { uint32_t type; char room[128]; } event;
+            for (int k = 0; done && k < 5; k++) { // moves there, clicks, and presses Escape: the open menu takes that
+                memset(&event, 0, sizeof event);
+                event.type = k == 0 ? 0x400 : k == 1 ? 0x401 : k == 2 ? 0x402 : k == 3 ? 0x300 : 0x301;
+                if (k < 3) {
+                    memcpy(event.room + 28, (float[2]){step[i].x, y}, 8);
+                    if (k) event.room[24] = 1, event.room[25] = k == 1;
+                } else *(uint32_t *)(event.room + 24) = 41, event.room[36] = k == 3;
+                PushEvent(&event);
+            }
+            while (PollEvent(&event)) seen += event.type == 0x401, escapes += event.type == 0x300;
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glViewport(0, 0, W, H);
+            glClearColor(0, 0, 0, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glUseProgram(program);
+            glBindVertexArray(array);
+            glDrawElements(GL_TRIANGLES, step[i].page ? QUADS * 6 : 6, GL_UNSIGNED_SHORT, NULL);
+            GL_SwapWindow(window);
+            if (i == 0 && done == 0 && frame > 20) { // what is on the screen
+                static uint8_t line[W][4];
+                glReadBuffer(GL_FRONT);
+                glReadPixels(0, H - 1 - (int)y, W, 1, GL_RGBA, GL_UNSIGNED_BYTE, line);
+                glReadBuffer(GL_BACK);
+                drawn = 0;
+                for (int x = (int)left; x < (int)(left + 354 * s); x++) drawn += abs(line[x][0] - 14) + abs(line[x][2] - 25) > 20;
+            }
+        }
+        printf("settings page, click %d: %d of the game, %d of the other mod, the menu %s, %d pixels of the buttons\n", i, seen, othersOpened, escapes ? "stays closed" : "opened", drawn);
+        if (seen != step[i].game || othersOpened != step[i].others || escapes != (i != 0) || (i == 0 && drawn < 100)) { puts("FAIL: the buttons on the settings page"); return 0; }
+    }
+    SetWindowRelativeMouseMode(window, true);
+    if (glGetError()) { puts("FAIL: a GL error on the settings page"); return 0; }
+    return 1;
 }
 
 int main(int argc, char **argv)
@@ -90,9 +191,9 @@ int main(int argc, char **argv)
     GL(PFNGLUNIFORMBLOCKBINDINGPROC, glUniformBlockBinding); GL(PFNGLPIXELSTOREIPROC, glPixelStorei);
     GL(PFNGLBLENDFUNCIPROC, glBlendFunci); GL(PFNGLGETINTEGERI_VPROC, glGetIntegeri_v); GL(PFNGLISENABLEDIPROC, glIsEnabledi);
 
-    const char *source[4][2] = {{terrainVS, terrainFS}, {screenVS, lightingFS}, {screenVS, interfaceFS}, {screenVS, lightsFS}};
-    GLuint program[4];
-    for (int i = 0; i < 4; i++) {
+    const char *source[5][2] = {{terrainVS, terrainFS}, {screenVS, lightingFS}, {screenVS, interfaceFS}, {screenVS, lightsFS}, {quadVS, quadFS}};
+    GLuint program[5];
+    for (int i = 0; i < 5; i++) {
         program[i] = glCreateProgram();
         for (int k = 0; k < 2; k++) {
             GLuint shader = glCreateShader(k ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
@@ -178,6 +279,10 @@ int main(int argc, char **argv)
     glBindTexture(GL_TEXTURE_BUFFER, lightList);
     glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, lights);
     GLint model = glGetUniformLocation(program[0], "uModelMatrix");
+
+    glUseProgram(program[4]);
+    glUniform1i(glGetUniformLocation(program[4], "uMaskTextureAtlas"), 5);
+    if (getenv("PAGE") && !settings_page(window, program[4])) return 1;
 
     struct timespec begin, time;
     clock_gettime(CLOCK_MONOTONIC, &begin);

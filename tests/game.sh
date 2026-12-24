@@ -25,7 +25,7 @@ run() { # name, driver, settings
         card=(__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only
               __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json)
     fi
-    CLEAR=1 HORIZON_DIR=$mod timeout 60 "${screen[@]}" \
+    PAGE=1 CLEAR=1 HORIZON_DIR=$mod timeout 60 "${screen[@]}" \
         env "${card[@]}" SDL_VIDEO_DRIVER="$2" "$stage/game" "$stage/libSDL3.so" "${SECONDS_EACH:-8}" > "$mod/out" 2> "$mod/err" || true
     grep -vE '^\[gamescope\]' "$mod/out" | tail -6
     cp "$mod/horizon.log" "${LOGS:-$stage}/$1.log" 2>/dev/null || echo 'no log'

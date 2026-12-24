@@ -51,4 +51,5 @@ static char *read_from(const char *folder, const char *name, size_t *size)
 }
 
 char *read_file(const char *name, size_t *size) { return read_from("files", name, size); }
+char *read_interface(const char *name, size_t *size) { return read_from("../Data/Game/Interface/Common", name, size); }
 char *read_pack(const char *name) { return read_from("shaderpack", name, NULL); }

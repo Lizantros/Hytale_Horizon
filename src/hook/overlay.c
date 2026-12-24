@@ -3,10 +3,10 @@
 #include "hook/gl.h"
 #include "hook/overlay.h"
 
-void overlay_show(const MenuPicture *picture, int width, int height)
+void overlay_show(int which, const MenuPicture *picture, int width, int height)
 {
-    static GLuint program, array, texture;
-    static int textureWidth, textureHeight, failed;
+    static GLuint program, array, textures[OVERLAYS];
+    static int widths[OVERLAYS], heights[OVERLAYS], failed;
     static GLint place, look;
     if (failed || !picture->pixels) return;
     if (!program) {
@@ -30,7 +30,7 @@ void overlay_show(const MenuPicture *picture, int width, int height)
         place = r_glGetUniformLocation(program, "place");
         look = r_glGetUniformLocation(program, "alpha");
         r_glGenVertexArrays(1, &array);
-        r_glGenTextures(1, &texture);
+        r_glGenTextures(OVERLAYS, &textures[0]);
         if (!ok) { failed = 1; log_line(PROBLEM "the menu cannot be drawn"); return; }
     }
     static const GLenum switches[] = {GL_DEPTH_TEST, GL_SCISSOR_TEST, GL_CULL_FACE, GL_STENCIL_TEST, GL_FRAMEBUFFER_SRGB,
@@ -62,17 +62,17 @@ void overlay_show(const MenuPicture *picture, int width, int height)
     // expect to find them all alike.
     blends = r_glIsEnabledi(GL_BLEND, 0);
     r_glEnablei(GL_BLEND, 0);
-    r_glBindTexture(GL_TEXTURE_2D, texture);
-    if (picture->changed || textureWidth != picture->width || textureHeight != picture->height) {
+    r_glBindTexture(GL_TEXTURE_2D, textures[which]);
+    if (picture->changed || widths[which] != picture->width || heights[which] != picture->height) {
         for (int i = 0; i < 4; i++) {
             r_glGetIntegerv(unpack[i], &packed[i]);
             r_glPixelStorei(unpack[i], i == 0 ? picture->stride / 4 : i == 1 ? 4 : 0);
         }
         r_glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &unpackBuffer);
         r_glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-        textureWidth = picture->width;
-        textureHeight = picture->height;
-        r_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, textureWidth, textureHeight, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, picture->pixels);
+        widths[which] = picture->width;
+        heights[which] = picture->height;
+        r_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, widths[which], heights[which], 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, picture->pixels);
         r_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         r_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         r_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -90,8 +90,8 @@ void overlay_show(const MenuPicture *picture, int width, int height)
     static PFNGLPROGRAMUNIFORM4FPROC uniform4f;
     if (!uniform4f) uniform4f = (PFNGLPROGRAMUNIFORM4FPROC)gl_function("glProgramUniform4f");
     float sx = 2.0f / (float)width, sy = 2.0f / (float)height;
-    uniform4f(program, place, ((float)picture->x + picture->shift) * sx - 1, 1 - (float)picture->y * sy, (float)textureWidth * sx,
-              -(float)textureHeight * sy);
+    uniform4f(program, place, ((float)picture->x + picture->shift) * sx - 1, 1 - (float)picture->y * sy, (float)widths[which] * sx,
+              -(float)heights[which] * sy);
     r_glProgramUniform1f(program, look, picture->alpha);
     r_glBindVertexArray(array);
     r_glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);

@@ -111,6 +111,22 @@ lies under four solid blocks counts as solid (`Surface.java`).
 `addon/api` holds the names and types of the server that the add-on uses, to compile against, and none of its code. When
 an update of the game changes one of them, the add-on says so in the server's log and gives up; the world goes on.
 
+## The buttons on the settings page
+
+`hook/settings_page.c` finds the game's settings page by its shape: four times a second, and only while the game shows
+the pointer, it reads the quads of the interface that the game draws. `menu/buttons.c` draws the buttons with the game's
+own pictures, read from its folder on the player's computer; `menu/image.c` decodes them. Nothing of the game is in our
+downloads. When an update changes the page and it is no longer found, the buttons are gone and the key still works.
+
+Another mod in the same game gets a button in the same row with one call, from any thread, once the game draws:
+
+```c
+int HorizonRegisterMod(const char *name, void (*open)(void), int (*isOpen)(void)); // 1: Horizon draws the button
+```
+
+Both functions are called while Horizon holds a lock, so they may only set or read a flag, and not call Horizon.
+The buttons are hidden while `isOpen` returns something other than 0.
+
 ## Frame generation
 
 `hook/generator.c` loads `.horizon/framegen/horizon-framegen.so`, or `.dll` on Windows, when it is there

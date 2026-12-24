@@ -17,6 +17,7 @@
 #include "hook/overlay.h"
 #include "hook/pace.h"
 #include "hook/programs.h"
+#include "hook/settings_page.h"
 #include "hook/terrain.h"
 #include "hook/watch.h"
 #include "horizons/horizons.h"
@@ -134,7 +135,10 @@ EXPORT bool SDL_GL_SwapWindow(void *target)
     SDL(bool, "SDL_GL_SwapWindow", void *);
     if (!gl_ready()) return real(target);
     static int started;
-    if (!started++) log_start();
+    if (!started++) {
+        log_start();
+        menu_game_files(read_interface);
+    }
     static double told;
     int width = 0, height = 0;
     double now = seconds();
@@ -175,7 +179,11 @@ EXPORT bool SDL_GL_SwapWindow(void *target)
     if (width > 0 && height > 0 && setting[SET_OVERLAY]) {
         MenuPicture picture = menu_draw(width, height, &facts, now);
         menu = picture.pixels != NULL;
-        overlay_show(&picture, width, height);
+        settings_page_frame(width, height);
+        SettingsPage page = settings_page();
+        MenuPicture buttons = menu_buttons(&(MenuButtons){page.shown, page.x, page.y, page.scale});
+        overlay_show(OVERLAY_BUTTONS, &buttons, width, height);
+        overlay_show(OVERLAY_MENU, &picture, width, height);
     }
     watch_state_after();
     watch_final(width, height);
@@ -195,6 +203,15 @@ EXPORT bool SDL_GL_SwapWindow(void *target)
     watch_swapped(target, ok, now, handed, seconds(), scene, terrain_drawn(), menu);
     frame++;
     return ok;
+}
+
+// For other mods that share the game with this one, such as Mizue: a button for their menu on the game's settings page,
+// beside the one of this menu. See menu_register for what the two functions may do. Returns 1 when the button is drawn here.
+EXPORT int HorizonRegisterMod(const char *name, void (*open)(void), int (*is_open)(void))
+{
+    int fits = setting[SET_HOOK] && setting[SET_OVERLAY] && menu_register(name, open, is_open);
+    log_line("the mod %.31s asks for a button on the settings page: %s", name ? name : "?", fits ? "yes" : "no room");
+    return fits;
 }
 
 EXPORT bool SDL_GL_SetAttribute(int attribute, int value)

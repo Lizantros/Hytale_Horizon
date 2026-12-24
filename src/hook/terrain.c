@@ -10,6 +10,7 @@
 #include "hook/frame.h"
 #include "hook/generator.h"
 #include "hook/lights.h"
+#include "hook/settings_page.h"
 #include "hook/shaders.h"
 #include "hook/terrain.h"
 #include "hook/watch.h"
@@ -81,6 +82,7 @@ static void before_draw(GLsizei count, GLenum type, const void *indices, int ele
     Program *p = programs_current();
     if (!p) return;
     if (p->kind == SHADER_INTERFACE) {
+        settings_page_draw(count, type, indices);
         if (litFrame == frame) generator_before_interface();
         return;
     }
@@ -166,7 +168,7 @@ static void APIENTRY my_glDrawElementsInstanced(GLenum mode, GLsizei count, GLen
 }
 static void APIENTRY my_glDrawArrays(GLenum mode, GLint first, GLsizei count)
 {
-    before_draw(count, 0, NULL, 0);
+    before_draw(count, 0, (const void *)(size_t)first, 0);
     r_glDrawArrays(mode, first, count);
 }
 static void APIENTRY my_glDrawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLsizei instances)

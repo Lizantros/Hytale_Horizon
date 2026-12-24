@@ -14,6 +14,7 @@ EXPORTS
     SDL_SetWindowRelativeMouseMode
     SDL_SetWindowMouseGrab
     SDL_WarpMouseInWindow
+    HorizonRegisterMod
     SDL_abs = SDL3_horizon.SDL_abs
     SDL_acos = SDL3_horizon.SDL_acos
     SDL_acosf = SDL3_horizon.SDL_acosf

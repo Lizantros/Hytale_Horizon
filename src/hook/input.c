@@ -5,6 +5,7 @@
 #include <string.h>
 #include "core/log.h"
 #include "core/settings.h"
+#include "hook/input.h"
 #include "hook/sdl.h"
 #include "menu/menu.h"
 
@@ -12,6 +13,8 @@ enum { KEYS = 512 };
 static bool shownKeys[KEYS]; // what the game sees; it may keep the pointer
 static int gameRelative = -1, gameGrab = -1; // what the game last asked for
 static void *inputWindow;
+
+int input_free(void) { return __atomic_load_n(&gameRelative, __ATOMIC_RELAXED) != 1; }
 
 static void window_mouse(int relative, int grab)
 {
@@ -101,7 +104,7 @@ EXPORT bool SDL_SetWindowRelativeMouseMode(void *target, bool on)
 {
     SDL(bool, "SDL_SetWindowRelativeMouseMode", void *, bool);
     inputWindow = target;
-    gameRelative = on;
+    __atomic_store_n(&gameRelative, on, __ATOMIC_RELAXED);
     return menu_captures() ? true : real(target, on);
 }
 

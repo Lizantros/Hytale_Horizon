@@ -1,5 +1,6 @@
 // The menu and the frame counter. Events come in on one thread, pictures are drawn on another.
 #pragma once
+#include <stddef.h>
 
 typedef struct {
     float fps, low, ms; // of the game
@@ -32,4 +33,15 @@ typedef struct {
     int x, y, width, height, stride, changed;
     float alpha, shift;
 } MenuPicture;
+// The buttons of the mods on the game's settings page: one for this menu, and one for each mod that asks for it.
+typedef struct {
+    int shown;
+    float x, y, scale; // of the left end of their row, see hook/settings_page.h
+} MenuButtons;
+MenuPicture menu_buttons(const MenuButtons *place); // after menu_draw
+// `open` is called on the thread of the events when the button is pressed, and may only take note of it. While
+// `is_open` returns 1, the buttons are gone. 0: there is no room. The same name again takes the place of the first.
+int menu_register(const char *name, void (*open)(void), int (*is_open)(void));
+// A file of the game's interface below its folder Common, for the look of the buttons. The caller frees it.
+void menu_game_files(char *(*read)(const char *name, size_t *size));
 MenuPicture menu_draw(int width, int height, const MenuFacts *facts, double now);

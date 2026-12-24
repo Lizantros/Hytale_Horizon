@@ -42,7 +42,7 @@ MenuPicture menu_draw(int width, int height, const MenuFacts *facts, double now)
     if (changed) {
         menu.dirty = 0;
         drawn = now;
-        if (!paint_begin(show == 2 ? MENU_W : COUNTER_W, show == 2 ? MENU_H : COUNTER_H, scale)) showing = show = 0;
+        if (!paint_begin(PICTURE_MENU, show == 2 ? MENU_W : COUNTER_W, show == 2 ? MENU_H : COUNTER_H, scale)) showing = show = 0;
         else {
             (show == 2 ? draw_menu : draw_counter)(facts);
             surface = paint_end();

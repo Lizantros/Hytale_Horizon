@@ -12,6 +12,8 @@ if [[ -n ${CANVAS:-} || $(uname) == Darwin ]]; then
 else
     read -ra painter <<< "$(pkg-config --cflags --libs cairo)"
 fi
-"${CC:-cc}" -std=gnu11 -g -fsanitize=address,undefined "-I$root/src" "$root/tests/menu.c" "$root"/src/menu/{menu,rows,panel,counter,paint}.c "$root"/src/core/*.c "${painter[@]}" \
+"${CC:-cc}" -std=gnu11 -g -fsanitize=address,undefined "-I$root/src" "$root/tests/menu.c" "$root"/src/menu/{menu,rows,panel,counter,paint,buttons,image}.c "$root"/src/core/*.c "${painter[@]}" \
     -o "$stage/menu" -lpthread -lm
-ASAN_OPTIONS=detect_leaks=0 "$stage/menu" "$stage/mod" "$@"
+python3 "$root/tests/button.py" "$stage/game"
+mkdir -p "$stage/pictures"
+ASAN_OPTIONS=detect_leaks=0 "$stage/menu" "$stage/mod" "${1:-$stage/pictures}" "$stage/game"

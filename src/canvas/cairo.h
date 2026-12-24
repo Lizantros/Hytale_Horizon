@@ -15,6 +15,7 @@ int cairo_image_surface_get_width(cairo_surface_t *surface);
 int cairo_image_surface_get_height(cairo_surface_t *surface);
 int cairo_image_surface_get_stride(cairo_surface_t *surface);
 void cairo_surface_flush(cairo_surface_t *surface);
+static inline void cairo_surface_mark_dirty(cairo_surface_t *surface) { (void)surface; } // it keeps no copy
 void cairo_surface_destroy(cairo_surface_t *surface);
 cairo_t *cairo_create(cairo_surface_t *surface);
 void cairo_destroy(cairo_t *c);

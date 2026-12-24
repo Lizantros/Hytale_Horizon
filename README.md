@@ -102,6 +102,8 @@ On Windows, the shader mod Mizue can be there as well: install, update and remov
 | **F9** | See the game without Horizon's terrain, and back; it goes on remembering |
 | **Ctrl + F9** | Compare the game, the remembered terrain alone, and a map of it |
 
+The game's own settings page has a **Horizon** button too, at the lower edge. It opens the same menu.
+
 The menu is in English, and can be switched to French.
 
 ## Good to know
