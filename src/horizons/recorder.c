@@ -26,6 +26,7 @@ typedef struct {
 typedef struct {
     int x, y, z, kind, count, frame, used, blank, taken; // used: last drawn, 0 = free; blank: tries without textures
     int watched;                                         // pictures in a row with all of the chunk in view, see gone()
+    float at;                                            // when it was recorded, by recorder.now
 } Seen;
 
 // The transparent meshes of a chunk: water, lava and crystals may each have their own. They are known by
@@ -35,14 +36,18 @@ typedef struct {
     int count, parts;         // in this picture and the one before
     int blank, taken;         // as in Seen
     unsigned sum, whole, recorded; // of the sizes: so far in this picture, of the one before, when recorded
+    float at;                      // as in Seen
 } Liquids;
 
 static struct {
     Stage stage[STAGES + 1]; // the last one for a single mesh too large for the others
     int filling, age;        // the stage of this frame, -1 none; how many so far
     int before;              // the frame before this one
+    double start;
+    float now;               // seconds since then, at the start of this frame
     Seen seen[1 << 15];
     Liquids liquids[1 << 13];
+    int crowded;                 // the last frame without room for something new
     int recorded;                // since the start, without those looked at again
     int large, refused, largest; // so far in this world
 } recorder = {.filling = -1};
@@ -252,6 +257,9 @@ static int record(int x, int y, int z, int kind, int count, int last, int part)
 void recorder_idle(int frame)
 {
     double from = seconds();
+    if (!recorder.start)
+        recorder.start = from;
+    recorder.now = (float)(from - recorder.start);
     close_stage();
     recorder.before = hz.frame;
     hz.frame = frame;
@@ -320,13 +328,35 @@ void recorder_reset(void)
 }
 
 // Edits nearly always change the number of indices, but light does not, and it often comes after the mesh.
-// So a new one is looked at again soon, and any of them now and then. Without a change that costs little.
-static int rest(int taken, const int chunk[3])
+// So a new one is looked at again soon, as well as those around an edit, and any of them now and then. By time and
+// not by frame: a fast game would have all of its meshes copied every few seconds.
+static float rest(int taken, const int chunk[3])
 {
-    static const int again[] = {120, 600, 1800};
-    enum { AGAIN = sizeof again / sizeof *again };
-    int frames = again[taken < AGAIN ? taken : AGAIN - 1];
-    return frames + native_bit(chunk[0], chunk[1], chunk[2]) % (frames / 3); // not all at once
+    static const float again[] = {1, 5, 30, 120}; // seconds
+    enum { AGAIN = sizeof again / sizeof *again, SPREAD = 64 };
+    float wait = again[taken < AGAIN ? taken : AGAIN - 1];
+    unsigned part = place_of(chunk[0], chunk[1], chunk[2], 0) % SPREAD; // not all at once
+    if (hz.frame - recorder.crowded <= 1) // what is new goes first
+        return INFINITY;
+    return hz.eager ? 0.2f : wait + wait * (float)part / (3 * SPREAD);
+}
+
+// The light of what was built or taken away also reaches the chunks around it, whose own meshes stay the same.
+static void edited(const int chunk[3])
+{
+    enum { COUNT = sizeof recorder.seen / sizeof *recorder.seen };
+    for (int k = 0; k < 27 * HV_MESH_FLUIDS; k++) {
+        int x = chunk[0] + k % 3 - 1, y = chunk[1] + k / 3 % 3 - 1, z = chunk[2] + k / 9 % 3 - 1, kind = k / 27;
+        unsigned h = place_of(x, y, z, kind);
+        for (unsigned i = 0; i < TRIES; i++) {
+            Seen *s = &recorder.seen[(h + i) % COUNT];
+            if (!s->used || s->x != x || s->y != y || s->z != z || s->kind != kind)
+                continue;
+            s->taken = 0;
+            s->at = recorder.now;
+            break;
+        }
+    }
 }
 
 // One of the transparent meshes of a chunk.
@@ -345,9 +375,10 @@ static void liquid(const int at[3], int frame, int count)
     int part = l->count++;
     l->sum += mix((unsigned)count);
     if (!l->whole || (l->blank && frame < l->frame) ||
-        (l->whole == l->recorded && frame - l->frame < rest(l->taken, at)))
+        (l->whole == l->recorded && recorder.now - l->at < rest(l->taken, at)))
         return;
     if (!record(at[0], at[1], at[2], HV_MESH_FLUIDS, count, l->blank >= TRIES_BLANK, part)) {
+        recorder.crowded = l->whole != l->recorded ? frame : recorder.crowded;
         l->whole = 0; // no room: all of them again in the next picture
         return;
     }
@@ -356,6 +387,7 @@ static void liquid(const int at[3], int frame, int count)
         l->taken = l->whole == l->recorded ? l->taken + 1 : 0;
         l->recorded = l->whole;
         l->frame = frame;
+        l->at = recorder.now;
     }
 }
 
@@ -441,13 +473,17 @@ void hz_mesh(int frame, int kind, const float *scene, const float *model, unsign
     Seen *s = seen(chunk[0], chunk[1], chunk[2], kind);
     if (s && kind == HV_MESH_BLOCKS && s->frame && s->count > 0)
         gone(s, scene, &model[12], frame);
-    if (!s || (s->count == count && frame - s->frame < rest(s->taken, chunk)) || (s->count < 0 && frame < s->frame))
+    if (!s || (s->count == count && recorder.now - s->at < rest(s->taken, chunk)) || (s->count < 0 && frame < s->frame))
         return;
     if (record(chunk[0], chunk[1], chunk[2], kind, count, s->blank >= TRIES_BLANK, 0)) {
+        if (s->count > 0 && s->count != count)
+            edited(chunk);
         s->taken = s->count == count ? s->taken + 1 : 0;
         recorder.recorded += !s->taken;
         s->count = count;
         s->frame = frame;
-    }
+        s->at = recorder.now;
+    } else if (s->count != count)
+        recorder.crowded = frame;
     hz.spent += seconds() - from;
 }

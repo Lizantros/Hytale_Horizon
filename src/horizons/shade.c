@@ -12,10 +12,10 @@
 enum { CELLS = 1024 };
 static const int LEVEL[HZ_MAPS] = {[HZ_NEAR] = 1, [HZ_FAR] = 3};
 enum { BAND = 32 };  // rows made and sent with one picture
-enum { REST = 60 };  // pictures between two maps: the sun moves slowly
 enum { DENSE = 96 }; // coverage from which leaves cast a shadow
 enum { UNSEEN = 255 };
 static const double GATHERING = 0.0001; // seconds for each picture
+static const double REST = 2;           // seconds between two maps: the sun moves slowly
 static const float NOTHING = -1e6f;     // height where no terrain is known
 
 // Rows lie across the way to the sun, more or less: of x, or of z when `turned`.
@@ -36,7 +36,7 @@ static struct {
     float band[BAND * CELLS];
     GLuint buffer, texture; // two places for each map: the one shown, and the next one
     HzShade shown;
-    int rested;
+    double rested; // when the last one was done
     int refused; // not on this computer
 } shade;
 
@@ -179,7 +179,7 @@ static void sweep(void)
     shade.shown.map[shade.which].turned = g->turned, shade.shown.map[shade.which].place = next;
     shade.which = !shade.which;
     shade.phase = IDLE;
-    shade.rested = 0;
+    shade.rested = seconds();
 }
 
 void shade_update(const float *scene, int on)
@@ -189,14 +189,14 @@ void shade_update(const float *scene, int on)
     shade.shown.strength = 0;
     if (!on || height < 0.03f || !prepare()) { // off, or night
         shade.phase = IDLE;
-        shade.rested = REST;
+        shade.rested = 0;
         return;
     }
     if (shade.phase == GATHER)
         gather();
     else if (shade.phase == SWEEP)
         sweep();
-    else if (shade.shown.map[shade.which].place < 0 || ++shade.rested > REST)
+    else if (shade.shown.map[shade.which].place < 0 || hz.eager || seconds() - shade.rested > REST)
         start(eye, (float[3]){sun[0] / length, height, sun[2] / length});
     if (shade.shown.texture)
         shade.shown.strength = fminf((height - 0.03f) / 0.09f, 1); // they come with the light of the morning

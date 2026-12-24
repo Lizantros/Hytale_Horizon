@@ -25,6 +25,7 @@ extern struct HzShared {
     int width, height;
     double spent;  // in this frame, by the game's thread, in seconds
     HzHealth health;
+    int eager;     // for tests: nothing waits for long
     void (*log)(const char *, ...);
     char *(*read)(const char *, size_t *);
 } hz;
