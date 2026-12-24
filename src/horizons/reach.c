@@ -89,14 +89,21 @@ static void upload(int first, int rows)
     gl.NamedBufferSubData(reach.buffer, first * size, rows * size, reach.corners + first * WINDOW);
 }
 
+int reach_step(double *eased, double now)
+{
+    const double pause = 0.25, passed = now - *eased;
+    int step = (int)(fmin(passed, pause) / OPENING * 255);
+    // What is left of the time counts for the next one, or the fog would open slower with many frames.
+    *eased = passed > pause ? now : *eased + step * OPENING / 255;
+    return step;
+}
+
 // By time and not by frame, so that new land does not pop out of the fog.
 static void ease(void)
 {
-    double now = seconds(), passed = fmin(now - reach.eased, 0.25);
-    int step = (int)(passed / OPENING * 255);
-    if (reach.settled || !step)
+    int step = reach.settled ? 0 : reach_step(&reach.eased, seconds());
+    if (!step)
         return;
-    reach.eased = now;
     static uint8_t moved[WINDOW]; // the rows to send
     memset(moved, 0, sizeof moved);
     reach.settled = 1;

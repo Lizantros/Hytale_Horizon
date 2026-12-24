@@ -484,6 +484,13 @@ int main(int argc, char **argv)
     for (double from = seconds(); seconds() - from < 2.5;)
         render();
     assert(reach_known() == TILES * TILES);
+    for (int rate = 30; rate <= 240; rate += 30) { // as fast with many frames as with few
+        double eased = 0, now = 0;
+        for (int open = 0; open < 255; open += reach_step(&eased, now)) now += 1.0 / rate;
+        assert(now > 1.45 && now < 1.55);
+    }
+    double eased = 0;
+    assert(reach_step(&eased, 9) == 42 && eased == 9 && reach_step(&eased, 9) == 0); // after a pause no jump, not even later
     for (int way = 0; way < 64; way++) {
         const float *fog = fog_along((float)way / 64 * 6.28318531f, 16, 16);
         for (int x = 0; x < W; x++) {
