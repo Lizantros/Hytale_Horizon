@@ -70,6 +70,15 @@ class Install(unittest.TestCase):
         self.assertEqual(self.library.read_bytes(), b'AURORA_SDL_PROXY_V1')
         self.assertFalse(self.original.exists())
 
+    def test_a_mod_that_is_not_known_is_left_alone(self):
+        self.run_it()
+        other = SDL.read_bytes() + b'\0libSDL3.some-original.so\0'
+        self.library.write_bytes(other)  # and it may pass on to Horizon
+        for more in ((), ('--uninstall',)):
+            self.assertIn('another mod', self.run_it(*more, ok=False))
+            self.assertEqual(self.library.read_bytes(), other)
+            self.assertEqual(self.original.read_bytes(), SDL.read_bytes())
+
 
 if __name__ == '__main__':
     unittest.main()

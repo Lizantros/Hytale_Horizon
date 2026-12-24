@@ -91,6 +91,7 @@ card whose driver has `VK_NV_low_latency2`. The menu only shows what your card c
 
 Close the game and install again, the same way. Your settings and terrain are kept, also when you
 uninstall. Horizon and Aurora Shaders use the same place, so only one can be installed at a time.
+On Windows, the shader mod Mizue can be there as well: install, update and remove both in any order.
 
 ## Keys
 

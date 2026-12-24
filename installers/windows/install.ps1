@@ -3,6 +3,10 @@
 # The game's SDL3.dll is kept as SDL3_horizon.dll and the mod takes its place. Everything else of the
 # mod lives in Client\.horizon, with the settings and the terrain you have seen.
 #
+# The shader mod Mizue may be there as well, installed before or after. It always is SDL3.dll itself and
+# keeps what was there as Mizzue_base.dll, so that is where Horizon goes then. Mizzue.receipt has the hashes
+# of both, which its own installer compares.
+#
 # -FrameGeneration adds NVIDIA frame generation and Reflex, -NoFrameGeneration takes them away. Without
 # either the earlier choice is kept, and those with a GeForce RTX card are asked.
 param([string]$Client, [switch]$Uninstall, [switch]$FrameGeneration, [switch]$NoFrameGeneration)
@@ -16,8 +20,8 @@ function Test-Marker([string]$path, [string]$text) {
     [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($path)).Contains($text)
 }
 
-# The names a DLL offers to the game.
-function Get-Exports([string]$path) {
+# The names a DLL offers to the game, or with -Forwarded how many of them it only passes on to another one.
+function Get-Exports([string]$path, [switch]$Forwarded) {
     $b = [IO.File]::ReadAllBytes($path)
     $pe = [BitConverter]::ToInt32($b, 0x3c)
     if ([BitConverter]::ToUInt16($b, $pe + 4) -ne 0x8664) { throw "$path is not for 64-bit Windows on x86" }
@@ -34,7 +38,18 @@ function Get-Exports([string]$path) {
         }
         throw "$path cannot be read"
     }
-    $exports = & $where ([BitConverter]::ToUInt32($b, $pe + 24 + 112))
+    $first = [BitConverter]::ToUInt32($b, $pe + 24 + 112)
+    $exports = & $where $first
+    if ($Forwarded) { # these point to a name among the exports, and not to a function
+        $last = $first + [BitConverter]::ToUInt32($b, $pe + 24 + 116)
+        $functions = & $where ([BitConverter]::ToUInt32($b, $exports + 28))
+        $passed = 0
+        for ($i = 0; $i -lt [BitConverter]::ToInt32($b, $exports + 20); $i++) {
+            $at = [BitConverter]::ToUInt32($b, $functions + 4 * $i)
+            if ($at -ge $first -and $at -lt $last) { $passed++ }
+        }
+        return $passed
+    }
     $count = [BitConverter]::ToInt32($b, $exports + 24)
     $names = & $where ([BitConverter]::ToUInt32($b, $exports + 32))
     for ($i = 0; $i -lt $count; $i++) {
@@ -43,12 +58,28 @@ function Get-Exports([string]$path) {
     }
 }
 
+# SDL as it comes with the game does everything itself. Mods in its place pass most of it on.
+function Test-Game([string]$path) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+    try { return (Get-Exports $path -Forwarded) -eq 0 } catch { return $false }
+}
+
+# As the installer of Mizue writes it.
+function Get-Receipt([string]$path) { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($path))) }
+
 # The new file is written completely before it takes the place of the old one.
 function Copy-Over([string]$source, [string]$target) {
     $fresh = "$target.horizon-new"
     [IO.File]::Copy($source, $fresh, $true)
     if (Test-Path -LiteralPath $target) { [IO.File]::Replace($fresh, $target, [NullString]::Value) }
     else { [IO.File]::Move($fresh, $target) }
+}
+
+# Else Mizue would not let itself be removed. Written at once, like the libraries.
+function Set-Receipt {
+    $fresh = "$receipt.horizon-new"
+    [IO.File]::WriteAllLines($fresh, [string[]]@($lines[0], (Get-Receipt $library)))
+    [IO.File]::Replace($fresh, $receipt, [NullString]::Value)
 }
 
 function Test-Client([string]$folder) {
@@ -108,15 +139,33 @@ try {
     $original = Join-Path $Client 'SDL3_horizon.dll'
     $folder = Join-Path $Client '.horizon'
     $repair = "The game's own SDL3.dll is missing. Repair Hytale in its launcher, then try again."
+
+    # What Mizue wrote about itself also tells its first version, which has no marker.
+    $receipt = Join-Path $Client 'Mizzue.receipt'
+    $lines = @(if (Test-Path -LiteralPath $receipt) { Get-Content -LiteralPath $receipt })
+    $mizue = $lines.Count -eq 2 -and $lines[0] -eq (Get-Receipt $library)
+    if ($mizue) { $library = Join-Path $Client 'Mizzue_base.dll' }
+    elseif (Test-Marker $library 'MIZZUE_SDL_PROXY_V1') {
+        Stop-Here "Mizue is installed, but its files are not as its installer left them. Remove Mizue, or repair Hytale in its launcher, then try again. Nothing was changed."
+    } elseif (Test-Marker $library 'AURORA_SDL_PROXY_V1') {
+        Stop-Here 'Aurora Shaders is installed. Both need the same place: uninstall it first. Nothing was changed.'
+    }
     $installed = Test-Marker $library $marker
+    # Else the game's own file would be lost, here or below what another mod passes on to.
+    if ($installed) { if (-not (Test-Game $original)) { Stop-Here $repair } }
+    elseif (-not (Test-Path -LiteralPath $library)) { Stop-Here $repair }
+    elseif (-not (Test-Game $library)) {
+        Stop-Here "$(Split-Path $library -Leaf) is not the game's own file but that of another mod. Remove that mod first. Nothing was changed."
+    }
 
     if ($Uninstall) {
         if ($installed) {
-            if (-not (Test-Path -LiteralPath $original) -or (Test-Marker $original $marker)) { Stop-Here $repair }
             Copy-Over $original $library
+            if ($mizue) { Set-Receipt }
         }
         if (Test-Path -LiteralPath $original) { Remove-Item -LiteralPath $original -Force }
         Write-Host "Hytale Horizon is removed. Your settings and terrain are kept in $folder"
+        if ($mizue) { Write-Host 'Mizue is still installed.' }
         exit 0
     }
 
@@ -125,11 +174,7 @@ try {
     if (-not (Test-Path -LiteralPath $built) -or -not (Test-Path -LiteralPath $files)) {
         Stop-Here 'Some files of Hytale Horizon are missing. Extract the whole zip file again. Nothing was changed.'
     }
-    if (Test-Marker $library 'AURORA_SDL_PROXY_V1') {
-        Stop-Here 'Aurora Shaders is installed. Both need the same place: uninstall it first. Nothing was changed.'
-    }
     $source = if ($installed) { $original } else { $library }
-    if (-not (Test-Path -LiteralPath $source) -or (Test-Marker $source $marker)) { Stop-Here $repair }
     $known = New-Object 'Collections.Generic.HashSet[string]'
     foreach ($name in Get-Exports $built) { [void]$known.Add($name) }
     $missing = @(Get-Exports $source | Where-Object { -not $known.Contains($_) })
@@ -161,7 +206,9 @@ try {
     Copy-Item -LiteralPath $files -Destination $old -Recurse
     if (-not $installed) { Copy-Over $library $original }
     Copy-Over $built $library
+    if ($mizue) { Set-Receipt }
     Write-Host 'Hytale Horizon is installed.' -ForegroundColor Green
+    if ($mizue) { Write-Host 'It works together with Mizue, which stays installed.' }
     if ($wanted) { Write-Host 'Frame generation and Reflex are added: turn them on in the menu. They are untested on Windows.' }
     Write-Host 'Start Hytale as usual. The Home key opens the menu. After an update of the game, install again.'
 } catch {

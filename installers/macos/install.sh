@@ -39,7 +39,12 @@ if pgrep -x HytaleClient > /dev/null; then stop 'Close Hytale first, then try ag
 if has "$library" AURORA_SDL_PROXY_V1; then
     stop 'Aurora Shaders is installed. Both need the same place: uninstall it first. Nothing was changed.'
 fi
-if is_mod "$library" && { [[ ! -f $original ]] || is_mod "$original"; }; then
+# Mods in the place of SDL name the file they keep the game's own in, which must not get lost.
+is_games() { [[ -f $1 ]] && ! grep -aqE 'libSDL3\.[A-Za-z0-9_-]+-original\.' "$1"; }
+if ! is_mod "$library" && ! is_games "$library"; then
+    stop "libSDL3.dylib is not the game's own file but that of another mod: remove that mod first. Nothing was changed."
+fi
+if is_mod "$library" && ! is_games "$original"; then
     stop "The game's own libSDL3.dylib is missing. Repair Hytale in its launcher, then try again."
 fi
 if ! touch "$app/Contents/MacOS/.horizon-try" 2> /dev/null; then

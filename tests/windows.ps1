@@ -150,6 +150,8 @@ try {
     Remove-Item .horizon\settings.txt
 } finally { Pop-Location }
 
+. "$PSScriptRoot\mizue.ps1"
+
 # An update of the game puts a new SDL3.dll there.
 [IO.File]::WriteAllBytes($library, [IO.File]::ReadAllBytes($Sdl) + [byte[]](1, 2, 3))
 $newer = Hash $library

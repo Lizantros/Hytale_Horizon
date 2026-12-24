@@ -54,6 +54,11 @@ def is_mod(path):
     return path.is_file() and MARKER in path.read_bytes()
 
 
+def is_games(path):
+    """Mods in the place of SDL name the file they keep the game's own in."""
+    return path.is_file() and not re.search(rb'libSDL3\.[\w-]+-original\.', path.read_bytes())
+
+
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -111,7 +116,9 @@ def install(client, terrain, wanted):
     if not BUILT.is_file() or (part and not (PART / GENERATOR).is_file()):
         subprocess.run([ROOT / 'build.sh', *(['--frame-generation'] if part else [])], check=True)
     source = original if is_mod(library) else library
-    if not source.is_file() or is_mod(source):
+    if source is library and not is_games(source):
+        raise SystemExit("libSDL3.so is not the game's own file but that of another mod: remove that mod first, nothing was changed.")
+    if not is_games(source):
         raise SystemExit("The game's own libSDL3.so is missing: repair Hytale in its launcher first")
     loads(client, source, part)
     folder.mkdir(exist_ok=True)
@@ -140,11 +147,13 @@ def install(client, terrain, wanted):
 def uninstall(client):
     library, original = client / LIBRARY, client / ORIGINAL
     if is_mod(library):
-        if not original.is_file() or is_mod(original):
+        if not is_games(original):
             raise SystemExit("The game's own libSDL3.so is missing: repair Hytale in its launcher")
         replace(original, library)
         if digest(original) != digest(library):
             raise SystemExit('The copy went wrong; the original is still in ' + str(original))
+    elif not is_games(library):  # it may pass on to Horizon
+        raise SystemExit("libSDL3.so is not the game's own file but that of another mod: remove that mod first, nothing was changed.")
     original.unlink(missing_ok=True)
     print(f'Hytale Horizon is removed. Settings and terrain are kept in {client / FOLDER}')
 
