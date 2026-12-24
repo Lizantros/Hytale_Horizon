@@ -19,6 +19,7 @@ compile api api
 compile src main -Xlint:all,-classfile -Werror -cp "$stage/api"
 if [[ ${1:-} == test ]]; then
     compile test test -cp "$stage/api:$stage/main"
+    java -ea -cp "$stage/test:$stage/main:$stage/api" horizon.ahead.AddonTest "$stage/addon" # test/com stands in for the game
     java -ea -cp "$stage/api:$stage/main:$stage/test" horizon.ahead.LandTest "${2:-$stage/land}"
 fi
 cp "$here/manifest.json" "$stage/main/"

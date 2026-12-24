@@ -27,7 +27,7 @@ import java.util.logging.Level;
  */
 public final class LandAhead extends JavaPlugin {
     private static final int FAILURES = 5; // in a row, after which it gives up
-    private volatile boolean stops, shared;
+    private volatile boolean stops, shared, told;
     private Thread worker;
     private final Looks looks = new Looks();
 
@@ -42,11 +42,12 @@ public final class LandAhead extends JavaPlugin {
             return;
         }
         getEventRegistry().<SingleplayerRequestAccessEvent>registerGlobal(SingleplayerRequestAccessEvent.class,
-            e -> shared |= e.getAccess() != Access.Private);
+            e -> shared |= isOpen(e.getAccess()));
         worker = new Thread(this::run, "Horizon land ahead");
         worker.setDaemon(true);
         worker.setPriority(Thread.MIN_PRIORITY);
         worker.start();
+        getLogger().at(Level.INFO).log("Land ahead waits for what Horizon asks");
     }
 
     @Override
@@ -60,14 +61,24 @@ public final class LandAhead extends JavaPlugin {
     /** Whether nobody else can see this world. Once that was not so, it stays so until the world is opened again. */
     private boolean isAlone() {
         SingleplayerModule solo = SingleplayerModule.get();
-        shared |= solo == null || solo.getAccess() != Access.Private || solo.getRequestedAccess() != Access.Private;
+        shared |= solo == null || isOpen(solo.getAccess()) || isOpen(solo.getRequestedAccess());
+        if (shared && !told) {
+            told = true;
+            getLogger().at(Level.INFO).log("Land ahead stops: the world is open to other players");
+        }
         return !shared;
+    }
+
+    /** The game leaves it null until the player changes who may join: nobody can until then. */
+    private static boolean isOpen(Access access) {
+        return access != null && access != Access.Private;
     }
 
     private void run() {
         Map<String, Land> lands = new HashMap<>();
         int failures = 0;
         while (!stops && failures < FAILURES) {
+            long pause = 0;
             try {
                 boolean worked = false;
                 if (SingleplayerModule.get() != null && isAlone()) {
@@ -75,19 +86,36 @@ public final class LandAhead extends JavaPlugin {
                     worked = land != null && land.work();
                 }
                 failures = 0;
-                if (!worked) {
-                    Thread.sleep(1000);
-                }
+                pause = worked ? 0 : 1000;
             } catch (InterruptedException e) {
                 return;
             } catch (Throwable e) { // a later version of the game may lack what this needs: the world must go on
                 failures++;
-                getLogger().at(Level.WARNING).log("Land ahead: %s", e + (e.getCause() == null ? "" : ", " + e.getCause()));
+                pause = 2000L * failures; // or the world is not ready yet
+                getLogger().at(Level.WARNING).log("Land ahead: %s", describe(e));
+            }
+            try {
+                Thread.sleep(pause);
+            } catch (InterruptedException e) {
+                return;
             }
         }
         if (!stops) {
             getLogger().at(Level.WARNING).log("Land ahead has given up until the world is opened again");
         }
+    }
+
+    /** What went wrong, and the nearest places, for the log. */
+    private static String describe(Throwable e) {
+        StringBuilder text = new StringBuilder();
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            text.append(text.isEmpty() ? "" : ", because of ").append(t);
+            StackTraceElement[] at = t.getStackTrace();
+            for (int i = 0; i < Math.min(at.length, 4); i++) {
+                text.append(" < ").append(at[i]);
+            }
+        }
+        return text.toString();
     }
 
     /** The world that Horizon asked for last: the one the player is in. */
