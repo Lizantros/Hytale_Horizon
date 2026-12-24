@@ -252,6 +252,7 @@ void horizonShade(vec2 uv, out vec4 result, out vec3 ray)
     if ((info & 65536u) == 0u) light *= horizonClouds(ray, sky);
 #endif
     result.rgb = shines ? albedo : albedo * light; // lava needs no light
+    if ((info & 65536u) != 0u) result.rgb *= 0.75; // as the game does where its water is deep
     if (uHookHorizonLooks.x >= 0.0 && (info & 65536u) != 0u && ray.y < 0.0) result.rgb = horizonReflect(result.rgb, ray, sky, sun);
 #ifdef HORIZON_PACK
     result.rgb = horizonPacked(result.rgb);
