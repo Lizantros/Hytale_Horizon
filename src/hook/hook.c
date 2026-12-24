@@ -120,6 +120,9 @@ static void log_health(int detail)
     if (h.pictures)
         log_line("terrain on the card: %d of %d MB, no room in %d frames; saved %d files, %d MB, %.0f ms at most for one", h.used, h.room,
                  h.crowded, h.files, h.written, h.fileMost * 1000);
+    if (h.pictures && h.passed > 0)
+        log_line("terrain: the worker took %.1f%% of a core; %d meshes came again or anew, %d of them as before; nodes chosen for %d of %d frames",
+                 h.worked * 100 / h.passed, h.meshes, h.alike, h.chosen, h.pictures);
     if (h.spentMost > 0.1) log_line(PROBLEM "distant terrain held up the game for %.0f ms", h.spentMost * 1000);
     if (h.pictures > 60 && h.kept == h.pictures) log_line(PROBLEM "the worker has kept the terrain to itself for %d frames", h.keptMost);
 }

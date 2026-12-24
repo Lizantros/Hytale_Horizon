@@ -72,6 +72,8 @@ void pool_health(HzHealth *health)
     pool.refused = 0;
 }
 
+int pool_busy(void) { return pool.uploaded || pool.full; }
+
 void pool_begin(void) { pool.uploaded = pool.full = 0; }
 
 void pool_reclaim(void)
@@ -86,7 +88,8 @@ void pool_reclaim(void)
 static void evict(int olderThan)
 {
     enum { PARTS = 64 };
-    for (int i = hz.rendered % PARTS; i < HW_BUCKETS; i += PARTS)
+    static unsigned part;
+    for (int i = (int)(part++ % PARTS); i < HW_BUCKETS; i += PARTS)
         for (HwNode *n = hw_bucket(i); n; n = n->hashNext)
             if (n->gpuSize && hz.rendered - n->gpuUsed > olderThan) {
                 give_back((HwRange){n->gpuAt, n->gpuSize});

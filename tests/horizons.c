@@ -317,6 +317,7 @@ int main(int argc, char **argv)
     attribute = (void *)proc("glVertexAttribIPointer");
     hz_setup(proc, load, report, argv[1]);
     assert(hz.available == 1);
+    hz.eager = 1;
     HpPlace here = {.known = 1, .ready = 1, .visit = 1, .name = "solo-one"};
     hz_place(&here);
     hz_select(2);
@@ -390,6 +391,26 @@ int main(int argc, char **argv)
     int shown = count_pixels();
     printf("%d pixels alone, %d with every chunk drawn by the game\n", all, shown);
     assert(shown == 0);
+    // Many pictures a second share a choice of nodes, but what the game stops drawing is there at once.
+    hz.eager = 0;
+    render();
+    int chosen = hz.health.chosen, quick = 0;
+    assert(count_pixels() == all);
+    for (double from = seconds(); seconds() - from < 0.5; quick++)
+        render();
+    chosen = hz.health.chosen - chosen;
+    printf("nodes chosen %d times for %d pictures\n", chosen, quick);
+    assert(chosen >= 2 && chosen <= 18 && count_pixels() == all);
+    for (int i = 0; i < 4; i++) {
+        for (int z = -TILES / 2; z < TILES / 2; z++)
+            for (int x = -TILES / 2; x < TILES / 2; x++)
+                chunk(0, x, 1, z, 0);
+        render();
+        assert(count_pixels() == 0);
+        render();
+        assert(count_pixels() == all);
+    }
+    hz.eager = 1;
     // Seen from high up the game draws a small disc. Every pixel outside of it is still covered.
     int inside = 0;
     for (int z = -TILES / 2; z < TILES / 2; z++)

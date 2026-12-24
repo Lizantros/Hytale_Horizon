@@ -44,12 +44,16 @@ HzFog hz_fog(void);
 // What went on since the last call, for the log.
 typedef struct {
     int pictures, kept, keptMost; // kept: with the nodes chosen for an earlier one, and how often in a row
+    int chosen;                   // for how many of them the nodes were chosen anew
     double spent, spentMost;      // seconds of the game's thread, in all and in the worst frame
     double card, cardMost; // milliseconds of the graphics card, in all and for the worst picture
     int timed;             // pictures of which that is known
     int known; // chunks of land around the player
     int used, room, crowded; // MB of terrain on the graphics card, and pictures for which there was no room
     int files, written;      // saved, in MB
+    double worked;           // seconds of the processor for the worker, in `passed`
+    double passed;
+    int meshes, alike;       // that the worker got, and how many of them were as before
     double fileMost;         // seconds for the slowest one; the game does not wait for it
 } HzHealth;
 HzHealth hz_health(void);

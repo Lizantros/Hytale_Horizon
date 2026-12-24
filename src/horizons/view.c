@@ -168,11 +168,45 @@ static void visit_all(void)
         visit(top[i].node, (Part){0, 1});
 }
 
+static struct {
+    float eye[3], lens[12];
+    int height, nativeRadius, farRadius, all;
+    unsigned visit;
+    HzLooks looks;
+    double at;
+} last; // choice
+
+// The nodes that the last picture was drawn with are right for this one too, unless something has moved or changed.
+// Else a fast game would choose the same ones again hundreds of times a second.
+static int still_right(const float *scene, int height, int nativeRadius, int farRadius, const HzLooks *looks, int all, double now)
+{
+    static const double LONGEST = 1.0 / 30;       // seconds
+    static const float WALKED = 1, TURNED = 0.04f; // blocks; of the camera's axes and lens, less than TURN allows for
+    int same = !hz.eager && !all && !last.all && now - last.at < LONGEST && last.visit == hz_visit() && last.height == height &&
+               last.nativeRadius == nativeRadius && last.farRadius == farRadius && !memcmp(&last.looks, looks, sizeof last.looks) &&
+               !pool_busy() && !native_lost();
+    for (int i = 0; i < 3; i++)
+        same &= fabsf(scene[132 + i] - last.eye[i]) < WALKED;
+    for (int i = 0; i < 12; i++) // the rest is the place of the camera
+        same &= fabsf(scene[64 + i] - last.lens[i]) < TURNED;
+    if (same)
+        return 1;
+    memcpy(last.eye, scene + 132, sizeof last.eye);
+    memcpy(last.lens, scene + 64, sizeof last.lens);
+    last.height = height, last.nativeRadius = nativeRadius, last.farRadius = farRadius, last.all = all;
+    last.looks = *looks, last.at = now, last.visit = hz_visit();
+    return 0;
+}
+
 void view_choose(const float *scene, int height, int nativeRadius, int farRadius, const HzLooks *looks, int all)
 {
+    double now = seconds();
     native_upload();
+    if (still_right(scene, height, nativeRadius, farRadius, looks, all, now))
+        return;
     if (!hw_try_lock()) {
         view.kept++;
+        last.at = 0;
         return;
     }
     view.kept = 0;
@@ -183,11 +217,11 @@ void view_choose(const float *scene, int height, int nativeRadius, int farRadius
     view.farRadius = farRadius;
     // A block covers about three pixels where blocks give way to groups of eight.
     view.base = (int)(fmaxf(128, fminf(320, (float)height * 0.22f)) * (float)looks->detail / 100);
-    static double last;
-    double now = seconds();
-    view.turn = looks->smooth ? (float)fmin(now - last, 0.1) / MELT : 1; // a slow picture does not skip it
-    last = now;
+    static double turned;
+    view.turn = looks->smooth ? (float)fmin(now - turned, 0.1) / MELT : 1; // a slow picture does not skip it
+    turned = now;
     view.choice++;
+    hz.health.chosen++;
     view.all = all;
     view.nodes = view.commands = bare = 0;
     view.x = (int)floorf(view.eye[0] / 32) * 32 - WINDOW * 16;
@@ -197,6 +231,7 @@ void view_choose(const float *scene, int height, int nativeRadius, int farRadius
     pool_evict();
     reach_update();
     hw_unlock();
+    native_note();
     native_bare(bare >= 3 ? (float)bareNear : 0); // fewer may only be on their way to the graphics card
     if (bare && hz.rendered % 3000 == 0)
         hz.log("horizons: Hytale leaves out the leaves of %d chunks, the nearest %d blocks away", bare, bareNear);

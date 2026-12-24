@@ -1,7 +1,9 @@
 // Distant terrain on the render thread, with OpenGL 4.5 or what gl41.c makes of 4.1: where it starts.
 // recorder.c takes meshes from the game, world.c turns them into nodes on a thread of its own, view.c
 // chooses among those and renderer.c draws them.
+#include <math.h>
 #include <string.h>
+#include "core/clock.h"
 #include "core/log.h"
 #include "horizons/pool.h"
 #include "horizons/recorder.h"
@@ -21,6 +23,13 @@ HzHealth hz_health(void)
     now.files = saved.files - before.files;
     now.written = (int)((saved.bytes - before.bytes) >> 20);
     now.fileMost = saved.longest;
+    static double last;
+    double when = seconds();
+    now.passed = when - last;
+    now.worked = fmax(saved.worked - before.worked, 0); // each world has a worker of its own
+    now.meshes = saved.meshes - before.meshes;
+    now.alike = saved.alike - before.alike;
+    last = when;
     before = saved;
     hz.health = (HzHealth){0};
     return now;

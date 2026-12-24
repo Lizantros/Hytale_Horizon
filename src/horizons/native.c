@@ -8,6 +8,7 @@
 static struct {
     uint32_t mask[MASK * MASK * MASK_HIGH / 32], models[MASK * MASK * MASK_HIGH / 32];
     uint32_t flowing[MASK * MASK * MASK_HIGH / 32], liquid[MASK * MASK * MASK_HIGH / 32]; // of this frame; as last seen
+    uint32_t noted[MASK * MASK * MASK_HIGH / 32]; // see native_note
     // The farthest chunk for each direction: in this frame, eased, and the least of neighbours.
     float farthest[HZ_SECTORS], end[HZ_SECTORS], edge[HZ_SECTORS], nearestEdge;
     float bare;     // see native_bare, 0 for nowhere
@@ -67,8 +68,28 @@ int native_has_models(int x, int y, int z)
 
 void native_upload(void)
 {
-    gl.NamedBufferSubData(hz.buffer[NATIVE], 0, sizeof native.mask, native.mask);
-    gl.NamedBufferSubData(hz.buffer[NATIVE], sizeof native.mask, sizeof native.liquid, native.liquid);
+    static uint32_t sent[2][MASK * MASK * MASK_HIGH / 32];
+    static int first = 1;
+    const uint32_t *now[2] = {native.mask, native.liquid};
+    for (int i = 0; i < 2; i++) // in most pictures there is nothing new
+        if (first || memcmp(sent[i], now[i], sizeof sent[i])) {
+            memcpy(sent[i], now[i], sizeof sent[i]);
+            gl.NamedBufferSubData(hz.buffer[NATIVE], i * (GLintptr)sizeof sent[i], sizeof sent[i], sent[i]);
+        }
+    first = 0;
+}
+
+void native_note(void)
+{
+    memcpy(native.noted, native.mask, sizeof native.noted);
+}
+
+int native_lost(void)
+{
+    uint32_t lost = 0;
+    for (size_t i = 0; i < sizeof native.mask / 4; i++)
+        lost |= native.noted[i] & ~native.mask[i];
+    return lost != 0;
 }
 
 // A wall in front of the camera says nothing about where the terrain ends: come closer only slowly.
