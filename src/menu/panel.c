@@ -124,7 +124,7 @@ static void draw_act(const Row *it, const MenuFacts *facts, double x, double w)
 static void draw_row(int row, const MenuFacts *facts)
 {
     const Row *it = &rows[row];
-    double y = ROWS + row_place(row) * ROW, middle = y + ROW / 2.0, x = PANEL + 20, right = PANEL + PANEL_W - 32;
+    double y = row_top(row), middle = y + row_high(row) / 2.0, x = PANEL + 20, right = PANEL + PANEL_W - 32;
     int chosen = row == chosen_row(menu.page), over = menu.hover.part >= HIT_ROW && menu.hover.index == row;
     char text[256];
     if (it->kind == FACT) {

@@ -174,7 +174,7 @@ int main(int argc, char **argv)
     // A row of its own for each part of the looks.
     mouse(BUTTON_DOWN, RAIL, rail_y(PAGE_LOOKS));
     assert(menu.page == PAGE_LOOKS && setting[SET_SMOOTH] == 1);
-    mouse(BUTTON_DOWN, middle, ROWS + ROW * (row_place(row_of(SET_SMOOTH)) + 0.5));
+    mouse(BUTTON_DOWN, middle, row_top(row_of(SET_SMOOTH)) + ROW / 2.0);
     assert(setting[SET_SMOOTH] == 0 && chosen_row(PAGE_LOOKS) == row_of(SET_SMOOTH));
     tap(76);
     assert(setting[SET_SMOOTH] == 1);
@@ -207,7 +207,7 @@ int main(int argc, char **argv)
     // Without the optional part its page is gone, and with Reflex alone the row of generation.
     facts.generated = 0;
     settle(1920, 1080);
-    assert(menu.page == PAGE_SMOOTHNESS && chosen_row(menu.page) == row_of(SET_REFLEX) && row_place(row_of(SET_REFLEX)) == 0 && !row_shown(row_of(SET_FRAMEGEN)));
+    assert(menu.page == PAGE_SMOOTHNESS && chosen_row(menu.page) == row_of(SET_REFLEX) && row_top(row_of(SET_REFLEX)) == ROWS && !row_shown(row_of(SET_FRAMEGEN)));
     facts.reflex = 0;
     settle(1920, 1080);
     assert(menu.page == PAGE_TERRAIN);
@@ -223,7 +223,7 @@ int main(int argc, char **argv)
     assert(!menu_measures());
     mouse(BUTTON_DOWN, RAIL, rail_y(PAGE_DATA));
     assert(menu_measures() && chosen_row(PAGE_DATA) == row_of(ACT_CLEAR));
-    double clear = ROWS + ROW * (row_place(row_of(ACT_CLEAR)) + 0.5), no = middle + 60, yes = middle - 60;
+    double clear = row_top(row_of(ACT_CLEAR)) + ROW / 2.0, no = middle + 60, yes = middle - 60;
     mouse(BUTTON_DOWN, yes, clear);
     assert(!menu.asking);
     mouse(BUTTON_DOWN, no, clear);
@@ -285,6 +285,8 @@ int main(int argc, char **argv)
             snprintf(name, sizeof name, "%s-%d", language == 1 ? "en" : "fr", page + 1);
             save(folder, name, 1920, 1080);
         }
+    for (int row = 0; row < ROWS_COUNT; row++) // no row may lie over the text at the foot, nor over another one
+        assert(row_top(row) + row_high(row) <= FOOT && (!row || rows[row].page != rows[row - 1].page || row_top(row) >= row_top(row - 1)));
     // It fits every window.
     const int sizes[][2] = {{800, 600}, {1280, 720}, {2560, 1440}, {3440, 1440}, {1080, 1920}, {3840, 2160}};
     for (int i = 0; i < 6; i++) {

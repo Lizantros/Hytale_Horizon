@@ -36,11 +36,13 @@ int row_shown(int row)
     return page_shown(rows[row].page);
 }
 
-int row_place(int row)
+int row_high(int row) { return rows[row].kind == FACT ? FACT_ROW : ROW; }
+
+int row_top(int row)
 {
-    int place = 0;
-    for (int i = first_row(rows[row].page); i < row; i++) place += row_shown(i);
-    return place;
+    int top = ROWS;
+    for (int i = first_row(rows[row].page); i < row; i++) top += row_shown(i) ? row_high(i) : 0;
+    return top;
 }
 
 int chosen_row(int page)
@@ -53,10 +55,10 @@ int chosen_row(int page)
 
 static Hit find(void);
 
-static int row_at(int place) // on the open page, -1 for none
+static int row_at(double y) // on the open page, -1 for none
 {
-    for (int row = first_row(menu.page); row < ROWS_COUNT && rows[row].page == menu.page; row++)
-        if (row_shown(row) && !place--) return row;
+    for (int i = first_row(menu.page); i < ROWS_COUNT && rows[i].page == menu.page; i++)
+        if (row_shown(i) && y >= row_top(i) && y < row_top(i) + row_high(i)) return i;
     return -1;
 }
 
@@ -123,7 +125,7 @@ static Hit find(void)
     for (int page = 0; page < PAGES; page++)
         if (page_shown(page) && hypot(x - RAIL, y - rail_y(page)) < RADIUS + 5) return (Hit){HIT_PAGE, page};
     if (x < PANEL + 16 || x > PANEL + PANEL_W - 16 || y < ROWS) return (Hit){HIT_NONE, 0};
-    int row = row_at((int)((y - ROWS) / ROW));
+    int row = row_at(y);
     if (row < 0) return (Hit){HIT_NONE, 0};
     double right = PANEL + PANEL_W - 32;
     if (rows[row].kind == CHOICE && x >= right - CONTROL_W) return (Hit){x < right - CONTROL_W / 2.0 ? HIT_LESS : HIT_MORE, row};

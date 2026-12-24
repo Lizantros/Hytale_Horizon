@@ -7,7 +7,7 @@
 #include "menu/rows.h"
 
 enum { MENU_W = 800, MENU_H = 640, TOP = 24, RAIL = 62, RADIUS = 31, STEP = 118, PANEL = 136, PANEL_W = 636, PANEL_H = 548,
-       ROWS = TOP + 92, ROW = 50, CONTROL_W = 240, FOOT = TOP + 396, CLOSE = PANEL + PANEL_W - 38, KEYBAR = TOP + PANEL_H + 12 };
+       ROWS = TOP + 92, ROW = 50, FACT_ROW = 36, CONTROL_W = 240, FOOT = TOP + 396, CLOSE = PANEL + PANEL_W - 38, KEYBAR = TOP + PANEL_H + 12 };
 
 enum { HIT_NONE, HIT_CLOSE, HIT_PAGE, HIT_ROW, HIT_LESS, HIT_MORE };
 typedef struct {
@@ -35,7 +35,8 @@ int chosen_row(int page); // the one the keyboard is at
 int row_index(int which); // position of a value among those of the setting
 int row_last(int which);
 int row_shown(int row);   // on this computer, with the parts of the mod that are installed
-int row_place(int row);   // among those shown on its page
+int row_top(int row);     // of the panel, among those shown on its page
+int row_high(int row);
 int page_shown(int page);
 int button_at(float x, float y); // in the window, from 1, or 0; also none while a mod shows its own menu
 void button_press(int button);
