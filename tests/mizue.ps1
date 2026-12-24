@@ -4,7 +4,7 @@
 $base = Join-Path $client 'Mizzue_base.dll'
 $receipt = Join-Path $client 'Mizzue.receipt'
 $mizueFirst = [IO.File]::ReadAllBytes("$built\mizue.dll")
-$mizueMarked = $mizueFirst + [Text.Encoding]::ASCII.GetBytes('MIZZUE_SDL_PROXY_V1') # as later versions are
+$mizueMarked = $mizueFirst + [Text.Encoding]::ASCII.GetBytes('MIZZUE_SDL_PROXY_V1, not AURORA_SDL_PROXY_V1') # as later versions are
 function Mizue-Hash($path) { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($path))) }
 function Add-Mizue([byte[]]$bytes) {
     foreach ($path in $base, $receipt) { if (Test-Path -LiteralPath $path) { throw "FAIL: $path is left over" } }
@@ -106,3 +106,22 @@ Refuse 'Uninstall.bat' 'Repair Hytale'
 [IO.File]::WriteAllBytes($original, $saved)
 Remove-Mizue
 Expect 'horizon - game' 'back to Horizon alone'
+
+# The game was updated over both, and Mizue installed again: Horizon only remains as the old copy of the game's file.
+$update = [IO.File]::ReadAllBytes($Sdl) + [byte[]](4, 5, 6)
+foreach ($bat in 'Install.bat', 'Uninstall.bat') {
+    [IO.File]::WriteAllBytes($library, $update)
+    $kinds[(Hash $library)] = 'updated'
+    Add-Mizue $mizueMarked
+    Expect 'mizue updated game' 'Mizue on an updated game'
+    [void](Run $bat)
+    if ($bat -eq 'Install.bat') {
+        Expect 'mizue horizon updated' 'Horizon keeps the new file of the game'
+        [void](Run 'Uninstall.bat')
+    }
+    Expect 'mizue updated -' 'the old one is gone'
+    Remove-Mizue
+    [IO.File]::WriteAllBytes($library, [IO.File]::ReadAllBytes($Sdl))
+    [void](Run 'Install.bat')
+}
+Expect 'horizon - game' 'Horizon alone again'
