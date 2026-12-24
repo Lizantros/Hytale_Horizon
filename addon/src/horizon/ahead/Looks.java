@@ -18,6 +18,7 @@ final class Looks {
     private static final String[] SHAPED = {"Stairs", "Roof", "Half", "Slab", "Beam", "Wall", "Slope", "Ramp"};
     private static final String[] UPRIGHT = {"Trunk", "Branch", "Log", "Fence", "Post", "Pillar"};
 
+    private static final int UNKNOWN = 0; // the environment of places that have none; its water is nearly black
     private static final int PLAIN_WATER = 0x1983d9; // where the environment has none, the weather decides: most lakes have this
 
     private final Textures textures = new Textures();
@@ -35,7 +36,7 @@ final class Looks {
     /** The color of the water of an environment, as in Column.waterTint. */
     int waterOf(int environment) {
         return water.computeIfAbsent(environment, i -> {
-            Environment place = (Environment) Environment.getAssetMap().getAsset(i);
+            Environment place = i == UNKNOWN ? null : (Environment) Environment.getAssetMap().getAsset(i);
             Color tint = place == null ? null : place.getWaterTint();
             return tint == null ? PLAIN_WATER : (tint.red & 255) << 16 | (tint.green & 255) << 8 | tint.blue & 255;
         });

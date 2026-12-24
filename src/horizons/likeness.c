@@ -4,7 +4,7 @@
 #include <string.h>
 #include "horizons/likeness.h"
 
-enum { COLORS = 512, ENOUGH = 40000, WORST = 6, FAR = 24 }; // far: of 255, in the mean of the three colors
+enum { COLORS = 512, ENOUGH = 40000, WORST = 6, UNLIKE = 24 }; // far: of 255, in the mean of the three colors
 
 typedef struct {
     uint32_t color;
@@ -110,7 +110,7 @@ void hk_note(const HvNode *ahead, const HvNode *drawn, int mesh)
         for (int c = 0; c < 3; c++)
             off += fabs((double)(real >> 8 * c & 255) - (double)(made >> 8 * c & 255)) / 3;
         likeness.compared++;
-        likeness.alike += off < FAR;
+        likeness.alike += off < UNLIKE;
         if (!p)
             continue;
         p->count++;
@@ -138,7 +138,7 @@ void hk_tell(void (*log)(const char *format, ...))
     qsort(likeness.pair, COLORS, sizeof *likeness.pair, worse);
     for (int i = 0; i < WORST && likeness.pair[i].count; i++) {
         const Pair *p = &likeness.pair[i];
-        if (p->off / p->count < FAR)
+        if (p->off / p->count < UNLIKE)
             continue;
         log("land ahead: %d surfaces (%s) are %d %d %d and should be %.0f %.0f %.0f", p->count, name[p->kind], p->color & 255,
             p->color >> 8 & 255, p->color >> 16 & 255, p->drawn[0] / p->count, p->drawn[1] / p->count, p->drawn[2] / p->count);
