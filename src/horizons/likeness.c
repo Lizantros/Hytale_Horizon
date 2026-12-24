@@ -4,7 +4,7 @@
 #include <string.h>
 #include "horizons/likeness.h"
 
-enum { COLORS = 512, ENOUGH = 40000, WORST = 6, UNLIKE = 24 }; // far: of 255, in the mean of the three colors
+enum { COLORS = 512, ENOUGH = 40000, WORST = 6, UNLIKE = 24 }; // unlike: of 255, in the mean of the three colors
 
 typedef struct {
     uint32_t color;
