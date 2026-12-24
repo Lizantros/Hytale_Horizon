@@ -18,7 +18,7 @@ final class GameColumn implements Column {
         blocks = chunk.getBlockChunk();
         Holder[] sections = chunk.getSections();
         for (int i = 0; i < section.length; i++) {
-            GeneratedChunkSection s = blocks.getSection(i);
+            GeneratedChunkSection s = blocks.getSection(i * SIDE); // by height, unlike the list of sections
             section[i] = s == null || s.isSolidAir() ? null : s;
             Holder holder = sections == null || i >= sections.length ? null : sections[i];
             FluidSection f = holder == null ? null : (FluidSection) holder.getComponent(FluidSection.getComponentType());

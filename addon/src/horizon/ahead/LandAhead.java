@@ -1,9 +1,7 @@
 package horizon.ahead;
 
 import com.hypixel.hytale.math.util.ChunkUtil;
-import com.hypixel.hytale.protocol.packets.serveraccess.Access;
 import com.hypixel.hytale.server.core.Constants;
-import com.hypixel.hytale.server.core.modules.singleplayer.SingleplayerModule;
 import com.hypixel.hytale.server.core.modules.singleplayer.SingleplayerRequestAccessEvent;
 import com.hypixel.hytale.server.core.plugin.JavaPlugin;
 import com.hypixel.hytale.server.core.plugin.JavaPluginInit;
@@ -27,7 +25,8 @@ import java.util.logging.Level;
  */
 public final class LandAhead extends JavaPlugin {
     private static final int FAILURES = 5; // in a row, after which it gives up
-    private volatile boolean stops, shared, told;
+    private volatile boolean stops, told;
+    private final Privacy privacy = new Privacy();
     private Thread worker;
     private final Looks looks = new Looks();
 
@@ -42,7 +41,7 @@ public final class LandAhead extends JavaPlugin {
             return;
         }
         getEventRegistry().<SingleplayerRequestAccessEvent>registerGlobal(SingleplayerRequestAccessEvent.class,
-            e -> shared |= isOpen(e.getAccess()));
+            e -> privacy.note(e.getAccess()));
         worker = new Thread(this::run, "Horizon land ahead");
         worker.setDaemon(true);
         worker.setPriority(Thread.MIN_PRIORITY);
@@ -58,20 +57,13 @@ public final class LandAhead extends JavaPlugin {
         }
     }
 
-    /** Whether nobody else can see this world. Once that was not so, it stays so until the world is opened again. */
     private boolean isAlone() {
-        SingleplayerModule solo = SingleplayerModule.get();
-        shared |= solo == null || isOpen(solo.getAccess()) || isOpen(solo.getRequestedAccess());
-        if (shared && !told) {
+        boolean alone = privacy.isAlone();
+        if (privacy.whyShared() != null && !told) {
             told = true;
-            getLogger().at(Level.INFO).log("Land ahead stops: the world is open to other players");
+            getLogger().at(Level.INFO).log("Land ahead stops in this world: %s", privacy.whyShared());
         }
-        return !shared;
-    }
-
-    /** The game leaves it null until the player changes who may join: nobody can until then. */
-    private static boolean isOpen(Access access) {
-        return access != null && access != Access.Private;
+        return alone;
     }
 
     private void run() {
@@ -81,7 +73,7 @@ public final class LandAhead extends JavaPlugin {
             long pause = 0;
             try {
                 boolean worked = false;
-                if (SingleplayerModule.get() != null && isAlone()) {
+                if (isAlone()) {
                     Land land = wanted(lands);
                     worked = land != null && land.work();
                 }
@@ -90,6 +82,9 @@ public final class LandAhead extends JavaPlugin {
             } catch (InterruptedException e) {
                 return;
             } catch (Throwable e) { // a later version of the game may lack what this needs: the world must go on
+                if (stops) {
+                    return; // the server takes no more work while it closes
+                }
                 failures++;
                 pause = 2000L * failures; // or the world is not ready yet
                 getLogger().at(Level.WARNING).log("Land ahead: %s", describe(e));
