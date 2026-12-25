@@ -178,6 +178,18 @@ public final class LandTest {
         String[] progress = Files.readString(folder.resolve("progress.txt")).trim().split(" ");
         check(progress[0].equals(progress[1]) && files(folder).size() == Integer.parseInt(progress[0]), "all of it");
 
+        // The player clears the terrain just after it began: the same areas are made again.
+        Path cleared = Files.createDirectories(folder.resolve("cleared"));
+        Land twice = new Land(cleared, generator);
+        ask(cleared, 4, 4, 12, 1);
+        twice.listen();
+        check(twice.work(), "an area to clear");
+        Files.delete(cleared.resolve("done.txt"));
+        Files.delete(cleared.resolve("v0.0.0.bin"));
+        ask(cleared, 4, 4, 12, 2);
+        twice.listen();
+        check(twice.work() && files(cleared).equals(Set.of("v0.0.0.bin")), "the same area again");
+
         // Another session goes on where this one ended, and a wish for nothing ends it.
         int already = made;
         Land later = new Land(folder, generator);

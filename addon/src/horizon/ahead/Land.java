@@ -59,6 +59,7 @@ final class Land {
             return;
         }
         wish = now;
+        Set<Area> before = new HashSet<>(done);
         done.clear();
         Path list = folder.resolve("done.txt");
         if (Files.exists(list)) {
@@ -73,6 +74,10 @@ final class Land {
             } else {
                 Files.delete(list);
             }
+        }
+        // What is made again needs its chunks anew: those kept from before are finished, and only good beside others.
+        if (!done.containsAll(before)) {
+            known.clear();
         }
         plan();
     }
