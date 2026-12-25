@@ -1220,8 +1220,9 @@ static int only_guessed(const HvNode *data)
     return 1;
 }
 
-// Takes in an area of land made ahead, where nothing was recorded, in place of what an earlier version made. The file goes once all of it is saved.
-static void take_ahead(const char *folder, int x, int z)
+// Takes in an area of land made ahead, where nothing was recorded, in place of what an earlier version made. The file goes once all of it is saved:
+// returns 0 while it stays.
+static int take_ahead(const char *folder, int x, int z)
 {
     char path[1500];
     ahead_file(path, sizeof path, folder, x, z);
@@ -1233,7 +1234,7 @@ static void take_ahead(const char *folder, int x, int z)
     if (!block_of(0, x * REGION, z * REGION)) {
         if (f)
             fclose(f);
-        return;
+        return 0;
     }
     const HwNode *last = NULL;
     for (; f && i < count && read_node(f, version, 1, x, z, &r, &data); i++) {
@@ -1272,8 +1273,7 @@ static void take_ahead(const char *folder, int x, int z)
     Block *b = block_of(0, x * REGION, z * REGION); // it may have moved
     if (b && b->unsaved)
         save_block(b);
-    if (!b || !b->unsaved)
-        unlink(path);
+    return (!b || !b->unsaved) && !unlink(path);
 }
 
 // Asks for land around the player, and takes in one area of it. Returns whether there may be more.
@@ -1295,6 +1295,8 @@ static int bring_ahead(double now)
         ahead_ask(folder, &(AheadWish){0}); // no longer
     if (!radius || (!begins && now - looked < 1))
         return 0;
+    if (begins)
+        looked = 0; // no pause is left from before
     if (begins || abs(x - wish.x) > WALKED || abs(z - wish.z) > WALKED) {
         wish = (AheadWish){x, z, radius, anew};
         if (!ahead_ask(folder, &wish))
@@ -1305,8 +1307,10 @@ static int bring_ahead(double now)
     hw.ahead.state = state;
     pthread_mutex_unlock(&hw.lock);
     if (ahead_next(folder, &areaX, &areaZ)) {
-        take_ahead(folder, areaX, areaZ);
-        return 1;
+        const int taken = take_ahead(folder, areaX, areaZ);
+        if (!taken)
+            looked = now + SAVE_SECONDS; // on a full disk it would come again at once
+        return taken;
     }
     looked = now;
     return 0;

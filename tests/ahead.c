@@ -116,6 +116,18 @@ int main(int argc, char **argv)
     assert(ahead_next(ahead, &x, &z));
     snprintf(path, sizeof path, "%s/v0.3.0.bin", ahead);
     write_text(path, "damaged");
+    // While nothing can be saved, as on a full disk, it does not try all the time.
+    char gone[4200];
+    snprintf(gone, sizeof gone, "%s.gone", world);
+    assert(!rename(world, gone));
+    problems = 0;
+    hw_ahead(ahead, 16);
+    sleep(3);
+    printf("%d tries without a place to save\n", problems);
+    assert(problems == 1 && ahead_next(ahead, &x, &z) && !rename(gone, world));
+    problems = 0;
+    hw_ahead(ahead, 0);
+    assert(hw_flush(60));
     for (int i = 0; ahead_next(ahead, &x, &z); i++) {
         assert(i < 6000);
         hw_ahead(ahead, 16);
