@@ -3,8 +3,6 @@
 #pragma once
 #include "horizons/voxels.h"
 
-// Whether the add-on made this (addon/src/horizon/ahead/Surface.java) and the game never drew it.
-int hk_made_ahead(const HvNode *data);
 // Whether its water has no color yet, as the first version of the add-on left it: gray, where the place should tint it.
 int hk_gray_water(const HvNode *data);
 // Keeps only what comes from that kind of mesh. Returns how many surfaces are left.

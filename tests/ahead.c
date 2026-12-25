@@ -172,13 +172,9 @@ int main(int argc, char **argv)
     hw_unlock();
     assert(slope > 500);
 
-    // What an earlier version made comes again in other colors, what the game has drawn does not.
     HvNode made = {.surfels = malloc(sizeof own), .total = 1};
     made.count[HV_YP] = 1;
     made.surfels[0] = own;
-    assert(hk_made_ahead(&made));
-    made.surfels[0].color ^= 1u << 24;
-    assert(!hk_made_ahead(&made));
     // Water that has no color yet takes that of the place, though the ground was drawn.
     HvSurfel gray = {(uint32_t)(3 | 4 << 5 | 5 << 10 | HV_WATER << 15) | (uint32_t)HV_WATER_FIRST << 22, 0xffeeefef};
     HvNode lake = {.surfels = &gray, .total = 1};

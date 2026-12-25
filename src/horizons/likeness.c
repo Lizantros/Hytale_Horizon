@@ -17,8 +17,7 @@ static struct {
     int compared, alike, missing;
 } likeness;
 
-// Each kind of surface has one detail in land made ahead. In a chunk that was drawn, hardly any two faces are
-// shaded alike in all quarters.
+// Each kind of surface has one detail in land made ahead. Those of a chunk that was drawn mostly have others.
 static int is_plain(const HvSurfel *s)
 {
     int kind = hv_kind(s), detail = (int)(s->color >> 24);
@@ -27,14 +26,6 @@ static int is_plain(const HvSurfel *s)
     if (kind == HV_WATER)
         return detail == 255;
     return detail == 0x55 && (!(s->place >> 22) || hv_guessed(s) || hv_falls(s, 1)); // others are from models
-}
-
-int hk_made_ahead(const HvNode *data)
-{
-    for (int i = 0; i < data->total; i++)
-        if (!is_plain(&data->surfels[i]))
-            return 0;
-    return 1;
 }
 
 static int mesh_of(const HvSurfel *s)
