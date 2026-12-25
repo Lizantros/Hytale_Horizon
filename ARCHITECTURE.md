@@ -43,8 +43,8 @@ struct, and its header says what others may do with it.
 | `recorder.c`, `atlas.c` | copy meshes and block textures from the GPU, without waiting for it | render |
 | `world.c` | owns all nodes, their files and levels; recognises worlds that servers do not name | worker |
 | `voxels.c`, `lakes.c` | meshes to surfels, eight nodes to a coarser one, water that was lost; no OpenGL | worker |
-| `falls.c` | the sides of falling water and lava, for land recorded when only their tops were kept; no OpenGL | worker |
-| `gaps.c` | ground for places that were never recorded, guessed from their edges; no OpenGL | worker |
+| `falls.c` | the sides of falling water and lava: those that were lost, and those that only stood where the loaded land ended; no OpenGL | worker |
+| `gaps.c` | ground for places that were never recorded, guessed from their edges, and how deep the water is; no OpenGL | worker |
 | `crowns.c` | leaves for trees that were seen without: learns their shape and color from whole trees | worker |
 | `likeness.c` | compares land made ahead with what the game draws there later, and tells the log where colors are off | worker |
 | `glow.c` | light that is not in the recorded terrain: of lava, for terrain from before light was kept, and of objects | worker |

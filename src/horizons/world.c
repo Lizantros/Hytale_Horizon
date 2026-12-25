@@ -656,6 +656,11 @@ static void take(HwJob *job)
         return;
     n->mesh[job->kind] = sum;
     const int unsounded = hv_keep_depth(&merged, &n->data);
+    HvNode still;
+    if (job->kind == HV_MESH_FLUIDS && hs_curtains(&still, &merged, job->x, job->y, job->z, finest)) {
+        hv_free(&merged);
+        merged = still;
+    }
     hv_bushes(&merged);
     hg_lamps(&merged, job->x, job->y, job->z, hw.shining, hw.shiningCount);
     uint8_t leaves = job->kind == HV_MESH_MODELS ? HW_OWN : n->childMask & (HW_OWN | HW_GROWN);
@@ -984,6 +989,21 @@ static void put_falls(int x, int y, int z, const HvSurfel *sides, int count)
         store(n, merged, n->childMask);
 }
 
+// Earlier versions kept the walls in which water ends where the game had not loaded more.
+static void draw_curtains(int x, int z)
+{
+    for (int bz = z - REGION; bz <= z + WIDE; bz += REGION)
+        for (int bx = x - REGION; bx <= x + WIDE; bx += REGION)
+            block_of(0, bx, bz);
+    for (int i = 0; i < WIDE * WIDE * HL_UP; i++) {
+        const int cx = x + i % WIDE, y = i / (WIDE * WIDE), cz = z + i / WIDE % WIDE;
+        HwNode *n = find(0, cx, y, cz);
+        HvNode still;
+        if (n && hs_curtains(&still, &n->data, cx, y, cz, finest))
+            store(n, still, n->childMask);
+    }
+}
+
 // ---- Ground for gaps
 
 static void put_ground(int x, int y, int z, const HvSurfel *ground, int count)
@@ -1159,6 +1179,8 @@ static void renew_one(void)
         fill_lakes(hw.renewed.x * WIDE, hw.renewed.z * WIDE, WIDE);
         hs_fill(hw.renewed.x * WIDE, hw.renewed.z * WIDE, WIDE, finest, put_falls);
     }
+    if (hw.renewed.version < 11)
+        draw_curtains(hw.renewed.x * WIDE, hw.renewed.z * WIDE);
     fill_gaps(hw.renewed.x, hw.renewed.z);
     // Only files from before version 9 lack water, the sides of falls and light.
     hw.unlit = hw.renewed.version < 9 ? WIDE * WIDE : 0;

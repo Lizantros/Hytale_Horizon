@@ -149,3 +149,54 @@ void hs_fill(int x, int z, int side, const HvNode *(*node)(int, int, int), void 
     free(f.kept);
     free(f.side);
 }
+
+// How high the water stands in each column of a chunk, from that height on; -1 for none. Returns 0 when nothing of it is known.
+static int levels(const HvNode *(*node)(int, int, int), int x, int y, int z, int16_t level[HV_SIDE * HV_SIDE])
+{
+    int known = 0;
+    for (int i = 0; i < HV_SIDE * HV_SIDE; i++)
+        level[i] = -1;
+    for (int up = 0; up < UP; up++) {
+        const HvNode *n = node(x, up, z);
+        for (int i = 0; n && !known && i < n->total; i++)
+            known = !hv_guessed(&n->surfels[i]);
+        for (int i = n && up >= y ? n->total - n->count[HV_WATER] : 0; n && up >= y && i < n->total; i++)
+            if (is_liquid(&n->surfels[i])) {
+                int16_t *l = &level[hv_x(&n->surfels[i]) | hv_z(&n->surfels[i]) << 5];
+                *l = (int16_t)(*l > up * HV_SIDE + hv_y(&n->surfels[i]) ? *l : up * HV_SIDE + hv_y(&n->surfels[i]));
+            }
+    }
+    return known;
+}
+
+int hs_curtains(HvNode *out, const HvNode *in, int x, int y, int z, const HvNode *(*node)(int, int, int))
+{
+    static const int stepX[HV_LEAF] = {-1, 1, 0, 0, 0, 0}, stepZ[HV_LEAF] = {0, 0, 0, 0, -1, 1};
+    int16_t level[HV_LEAF][HV_SIDE * HV_SIDE];
+    int looked[HV_LEAF] = {0}, known[HV_LEAF], gone = 0;
+    *out = (HvNode){0};
+    for (int i = 0; i < in->total; i++) {
+        const HvSurfel *s = &in->surfels[i];
+        const int face = hv_kind(s), sx = hv_x(s), sz = hv_z(s);
+        int curtain = 0;
+        if (hv_falls(s, 1) && ((sx + stepX[face]) | (sz + stepZ[face])) & ~31) {
+            if (!looked[face]++)
+                known[face] = levels(node, x + stepX[face], y, z + stepZ[face], level[face]);
+            const int beside = ((sx + stepX[face]) & 31) | ((sz + stepZ[face]) & 31) << 5;
+            curtain = !known[face] || level[face][beside] >= y * HV_SIDE + hv_y(s);
+        }
+        if (curtain && !gone++) {
+            out->surfels = malloc((size_t)in->total * sizeof *out->surfels);
+            if (!out->surfels)
+                return 0;
+            memcpy(out->surfels, in->surfels, (size_t)i * sizeof *out->surfels);
+            memcpy(out->count, in->count, sizeof out->count);
+            out->total = i;
+        }
+        if (curtain)
+            out->count[face]--;
+        else if (gone)
+            out->surfels[out->total++] = *s;
+    }
+    return gone;
+}

@@ -206,6 +206,27 @@ static void see_lake(void)
     assert(bed_ == 56 * 80 && !bad_ && walls_ > 24 * 32 * 2);
 }
 
+// Water at x 31 with a side to the east, at the end of what was seen.
+static HvNode west_, east_;
+static const HvNode *curtain_node(int x, int y, int z) { return y || z ? NULL : x == 0 ? &west_ : x == 1 && east_.total ? &east_ : NULL; }
+static void curtains(void)
+{
+    HvSurfel wall[3] = {{31 | 9 << 5 | 7 << 10 | HV_YP << 15, 0x55808080u}, {31 | 10 << 5 | 7 << 10 | HV_XP << 15 | HV_FALL, 0x55204060u},
+                        {31 | 10 << 5 | 7 << 10 | HV_WATER << 15 | 19u << 22, 0xff204060u}};
+    HvSurfel beside[2] = {{0 | 2 << 5 | 7 << 10 | HV_YP << 15, 0x55808080u}, {0 | 10 << 5 | 7 << 10 | HV_WATER << 15 | 19u << 22, 0xff204060u}};
+    HvNode still;
+    west_ = (HvNode){.surfels = wall, .total = 3, .count = {[HV_YP] = 1, [HV_XP] = 1, [HV_WATER] = 1}};
+    assert(hv_falls(&wall[1], 1));
+    // Nothing is known beside it, or a lake as high: a curtain. Only the ground: a fall.
+    for (int i = 0; i < 3; i++) {
+        east_ = (HvNode){.surfels = beside, .total = i, .count = {[HV_YP] = i > 0, [HV_WATER] = i > 1}};
+        const int gone = hs_curtains(&still, &west_, 0, 0, 0, curtain_node);
+        assert(gone == (i != 1) && still.total == (gone ? 2 : 0) && !still.count[HV_XP]);
+        assert(!gone || (hv_kind(&still.surfels[0]) == HV_YP && hv_kind(&still.surfels[1]) == HV_WATER));
+        hv_free(&still);
+    }
+}
+
 static void depths(void)
 {
     for (int d = 1; d < HV_DEPTHS; d++)
@@ -226,6 +247,7 @@ static void depths(void)
 int main(void)
 {
     depths();
+    curtains();
     setvbuf(stdout, NULL, _IONBF, 0);
     static uint8_t green[32 * 32 * 4], empty[32 * 32 * 4];
     for (int i = 0; i < 32 * 32; i++) green[i * 4 + 1] = green[i * 4 + 3] = 255;
