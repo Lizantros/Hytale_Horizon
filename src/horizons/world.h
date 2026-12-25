@@ -8,8 +8,9 @@
 enum { HW_LEVELS = 6, HW_TOP = HW_LEVELS - 1, HW_CANDIDATES = 8 }; // the coarsest node covers 1,024 blocks
 
 // Where the leaves of a chunk come from: the game, or crowns.c, until the game shows its own.
+// HW_AHEAD: made ahead, see ahead.h, and not drawn by the game yet.
 // HW_MENDED: some of its ground is guessed, see gaps.h.
-enum { HW_OWN = 1, HW_GROWN = 2, HW_MENDED = 4 };
+enum { HW_OWN = 1, HW_GROWN = 2, HW_MENDED = 4, HW_AHEAD = 8 };
 
 typedef struct HwNode {
     int level, x, y, z; // position in nodes of this level

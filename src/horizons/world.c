@@ -647,7 +647,7 @@ static void take(HwJob *job)
         n = insert(0, job->x, job->y, job->z);
         pthread_mutex_unlock(&hw.lock);
     }
-    if (n && !job->part)
+    if (n && !job->part && n->childMask & HW_AHEAD)
         hk_note(&n->data, &fresh, job->kind);
     // A chunk has several transparent meshes at times, and they come one after the other.
     ok = n && (job->part ? hv_add(&merged, &n->data, &fresh) : hv_merge(&merged, &n->data, &fresh, job->kind));
@@ -1238,7 +1238,7 @@ static void take_ahead(const char *folder, int x, int z)
     const HwNode *last = NULL;
     for (; f && i < count && read_node(f, version, 1, x, z, &r, &data); i++) {
         HwNode *n = find(0, r.x, r.y, r.z);
-        if (!data.total || (n && n->data.total && (n->childMask & HW_OWN || !only_guessed(&n->data)) && !hk_made_ahead(&n->data))) {
+        if (!data.total || (n && n->data.total && (n->childMask & HW_OWN || !only_guessed(&n->data)) && !(n->childMask & HW_AHEAD))) {
             // The game has drawn the ground, but perhaps never the water on it.
             HvNode merged;
             if (n && hk_gray_water(&n->data) && hk_only(&data, HV_MESH_FLUIDS) && hv_merge(&merged, &n->data, &data, HV_MESH_FLUIDS))
@@ -1258,7 +1258,7 @@ static void take_ahead(const char *folder, int x, int z)
         for (int s = 0; s < data.total; s++)
             lit |= hv_lit(&data.surfels[s]);
         hv_bushes(&data);
-        store(n, data, HW_OWN);
+        store(n, data, HW_OWN | HW_AHEAD);
         last = n;
     }
     if (f)
