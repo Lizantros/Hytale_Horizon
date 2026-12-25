@@ -16,6 +16,22 @@ bool horizonCovers()
     // between the two, around trees or through the game's water.
     return uHookHorizonValid != 0 && texelFetch(uHookHorizon, ivec2(gl_FragCoord.xy), 0).a > 0.0;
 }
+// Blocks of water below its surface, 0 where that is not known: see hv_blocks in horizons/voxels.h.
+float horizonDepth(uint info)
+{
+    if ((info & 65536u) == 0u) return 0.0;
+    float steps = float(info & 31u);
+    return steps + steps * steps / 16.0;
+}
+// Blocks of water below the surface there, straight down, up to 91. 0 where there is no distant water or its bottom is
+// not known: then it is best taken as deep.
+#define HORIZON_DEPTH 1
+float horizonReadDepth(vec2 uv)
+{
+    if (uHookHorizonValid == 0 || any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) return 0.0;
+    vec4 surface = texelFetch(uHookHorizon, ivec2(uv * vec2(textureSize(uHookHorizon, 0))), 0);
+    return surface.a > 0.0 ? horizonDepth(uint(surface.g)) : 0.0;
+}
 // The depth of what belongs behind all land under water. Not quite the farthest, so that it still shows on nothing.
 float horizonBehind() { return uHookHorizonDiving != 0 ? 0.999999 : gl_FragCoord.z; }
 // How much of the game's water has turned into the distant water that lies just behind it.
@@ -144,13 +160,6 @@ vec3 horizonReflect(vec3 color, vec3 ray, float sky, float lit)
     float sun = exp(-dot(off, off) / blur) / (12.6 * blur * height) * (0.02 + 0.98 * pow(1.0 - clamp(dot(between, -way), 0.0, 1.0), 5.0));
     sun = sun / (2.0 + sun) * smoothstep(0.0, 0.1, SunPositionWS.y); // never a plain white
     return mix(color, above, mirror * sky) + SunLightColor.rgb * SunLightColor.a * sun * sky * lit;
-}
-// Blocks of water below its surface, 0 where that is not known: see hv_blocks in horizons/voxels.h.
-float horizonDepth(uint info)
-{
-    if ((info & 65536u) == 0u) return 0.0;
-    float steps = float(info & 31u);
-    return steps + steps * steps / 16.0;
 }
 vec3 horizonNormal(uint info)
 {
