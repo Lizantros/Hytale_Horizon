@@ -22,7 +22,7 @@ typedef struct {
 
 static int is_liquid(const HvSurfel *s)
 {
-    int effect = (int)(s->place >> 22);
+    int effect = hv_effect(s);
     return hv_kind(s) == HV_WATER && effect >= HV_WATER_FIRST && effect <= HV_WATER_LAST;
 }
 

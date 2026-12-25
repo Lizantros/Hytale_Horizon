@@ -7,7 +7,7 @@ flat in vec3 normal;
 flat in float share;
 in vec2 uv;
 in float viewDepth;
-layout(location=0) out vec4 result; // albedo, surface (24 bits each, see horizonNormal in game.glsl), share, view depth
+layout(location=0) out vec4 result; // albedo, surface (24 bits each, see horizonNormal and horizonDepth in game.glsl), share, view depth
 
 float hash(uint n) {
     n = (n^61u)^(n>>16); n *= 9u; n ^= n>>4; n *= 0x27d4eb2du; n ^= n>>15;
@@ -45,5 +45,6 @@ void main() {
     uint albedo = c.r|c.g<<8|c.b<<16;
     if (lamps != 0u) albedo = (albedo&0xf8f8f8u)|lamps;
     bool water = kind == 7u && (info&8u) == 0u;
-    result = vec4(float(albedo), float(e.x|e.y<<8|((info>>4)&15u)<<17|(water ? 1u<<16 : 0u)|(lamps != 0u ? 1u<<23 : 0u)|(kind == 6u ? 1u<<21 : 0u)|((info&131072u) != 0u ? 1u<<22 : 0u)), share, viewDepth);
+    uint facing = water ? detail : e.x|e.y<<8; // still water looks up: its depth stands there
+    result = vec4(float(albedo), float(facing|((info>>4)&15u)<<17|(water ? 1u<<16 : 0u)|(lamps != 0u ? 1u<<23 : 0u)|(kind == 6u ? 1u<<21 : 0u)|((info&131072u) != 0u ? 1u<<22 : 0u)), share, viewDepth);
 }

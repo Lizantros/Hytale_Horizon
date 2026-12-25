@@ -40,6 +40,15 @@ bool horizonRead(vec2 uv, out HorizonSurface land)
     land.sun = horizonSun(land.position);
     return true;
 }
+// Blocks of water below the surface there, straight down, up to 91. 0 where there is no distant water or its bottom is
+// not known: then it is best taken as deep.
+#define HORIZON_DEPTH 1
+float horizonReadDepth(vec2 uv)
+{
+    if (uHookHorizonValid == 0 || any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) return 0.0;
+    vec4 surface = texelFetch(uHookHorizon, ivec2(uv * vec2(textureSize(uHookHorizon, 0))), 0);
+    return surface.a > 0.0 ? horizonDepth(uint(surface.g)) : 0.0;
+}
 #ifdef HORIZON_PACK
 vec3 packLand(HorizonSurface land, vec3 standard); // of the shader pack
 vec3 horizonPacked(vec3 standard)

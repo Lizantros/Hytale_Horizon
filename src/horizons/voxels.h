@@ -19,11 +19,16 @@ enum { HV_LOW = 1022, HV_PLANT = 77 };
 // surfels of water too, with effects above.
 enum { HV_WATER_FIRST = 18, HV_WATER_LAST = 21, HV_LAVA = 21 };
 #define HV_LIT 0x10000u
+// The depth of water is kept in steps that grow with it, up to 91 blocks: 0 where the bottom is not known.
+enum { HV_DEPTHS = 32 };
+static inline float hv_blocks(int depth) { return (float)depth + (float)(depth * depth) / 16; }
+int hv_depth_of(float blocks);
 
 typedef struct {
     uint32_t place; // x 5, y 5, z 5, kind 3, sky light 4, then 10 bits: the octahedral normal of
                     // leaves, or for faces 1 when they come from a model rather than a block (see HV_FALL) and
-                    // 8 bits: how far the ground lies below the top of its voxel, in 1/255 of it
+                    // 8 bits: how far the ground lies below the top of its voxel, in 1/255 of it; or for water its effect 5
+                    // and its depth 5, see hv_depth
     uint32_t color; // r 8, g 8, b 8, detail 8 (faces: 4 x 2 bits of brightness; leaves: coverage;
                     // water: how high in its voxel the surface is). With HV_LIT, lamps shine on it:
                     // the lowest bits of r (3), g (3) and b (2, above HV_LIT) are about the square root of
@@ -76,6 +81,8 @@ int hv_water_top(int y, int top);
 void hv_modernize(HvNode *node, int version, int finest);
 // Lets one more lamp shine on it: red, green and blue from 0 to 1. Of each color the brightest counts, as in the game.
 void hv_light(HvSurfel *s, const float light[3]);
+// Water that was drawn again has no depth yet: it takes what was known there. Returns whether some of it has none.
+int hv_keep_depth(HvNode *node, const HvNode *before);
 void hv_free(HvNode *node);
 
 static inline int hv_lit(const HvSurfel *s) { return (s->color & HV_LIT) != 0; }
@@ -103,3 +110,5 @@ static inline int hv_x(const HvSurfel *s) { return s->place & 31; }
 static inline int hv_y(const HvSurfel *s) { return s->place >> 5 & 31; }
 static inline int hv_z(const HvSurfel *s) { return s->place >> 10 & 31; }
 static inline int hv_kind(const HvSurfel *s) { return s->place >> 15 & 7; }
+static inline int hv_effect(const HvSurfel *s) { return s->place >> 22 & 31; } // water
+static inline int hv_depth(const HvSurfel *s) { return (int)(s->place >> 27); } // water

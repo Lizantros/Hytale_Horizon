@@ -142,8 +142,16 @@ vec3 horizonReflect(vec3 color, vec3 ray, float sky, float lit)
     sun = sun / (2.0 + sun) * smoothstep(0.0, 0.1, SunPositionWS.y); // never a plain white
     return mix(color, above, mirror * sky) + SunLightColor.rgb * SunLightColor.a * sun * sky * lit;
 }
+// Blocks of water below its surface, 0 where that is not known: see hv_blocks in horizons/voxels.h.
+float horizonDepth(uint info)
+{
+    if ((info & 65536u) == 0u) return 0.0;
+    float steps = float(info & 31u);
+    return steps + steps * steps / 16.0;
+}
 vec3 horizonNormal(uint info)
 {
+    if ((info & 65536u) != 0u) return vec3(0.0, 1.0, 0.0);
     vec2 p = vec2(info & 255u, (info >> 8) & 255u) / 127.0 - 1.0;
     vec3 normal = vec3(p.x, 1.0 - abs(p.x) - abs(p.y), p.y);
     if (normal.y < 0.0) normal.xz = (1.0 - abs(normal.zx)) * vec2(normal.x < 0.0 ? -1.0 : 1.0, normal.z < 0.0 ? -1.0 : 1.0);
@@ -252,7 +260,10 @@ void horizonShade(vec2 uv, out vec4 result, out vec3 ray)
     if ((info & 65536u) == 0u) light *= horizonClouds(ray, sky);
 #endif
     result.rgb = shines ? albedo : albedo * light; // lava needs no light
-    if ((info & 65536u) != 0u) result.rgb *= 0.75; // as the game does where its water is deep
+    if ((info & 65536u) != 0u) { // as the game's, which is darker where it is deep, and shows its bed where it is not
+        float depth = horizonDepth(info), through = depth > 0.0 ? exp(-0.35 * depth / max(-normalize(ray).y, 0.2)) : 0.0;
+        result.rgb = mix(result.rgb * 0.75, result.rgb * 0.4 + vec3(0.33, 0.3, 0.2) * light, through);
+    }
     if (uHookHorizonLooks.x >= 0.0 && (info & 65536u) != 0u && ray.y < 0.0) result.rgb = horizonReflect(result.rgb, ray, sky, sun);
 #ifdef HORIZON_PACK
     result.rgb = horizonPacked(result.rgb);

@@ -22,7 +22,7 @@
 #include <sys/syscall.h>
 #endif
 
-enum { REGION = 8, MAGIC = 0x56485541, VERSION = 10, SAVE_SECONDS = 60 };
+enum { REGION = 8, MAGIC = 0x56485541, VERSION = 11, SAVE_SECONDS = 60 };
 
 enum { WIDE = REGION * 2 }; // chunks along a file of level 1
 enum { GUESS_BLOCKS = 32 };
@@ -581,6 +581,8 @@ static void store(HwNode *n, HvNode data, uint8_t leaves)
 }
 
 static void ground_seen(const HwNode *n);
+static void look_again(const HwNode *n);
+static const HvNode *finest(int x, int y, int z);
 
 static uint64_t mix(uint64_t sum, const void *data, size_t size)
 {
@@ -653,6 +655,7 @@ static void take(HwJob *job)
     if (!ok)
         return;
     n->mesh[job->kind] = sum;
+    const int unsounded = hv_keep_depth(&merged, &n->data);
     hv_bushes(&merged);
     hg_lamps(&merged, job->x, job->y, job->z, hw.shining, hw.shiningCount);
     uint8_t leaves = job->kind == HV_MESH_MODELS ? HW_OWN : n->childMask & (HW_OWN | HW_GROWN);
@@ -668,6 +671,8 @@ static void take(HwJob *job)
         queue_wood(n, CHANGED);
     if (job->kind == HV_MESH_BLOCKS)
         ground_seen(n);
+    else if (job->kind == HV_MESH_FLUIDS && unsounded)
+        look_again(n);
 }
 
 // ---- Leaves for bare trees
@@ -999,12 +1004,40 @@ static void put_ground(int x, int y, int z, const HvSurfel *ground, int count)
         hv_free(&data);
 }
 
+static void put_depth(int x, int z, const HmWater *water)
+{
+    for (int y = 0; y < HL_UP; y++) {
+        HwNode *n = find(0, x, y, z);
+        HvNode data;
+        int changed = 0;
+        if (!n || !n->data.count[HV_WATER])
+            continue;
+        data = n->data;
+        data.surfels = malloc((size_t)data.total * sizeof *data.surfels);
+        if (!data.surfels)
+            return;
+        memcpy(data.surfels, n->data.surfels, (size_t)data.total * sizeof *data.surfels);
+        for (int i = data.total - data.count[HV_WATER]; i < data.total; i++) {
+            HvSurfel *s = &data.surfels[i];
+            const int column = hv_x(s) | hv_z(s) << 5, depth = water->depth[column];
+            if (hv_effect(s) >= HV_LAVA || water->surface[column] != y * HV_SIDE + hv_y(s) || !depth || depth == hv_depth(s))
+                continue;
+            s->place = (s->place & ((1u << 27) - 1)) | (uint32_t)depth << 27;
+            changed = 1;
+        }
+        if (changed)
+            store(n, data, n->childMask);
+        else
+            hv_free(&data);
+    }
+}
+
 static void fill_gaps(int x, int z)
 {
     for (int bz = z * WIDE - HM_MARGIN; bz < (z + 1) * WIDE + HM_MARGIN; bz += REGION)
         for (int bx = x * WIDE - HM_MARGIN; bx < (x + 1) * WIDE + HM_MARGIN; bx += REGION)
             block_of(0, bx, bz);
-    hm_fill(x * WIDE, z * WIDE, WIDE, finest, put_ground);
+    hm_fill(x * WIDE, z * WIDE, WIDE, finest, put_ground, put_depth);
 }
 
 // The real ground of a chunk: what was guessed above or below it goes.
@@ -1016,6 +1049,12 @@ static void ground_seen(const HwNode *seen)
         if (n && n->childMask & HW_MENDED && hv_guess(&data, &n->data, NULL, 0))
             store(n, data, n->childMask);
     }
+    look_again(seen);
+}
+
+// The gaps of that area, and the depth of its water, once nothing has come for it for a while.
+static void look_again(const HwNode *seen)
+{
     Patch p = {seen->x >> 4, seen->z >> 4, seconds()};
     for (int i = 0; i < hw.patchyCount; i++)
         if (hw.patchy[i].x == p.x && hw.patchy[i].z == p.z) {

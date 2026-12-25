@@ -22,7 +22,7 @@ static int cell(int i, const HvSurfel *s)
     return p[0] + (p[1] + p[2] * SIDE) * SIDE;
 }
 
-static int is_lava(const HvSurfel *s) { return hv_kind(s) == HV_WATER && s->place >> 22 == HV_LAVA; }
+static int is_lava(const HvSurfel *s) { return hv_kind(s) == HV_WATER && hv_effect(s) == HV_LAVA; }
 
 // Every lava in reach, brightest first as the queue wants it. Returns 0 without any.
 static int find_lava(Air *air, const HvNode *const near[27])

@@ -61,7 +61,7 @@ int hk_gray_water(const HvNode *data)
     for (int i = data->total - data->count[HV_WATER]; i < data->total; i++) {
         const uint32_t color = hv_rgb(&data->surfels[i]);
         const int red = (int)(color & 255), blue = (int)(color >> 16 & 255);
-        if (data->surfels[i].place >> 22 != HV_WATER_FIRST || red < 200 || abs(red - blue) > 8)
+        if (hv_effect(&data->surfels[i]) != HV_WATER_FIRST || red < 200 || abs(red - blue) > 8)
             return 0;
         found = 1;
     }

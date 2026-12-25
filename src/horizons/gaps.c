@@ -43,7 +43,7 @@ static void look(Field *f, const HvNode *n, int nodeX, int nodeY, int nodeZ)
 {
     for (int i = 0; n && i < n->total; i++) {
         const HvSurfel *s = &n->surfels[i];
-        int kind = hv_kind(s), code = (int)(s->place >> 22);
+        int kind = hv_kind(s), code = hv_effect(s);
         int water = kind == HV_WATER && code >= HV_WATER_FIRST && code <= HV_WATER_LAST;
         if (hv_guessed(s))
             continue;
@@ -280,9 +280,23 @@ static void add_bed(const Field *f, Faces *out, int at)
     }
 }
 
+static int measure_water(const Field *f, int nodeX, int nodeZ, HmWater *out)
+{
+    int any = 0;
+    for (int c = 0; c < HV_SIDE * HV_SIDE; c++) {
+        const int at = (nodeZ * HV_SIDE + (c >> 5)) * f->wide + nodeX * HV_SIDE + (c & 31);
+        const Ground *g = f->water[at] ? bottom(f, at) : NULL;
+        out->surface[c] = f->water[at];
+        out->depth[c] = (uint8_t)(g ? hv_depth_of((float)f->water[at] + 1 - g->height) : 0);
+        any |= f->water[at];
+    }
+    return any;
+}
+
 static int height_at(const Field *f, int at) { return (int)lroundf(f->ground[at].height); }
 
-void hm_fill(int x, int z, int side, const HvNode *(*node)(int, int, int), void (*put)(int, int, int, const HvSurfel *, int))
+void hm_fill(int x, int z, int side, const HvNode *(*node)(int, int, int), void (*put)(int, int, int, const HvSurfel *, int),
+             void (*sound)(int, int, const HmWater *))
 {
     int nodes = side + 2 * HM_MARGIN;
     Field f = {.wide = nodes * HV_SIDE, .cells = nodes * nodes * HV_SIDE * HV_SIDE};
@@ -312,6 +326,9 @@ void hm_fill(int x, int z, int side, const HvNode *(*node)(int, int, int), void 
     for (int i = 0; i < nodes * nodes; i++) {
         const int within = i % nodes >= HM_MARGIN && i % nodes < HM_MARGIN + side && i / nodes >= HM_MARGIN && i / nodes < HM_MARGIN + side;
         int land = 0;
+        HmWater water;
+        if (within && sound && measure_water(&f, i % nodes, i / nodes, &water))
+            sound(x + i % nodes, z + i / nodes, &water);
         faces.count = 0;
         for (int c = 0; c < HV_SIDE * HV_SIDE; c++) {
             int a = c & 31, b = c >> 5, at = (i / nodes * HV_SIDE + b) * f.wide + i % nodes * HV_SIDE + a;

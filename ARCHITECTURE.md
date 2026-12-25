@@ -90,7 +90,8 @@ Land from before that has whole blocks in their place until it is seen again.
 A chunk can have several transparent meshes, for water, lava and crystals. `recorder.c` records them together,
 as soon as a whole picture has shown which there are, and the worker takes meshes in the order they were recorded.
 The game does not tell when a mesh is gone: `gone` in `recorder.c` sees that it is not drawn any more. Falling
-water and lava keep their sides as faces (`hv_falls`), solid from afar.
+water and lava keep their sides as faces (`hv_falls`), solid from afar. The water itself keeps its depth down to the
+ground, in 31 steps up to 91 blocks (`hv_depth`), so that it can look shallow or deep.
 
 Where the game's terrain turns into the distant one, its water goes last: first the bottom under it, then the
 water itself, or one would see through both. The mask in `native.c` also tells where the game has no water yet.

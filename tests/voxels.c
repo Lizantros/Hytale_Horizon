@@ -171,6 +171,15 @@ static const HvNode *lake_node(int x, int y, int z)
     const HvNode *n = &lakes_[z * 3 + x][y == 0];
     return (y == 0 || y == 2) && n->total ? n : NULL;
 }
+static int sounded_;
+// The chunk in the west, whose bed is known 13 blocks above the bottom of the one below.
+static void lake_sound(int x, int z, const HmWater *water)
+{
+    for (int i = 0; i < 32 * 32; i++)
+        assert(!water->surface[i] == !in_lake(x * 32 + (i & 31), z * 32 + (i >> 5)) && !water->depth[i] == !water->surface[i]);
+    sounded_ |= water->depth[16 * 32 + 31] > 0;
+}
+
 static void lake_put(int x, int y, int z, const HvSurfel *s, int count)
 {
     for (int i = 0; i < count; i++) {
@@ -190,14 +199,33 @@ static void see_lake(void)
             lake_[k][1][lakes_[k][1].total++] = (HvSurfel){at | 19u << 5 | (uint32_t)HV_YP << 15, 0x55204060u};
     }
     for (int k = 0; k < 9; k++) lakes_[k][0].surfels = lake_[k][0], lakes_[k][1].surfels = lake_[k][1];
-    hm_fill(0, 0, 3, lake_node, lake_put);
+    hm_fill(0, 0, 3, lake_node, lake_put, lake_sound);
+    assert(sounded_ == 1);
     printf("lake: %d of its bed guessed, %d of the cliffs, %d wrong\n", bed_, walls_, bad_);
     // The part that nobody saw, and around it all of the shore: 32 high, in the chunk that is missing.
     assert(bed_ == 56 * 80 && !bad_ && walls_ > 24 * 32 * 2);
 }
 
+static void depths(void)
+{
+    for (int d = 1; d < HV_DEPTHS; d++)
+        assert(hv_depth_of(hv_blocks(d)) == d);
+    assert(hv_depth_of(0) == 1 && hv_depth_of(500) == HV_DEPTHS - 1);
+    // It outlives a mesh that comes again, and goes on into the coarser levels.
+    HvSurfel water = {5 | 6 << 5 | 7 << 10 | HV_WATER << 15 | 19u << 22 | 9u << 27, 0xff204060}, again = water;
+    again.place &= (1u << 27) - 1;
+    HvNode before = {.surfels = &water, .total = 1, .count = {[HV_WATER] = 1}}, node = {.surfels = &again, .total = 1, .count = {[HV_WATER] = 1}};
+    HvNode nothing = {0}, coarse;
+    assert(hv_keep_depth(&node, &nothing) && hv_depth(&again) == 0);
+    assert(!hv_keep_depth(&node, &before) && hv_depth(&again) == 9 && hv_effect(&again) == 19);
+    const HvNode *part[8] = {&node};
+    assert(hv_parent(&coarse, part, 1) && coarse.count[HV_WATER] == 1 && hv_depth(coarse.surfels) == 9 && hv_effect(coarse.surfels) == 19);
+    hv_free(&coarse);
+}
+
 int main(void)
 {
+    depths();
     setvbuf(stdout, NULL, _IONBF, 0);
     static uint8_t green[32 * 32 * 4], empty[32 * 32 * 4];
     for (int i = 0; i < 32 * 32; i++) green[i * 4 + 1] = green[i * 4 + 3] = 255;
@@ -460,13 +488,13 @@ int main(void)
 
     // Ground that was never recorded is guessed from what is around it, but not where the land just ends.
     lay(20, 76, 30, 70);
-    hm_fill(0, 0, 3, land_node, lay_guess);
+    hm_fill(0, 0, 3, land_node, lay_guess, NULL);
     assert(guesses == 56 * 40 && sides > 0);
     for (int z = 30; z < 70; z++)
         for (int x = 20; x < 76; x++)
             assert(abs(guessed[z][x] - climb(x)) <= 3 && abs(guessed[z][x] - (x > 20 ? guessed[z][x - 1] : climb(19))) <= 2);
     lay(20, 76, 30, 96);
-    hm_fill(0, 0, 3, land_node, lay_guess);
+    hm_fill(0, 0, 3, land_node, lay_guess, NULL);
     assert(!guesses && !sides);
 
     see_lake();

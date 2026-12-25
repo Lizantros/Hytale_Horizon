@@ -91,6 +91,7 @@ struct HorizonSurface
 | In fragment shaders | |
 |---|---|
 | `bool horizonRead(vec2 uv, out HorizonSurface land)` | The distant terrain at a place of the picture, 0 to 1 from the lower left corner. False where there is none. |
+| `float horizonReadDepth(vec2 uv)` | Blocks of distant water below its surface, straight down, up to 91; 0 where its bottom is not known. Only where `HORIZON_DEPTH` is defined, which came later. |
 | `bool horizonCovers()` | Whether this pixel has distant terrain. |
 | `bool horizonInFront(vec3 land, vec3 position)` | Whether something of the game at `position` stands in front of it. Both from the camera. |
 | `float horizonWater()` | How much the water of the game has turned into distant water in this pixel. |

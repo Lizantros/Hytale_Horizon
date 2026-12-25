@@ -43,10 +43,12 @@ void main() {
     uint rgb = lamps != 0u ? (s.y&0xf8f8f8u)|0x040404u : s.y;
     color = vec3(rgb&255u,(rgb>>8)&255u,(rgb>>16)&255u)/255.0;
     // As in the game's MapChunkVS.glsl. White water got its color there, after it was recorded.
-    if (kind == 7u && s.x>>22 == 18u) color *= mix(vec3(1),tint,0.8);
-    else if (kind == 7u && s.x>>22 == 20u) color = mix(color,0.88*tint,0.8);
+    uint effect = (s.x>>22)&31u;
+    if (kind == 7u && effect == 18u) color *= mix(vec3(1),tint,0.8);
+    else if (kind == 7u && effect == 20u) color = mix(color,0.88*tint,0.8);
     info = kind | ((s.x>>18)&15u)<<4 | (s.y>>24)<<8 | uint(node.w>>6)<<18;
-    if (kind == 7u && s.x>>22 == 21u) info |= 8u;
+    if (kind == 7u) info = (info&~(255u<<8)) | (s.x>>27)<<8; // its depth, see hv_depth
+    if (kind == 7u && effect == 21u) info |= 8u;
     seed = uint(block.x*73856093) ^ uint(block.y*19349663) ^ uint(block.z*83492791);
     normal = vec3(0,1,0);
     uv = corner[gl_VertexID&3];

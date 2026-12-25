@@ -701,6 +701,8 @@ void hv_modernize(HvNode *node, int version, int finest)
 {
     for (int i = 0; i < node->total; i++) {
         HvSurfel *s = &node->surfels[i];
+        if (version >= 10)
+            break; // only its water has no depth yet
         if (version >= 7) {
             // Whole faces for the models, some of them a little lower because they lie in water.
             if (version == 7 && finest && hv_kind(s) < HV_LEAF && s->place >> 22 & 1 && !hv_falls(s, 1))
@@ -709,7 +711,7 @@ void hv_modernize(HvNode *node, int version, int finest)
             continue;
         }
         float glow[GLOW] = {0};
-        if (hv_kind(s) == HV_WATER && s->place >> 22 == HV_LAVA)
+        if (hv_kind(s) == HV_WATER && hv_effect(s) == HV_LAVA)
             glow[SHINES] = 1;
         s->color = with_glow(s->color, glow);
         if (hv_kind(s) < HV_LEAF && s->place >> 31) { // light instead of the detail, for a few versions
@@ -723,7 +725,7 @@ void hv_modernize(HvNode *node, int version, int finest)
     }
 }
 
-static int is_crystal(const HvSurfel *s) { return s->place >> 22 > HV_WATER_LAST; }
+static int is_crystal(const HvSurfel *s) { return hv_effect(s) > HV_WATER_LAST; }
 static int is_object(const HvSurfel *s) { return hv_kind(s) < HV_LEAF && s->place >> 22 & 1; } // at the finest level
 
 int hv_merge(HvNode *out, const HvNode *old, const HvNode *fresh, int mesh)
@@ -744,6 +746,35 @@ int hv_merge(HvNode *out, const HvNode *old, const HvNode *fresh, int mesh)
         memcpy(list.list + list.count, fresh->surfels, (size_t)fresh->total * sizeof *list.list);
     list.count += fresh->total;
     return finish(out, &list);
+}
+
+int hv_depth_of(float blocks)
+{
+    int depth = 1;
+    while (depth < HV_DEPTHS - 1 && hv_blocks(depth + 1) <= blocks + 0.01f)
+        depth++;
+    return depth;
+}
+
+int hv_keep_depth(HvNode *node, const HvNode *before)
+{
+    uint8_t *known = NULL;
+    int none = 0;
+    for (int i = node->total - node->count[HV_WATER]; i < node->total; i++) {
+        HvSurfel *s = &node->surfels[i];
+        if (hv_depth(s))
+            continue;
+        if (!known) {
+            known = calloc(CELLS, 1);
+            for (int k = before->total - before->count[HV_WATER]; known && k < before->total; k++)
+                known[before->surfels[k].place & (CELLS - 1)] = (uint8_t)hv_depth(&before->surfels[k]);
+        }
+        const uint32_t depth = known ? known[s->place & (CELLS - 1)] : 0;
+        s->place |= depth << 27;
+        none |= !depth;
+    }
+    free(known);
+    return none;
 }
 
 int hv_add(HvNode *out, const HvNode *old, const HvNode *more)
@@ -957,8 +988,9 @@ int hv_parent(HvNode *out, const HvNode *const part[8], int finest)
     uint8_t *fine = calloc(WIDE_CELLS, 1), *low = calloc(CELLS, 1), *open = calloc(CELLS, 1);
     uint8_t *dry = calloc(CELLS, 1), *falls = calloc(CELLS, 1), *pours = calloc(CELLS, 1), *fallen = calloc(WIDE_CELLS, 1);
     Sum *herb = calloc(CELLS, sizeof *herb);
+    struct { float sum; int count; } *sounded = calloc(CELLS, sizeof *sounded); // depths of the water
     Columns *columns = calloc(1, sizeof *columns);
-    if (!dry || !falls || !pours || !fallen || !herb || !columns || !state || !faces || !queue || !sum || !leaf || !water || !solid || !border || !thin || !kept || !post || !waterEffect || !waterTop || !waterCount || !bush || !tree || !fine || !low || !open)
+    if (!dry || !falls || !pours || !fallen || !herb || !sounded || !columns || !state || !faces || !queue || !sum || !leaf || !water || !solid || !border || !thin || !kept || !post || !waterEffect || !waterTop || !waterCount || !bush || !tree || !fine || !low || !open)
         goto done;
     static const int step[6] = {-1, 1, -WIDE, WIDE, -WIDE * WIDE, WIDE * WIDE};
     read_columns(columns, part);
@@ -992,7 +1024,7 @@ int hv_parent(HvNode *out, const HvNode *const part[8], int finest)
             }
             if (kind == HV_WATER) {
                 // Colors that still need their tint do not mix with those that have it.
-                int effect = (int)(s->place >> 22);
+                int effect = hv_effect(s);
                 waterCount[coarse]++;
                 if (!waterEffect[coarse] || (waterEffect[coarse] > HV_WATER_LAST && !is_crystal(s))) {
                     waterEffect[coarse] = effect;
@@ -1000,6 +1032,10 @@ int hv_parent(HvNode *out, const HvNode *const part[8], int finest)
                 }
                 if (waterEffect[coarse] == effect)
                     accumulate(&water[coarse], rgb, sky, glow, 1);
+                if (hv_depth(s)) {
+                    sounded[coarse].sum += hv_blocks(hv_depth(s));
+                    sounded[coarse].count++;
+                }
                 int top = hv_water_top(p[1], (int)(s->color >> 24));
                 waterTop[coarse] = top > waterTop[coarse] ? top : waterTop[coarse];
                 continue;
@@ -1147,7 +1183,8 @@ int hv_parent(HvNode *out, const HvNode *const part[8], int finest)
         }
         // The edge of a shore belongs to the land, unless there is none: nothing would be drawn.
         if (waterCount[i] >= 2 || (waterCount[i] && !solid[i]))
-            push_sum(&list, p[0], p[1], p[2], HV_WATER, waterEffect[i], &water[i], waterTop[i]);
+            push_sum(&list, p[0], p[1], p[2], HV_WATER,
+                     waterEffect[i] | (sounded[i].count ? hv_depth_of(sounded[i].sum / (float)sounded[i].count) << 5 : 0), &water[i], waterTop[i]);
         // Coverage from here on is the share of the voxel's surface: four of its blocks fill it.
         if (leaf[i].weight > 0) {
             scale(&leaf[i], fminf(leaf[i].weight / 4, 1) / leaf[i].weight);
@@ -1179,6 +1216,7 @@ done:
     free(kept);
     free(post);
     free(waterEffect);
+    free(sounded);
     free(waterTop);
     free(waterCount);
     free(bush);
