@@ -63,8 +63,12 @@ mod has to do by itself what Horizon does there:
 |---|---|
 | `DeferredFS` | Light distant terrain where there is only sky. Elsewhere mix it in by `land.share`, unless `horizonInFront(land.position, position)`. |
 | `SkyFS`, `CloudsFS`, `BasicFS` for sun and moon | `if (horizonCovers()) discard;` |
+| `SkyFS`, `BasicFS` beyond a depth of 0.9995 | `gl_FragDepth = horizonBehind();` so that the wall of fog around a camera under water hides no land. |
 | `MapChunkFS` for water | Give way to what was drawn before by `horizonWater()`. |
 | `DeferredFS` and `MapChunkVS` with the game's fog | Use `horizonFog(ray)` in place of `FogParams` and `horizonMood(ray)` in place of `FogMoodParamsA`. |
+
+While the camera is under water, `horizonFog` and `horizonMood` give the game's own fog, which hides where its terrain
+ends. A mod with another fog there has to hide that itself, on distant terrain too.
 
 A mod that only changes the text of the game's lighting, and leaves what Horizon looks for, needs no such line:
 `HORIZON` and the interface are there inside `main()`, and Horizon does its part as well. Functions

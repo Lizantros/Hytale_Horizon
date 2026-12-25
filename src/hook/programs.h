@@ -7,7 +7,7 @@ enum { HORIZON_UNIT = 32, SHADE_UNIT = 40, FOG_UNIT = 41 }; // texture units of 
 
 typedef struct {
     int kind, mesh; // SHADER_*, HV_MESH_* or -1
-    int model, texture, depth, horizon, valid, fog, fogAt, looks, shade, shadeAt, cascades, tint; // uniform locations
+    int model, texture, depth, horizon, valid, fog, fogAt, looks, shade, shadeAt, cascades, tint, diving; // uniform locations
     int lights; // the list of lights that belong to objects, see lights.c
     int textureUnit, depthUnit, lightUnit, fogFrame, block, lightBlock;
     float matrix[16];

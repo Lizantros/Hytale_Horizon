@@ -1,6 +1,7 @@
 // Hytale Horizon adds this to a few of the game's own shaders. See src/hook/shaders.c.
 uniform sampler2D uHookHorizon;
 uniform int uHookHorizonValid;
+uniform int uHookHorizonDiving; // 1 while the camera is under water
 uniform vec2 uHookHorizonLooks; // seconds of the waves on distant water, negative for water without any; light of the lamps
 uniform samplerBuffer uHookHorizonShade; // see src/horizons/horizons.h
 uniform vec4 uHookHorizonShadeAt[2]; // near and far: origin x and z, twice the place of the map and 1 more when turned, strength
@@ -15,10 +16,12 @@ bool horizonCovers()
     // between the two, around trees or through the game's water.
     return uHookHorizonValid != 0 && texelFetch(uHookHorizon, ivec2(gl_FragCoord.xy), 0).a > 0.0;
 }
+// The depth of what belongs behind all land under water. Not quite the farthest, so that it still shows on nothing.
+float horizonBehind() { return uHookHorizonDiving != 0 ? 0.999999 : gl_FragCoord.z; }
 // How much of the game's water has turned into the distant water that lies just behind it.
 float horizonWater()
 {
-    if (uHookHorizonValid == 0) return 0.0;
+    if (uHookHorizonValid == 0 || uHookHorizonDiving != 0) return 0.0;
     vec4 surface = texelFetch(uHookHorizon, ivec2(gl_FragCoord.xy), 0);
     return surface.a > 0.0 && (uint(surface.g) & 65536u) != 0u ? smoothstep(0.3, 1.0, surface.b) : 0.0;
 }
@@ -67,7 +70,7 @@ float horizonKnown(vec2 place)
     return mix(both.x, both.y, part.x);
 }
 // How much of the game's fog gives way there: all of it where the land is known, and only if that goes
-// on beyond the game's own.
+// on beyond the game's own. None under water, where that is 0.
 float horizonOpen(vec3 ray)
 {
     if (uHookHorizonFogAt.x <= max(FogParams.y, 1.0)) return 0.0;
@@ -264,7 +267,7 @@ void horizonShade(vec2 uv, out vec4 result, out vec3 ray)
         float depth = horizonDepth(info), through = depth > 0.0 ? exp(-0.35 * depth / max(-normalize(ray).y, 0.2)) : 0.0;
         result.rgb = mix(result.rgb * 0.75, result.rgb * 0.4 + vec3(0.33, 0.3, 0.2) * light, through);
     }
-    if (uHookHorizonLooks.x >= 0.0 && (info & 65536u) != 0u && ray.y < 0.0) result.rgb = horizonReflect(result.rgb, ray, sky, sun);
+    if (uHookHorizonLooks.x >= 0.0 && (info & 65536u) != 0u && ray.y < 0.0 && uHookHorizonDiving == 0) result.rgb = horizonReflect(result.rgb, ray, sky, sun);
 #ifdef HORIZON_PACK
     result.rgb = horizonPacked(result.rgb);
 #endif

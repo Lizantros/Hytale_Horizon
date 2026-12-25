@@ -206,6 +206,7 @@ static void APIENTRY my_glLinkProgram(GLuint id)
             found.depth = found.kind == SHADER_LIGHTING ? r_glGetUniformLocation(id, "uDepthTexture") : -1;
             found.horizon = r_glGetUniformLocation(id, "uHookHorizon");
             found.valid = r_glGetUniformLocation(id, "uHookHorizonValid");
+            found.diving = r_glGetUniformLocation(id, "uHookHorizonDiving");
             found.looks = r_glGetUniformLocation(id, "uHookHorizonLooks");
             found.shade = r_glGetUniformLocation(id, "uHookHorizonShade");
             found.shadeAt = r_glGetUniformLocation(id, "uHookHorizonShadeAt");

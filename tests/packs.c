@@ -127,6 +127,32 @@ static void draw_guest(const char *before, const char *inside, int valid, int ex
     free(text);
 }
 
+// Under water the game's wall of fog, here at a depth of 0.5, goes behind the land at 0.6, and still shows on nothing.
+static void wall(void)
+{
+    static Picture seen;
+    char *patched = shader_patch("#version 410 core\nuniform int uDrawSkySunMoonStars;\nuniform sampler2D uStarsTexture;\nout vec4 outColor;\n"
+                                 "void main() {\noutColor = vec4(1.0);\n}\n", SHADER_SKY, packs_usual());
+    assert(patched);
+    GLuint program = build(patched), depth;
+    ((PFNGLGENRENDERBUFFERSPROC)proc("glGenRenderbuffers"))(1, &depth);
+    ((PFNGLBINDRENDERBUFFERPROC)proc("glBindRenderbuffer"))(GL_RENDERBUFFER, depth);
+    ((PFNGLRENDERBUFFERSTORAGEPROC)proc("glRenderbufferStorage"))(GL_RENDERBUFFER, GL_DEPTH_COMPONENT32F, SIDE, SIDE);
+    ((PFNGLFRAMEBUFFERRENDERBUFFERPROC)proc("glFramebufferRenderbuffer"))(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth);
+    ((PFNGLENABLEPROC)proc("glEnable"))(GL_DEPTH_TEST);
+    for (int i = 0; i < 4; i++) {
+        const float land = i & 1 ? 0.6f : 1;
+        ((PFNGLCLEARBUFFERFVPROC)proc("glClearBufferfv"))(GL_DEPTH, 0, &land);
+        r_glUseProgram(program);
+        r_glUniform1i(r_glGetUniformLocation(program, "uHookHorizonDiving"), i > 1);
+        draw(program, 0, seen);
+        assert(seen[0][0][0] == (i < 3));
+    }
+    ((PFNGLDISABLEPROC)proc("glDisable"))(GL_DEPTH_TEST);
+    ((PFNGLFRAMEBUFFERRENDERBUFFERPROC)proc("glFramebufferRenderbuffer"))(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, 0);
+    free(patched);
+}
+
 int main(int argc, char **argv)
 {
     static Picture usual, packed, seen;
@@ -137,6 +163,9 @@ int main(int argc, char **argv)
     linkProgram = (PFNGLLINKPROGRAMPROC)programs_hook("glLinkProgram", (Proc)r_glLinkProgram);
     assert(shaderSource && linkProgram);
     set_scene();
+    shaderSource = r_glShaderSource;
+    wall();
+    shaderSource = (PFNGLSHADERSOURCEPROC)programs_hook("glShaderSource", (Proc)r_glShaderSource);
 
     // What the game would get without any of this, made without the hooks.
     char *patched = shader_patch(lightingFS, SHADER_LIGHTING, packs_usual());

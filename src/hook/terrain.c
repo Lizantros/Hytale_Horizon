@@ -132,6 +132,7 @@ static void before_draw(GLsizei count, GLenum type, const void *indices, int ele
             bound = frame;
         }
     }
+    if (p->diving >= 0) r_glProgramUniform1i(programs_current_id(), p->diving, diving && litFrame == frame);
     if (p->valid >= 0) {
         int valid = litFrame == frame && horizonImage;
         r_glProgramUniform1i(programs_current_id(), p->valid, valid);

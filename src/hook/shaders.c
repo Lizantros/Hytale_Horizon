@@ -153,9 +153,13 @@ char *shader_patch(const char *source, int kind, const char *extra)
             "if (isWater(effectID) && uWaterQuality >= 1)\n"
             "        outColor0.rgb = mix(outColor0.rgb, textureLod(uRefractionTexture, gl_FragCoord.xy * uCurrentInvViewportSize, 0.0).rgb, horizonWater());\n"};
     } else {
-        // Quads far away are the sun and the moon.
-        edit[edits++] = (Edit){AT(open) + 1, 0, kind == SHADER_QUAD ? "\n    if (gl_FragCoord.z > 0.9995 && horizonCovers()) discard;\n"
-                                                                    : "\n    if (horizonCovers()) discard;\n"};
+        // Quads far away are the sun and the moon. Under water the game puts a wall in the color of its fog around the
+        // camera, where the fog ends: it goes behind all land, which shows for those who see farther there.
+        edit[edits++] = (Edit){AT(open) + 1, 0,
+            kind == SHADER_QUAD  ? "\n    if (gl_FragCoord.z > 0.9995 && horizonCovers()) discard;\n"
+                                   "    gl_FragDepth = gl_FragCoord.z > 0.9995 ? horizonBehind() : gl_FragCoord.z;\n"
+            : kind == SHADER_SKY ? "\n    if (horizonCovers()) discard;\n    gl_FragDepth = horizonBehind();\n"
+                                 : "\n    if (horizonCovers()) discard;\n"};
     }
 #undef AT
     result = apply(source, edit, edits);

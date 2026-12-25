@@ -34,7 +34,7 @@ static const char *const NOTHING = "", *const CLOUDS =
     *const FAINT = "#define USE_DEFERRED_SHADOW 1\n#define SunShadowIntensity 0.8\n",
     *const CASCADES = "#define USE_DEFERRED_SHADOW 1\n#define SunShadowIntensity 0.3\n"
     "const vec4 SunShadowCascadeStats[4] = vec4[4](vec4(20.0), vec4(80.0), vec4(400.0), vec4(0.0));\n";
-static Picture surface, plain, waves, later, dark, shaded, both, night, moon, faint, black;
+static Picture surface, dived, plain, waves, later, dark, shaded, both, night, moon, faint, black;
 static float scene[SCENE];
 static GLuint program;
 
@@ -206,6 +206,10 @@ int main(int argc, char **argv)
     light(100, 1, waves);
     light(101, 1, later);
     light(100, 0, dark);
+    glUniform1i(glGetUniformLocation(program, "uHookHorizonDiving"), 1); // no waves from below
+    light(100, 1, dived);
+    assert(!memcmp(dived, plain, sizeof plain));
+    glUniform1i(glGetUniformLocation(program, "uHookHorizonDiving"), 0);
     scene[179] = 0.1f; // the same at night
     glBufferData(GL_UNIFORM_BUFFER, sizeof scene, scene, GL_STATIC_DRAW);
     light(-1, 1, night);
