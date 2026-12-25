@@ -31,9 +31,9 @@ static void say(const char *format, ...)
 
 static int height(int x, int z) { return 100 + (int)round(12 * sin(x / 20.0) * cos(z / 25.0)); } // as in LandTest.java
 
-static void switched(const char *config, const char *expected)
+static void switched(const char *config, int offered, const char *expected)
 {
-    char *text = addon_switch_on(config);
+    char *text = addon_switch_on(config, offered);
     if (expected ? !text || strcmp(text, expected) : text != NULL) {
         printf("%s\nbecame\n%s\n", config, text ? text : "nothing");
         assert(0);
@@ -56,14 +56,16 @@ int main(int argc, char **argv)
     setvbuf(stdout, NULL, _IONBF, 0);
 
     // The settings of a world.
-    switched("{\n  \"Version\": 4,\n  \"Mods\": {}\n}", "{\n  \"Version\": 4,\n  \"Mods\": {" ENTRY "}\n}");
-    switched("{\"Mods\": { \"A:B\": {\"Enabled\": false}}}", "{\"Mods\": {" ENTRY ", \"A:B\": {\"Enabled\": false}}}");
-    switched("{\"Backup\": {\"Mods\": {}}}", "{\n  \"Mods\": {" ENTRY "\n  },\"Backup\": {\"Mods\": {}}}");
-    switched("{}", "{\n  \"Mods\": {" ENTRY "\n  }}");
-    switched("{\"Mods\": {\"Horizon:LandAhead\": {\"Enabled\": false}}}", NULL); // the player's choice
-    switched("{\"Name\": \"\\\"Mods\\\": {}\", \"Mods\": 3}", NULL);
-    switched("{\"Mods\": {}", NULL); // cut
-    switched("", NULL);
+    switched("{\n  \"Version\": 4,\n  \"Mods\": {}\n}", 0, "{\n  \"Version\": 4,\n  \"Mods\": {" ENTRY "}\n}");
+    switched("{\"Mods\": { \"A:B\": {\"Enabled\": false}}}", 0, "{\"Mods\": {" ENTRY ", \"A:B\": {\"Enabled\": false}}}");
+    switched("{\"Backup\": {\"Mods\": {}}}", 0, "{\n  \"Mods\": {" ENTRY "\n  },\"Backup\": {\"Mods\": {}}}");
+    switched("{}", 0, "{\n  \"Mods\": {" ENTRY "\n  }}");
+    switched("{\"Mods\": {\"Horizon:LandAhead\": {\"Enabled\": false}}}", 1, NULL); // the player's choice
+    switched("{\"Mods\": {\"Horizon:LandAhead\": {\"Enabled\": false}}}", 0, "{\"Mods\": {\"Horizon:LandAhead\": {\"Enabled\": true}}}");
+    switched("{\"Mods\": {\"Horizon:LandAhead\": {\"Enabled\": true}}}", 0, NULL);
+    switched("{\"Name\": \"\\\"Mods\\\": {}\", \"Mods\": 3}", 0, NULL);
+    switched("{\"Mods\": {}", 0, NULL); // cut
+    switched("", 0, NULL);
     snprintf(path, sizeof path, "%s/Saves", argv[2]);
     mkdir(argv[2], 0755), mkdir(path, 0755);
     strcat(path, "/one");

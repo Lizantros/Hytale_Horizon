@@ -56,13 +56,21 @@ static int is_whole(const char *at)
     return 0;
 }
 
-char *addon_switch_on(const char *config)
+char *addon_switch_on(const char *config, int offered)
 {
     const char *all = after_space(config);
     if (!strncmp(all, "\xEF\xBB\xBF", 3)) all = after_space(all + 3);
     if (*all != '{' || !is_whole(all)) return NULL;
     const char *mods = value_of(all, "Mods");
-    if (mods && (*mods != '{' || value_of(mods, NAME))) return NULL;
+    if (mods && *mods != '{') return NULL;
+    const char *entry = mods ? value_of(mods, NAME) : NULL, *enabled = entry && *entry == '{' ? value_of(entry, "Enabled") : NULL;
+    if (entry) {
+        static const char OFF[] = "false";
+        if (offered || !enabled || strncmp(enabled, OFF, sizeof OFF - 1)) return NULL;
+        char *on = malloc(strlen(config));
+        if (on) sprintf(on, "%.*strue%s", (int)(enabled - config), config, enabled + sizeof OFF - 1);
+        return on;
+    }
     const char *into = (mods ? mods : all) + 1;
     const char *comma = *after_space(into) == '}' ? "" : ",";
     const size_t size = strlen(config) + 200;
@@ -115,17 +123,39 @@ static int install(const char *config)
     return ok;
 }
 
+// Whether the world has had the add-on before: there is a mark, or what the add-on itself wrote. `path` becomes the mark.
+static int was_offered(const char *config, char path[PATH_MAX])
+{
+    static const char *const names[] = {"done.txt", "progress.txt"};
+    const int folder = (int)(strrchr(config, '/') - config);
+    snprintf(path, PATH_MAX, "%.*s/mods", folder, config);
+    mkdir(path, 0755);
+    strcat(path, "/Horizon_LandAhead");
+    mkdir(path, 0755);
+    const size_t end = strlen(path);
+    int found = 0;
+    // It writes into a folder for each of the worlds of a save, and the first is always this one.
+    for (int i = 0; i < 2; i++) {
+        snprintf(path + end, PATH_MAX - end, "/default/%s", names[i]);
+        found |= !access(path, F_OK);
+    }
+    snprintf(path + end, PATH_MAX - end, "/offered.txt");
+    return found || !access(path, F_OK);
+}
+
 // The game has just written the settings of a world, and starts its server half a second later.
 static void opening(const char *config)
 {
     if (!setting[SET_AHEAD] || setting[SET_TERRAIN] != 2 || strlen(config) > PATH_MAX - 64) return;
     size_t size = 0;
-    char *text = NULL, *changed = NULL;
+    char *text = NULL, *changed = NULL, mark[PATH_MAX];
+    const int offered = was_offered(config, mark);
     if (!install(config)) log_line(PROBLEM "land ahead: the add-on cannot be put among the mods of the game: %s", strerror(errno));
     else if (!(text = read_all(config, &size))) log_line(PROBLEM "land ahead: the settings of the world cannot be read: %s", strerror(errno));
-    else if (!(changed = addon_switch_on(text))) log_line("land ahead: the add-on is known in this world already, on or off as the player chose");
+    else if (!(changed = addon_switch_on(text, offered))) log_line("land ahead: the add-on is known in this world already, on or off as the player chose");
     else if (!write_all(config, changed, strlen(changed))) log_line(PROBLEM "land ahead: the add-on cannot be switched on in the world: %s", strerror(errno));
     else log_line("land ahead: the add-on is switched on in this world");
+    if (text && !offered) write_all(mark, "1\n", 2);
     free(text);
     free(changed);
 }

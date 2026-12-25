@@ -103,8 +103,8 @@ the worker is busy, the last view serves again.
 
 In solo worlds, when the player chooses so, land appears that they have not seen yet. The game itself makes it, out of
 the seed: Horizon has no generator of its own. `addon/` is a mod for the game's server in Java. `hook/addon.c` puts it
-among the mods of the game and switches it on in the settings of a solo world just before that opens, unless the player
-has decided there themselves.
+among the mods of the game and switches it on in the settings of a solo world just before that opens. It does so once for
+each world, even where the list of mods says "off": after that, what the list says is the player's choice.
 
 The add-on lets the world's generator work out chunks at low priority, two at a time, and throws them away once it has
 written what shows of them: nothing is loaded, changed or saved in the world. The files are those of level 0 of
