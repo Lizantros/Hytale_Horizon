@@ -21,13 +21,14 @@ import java.util.logging.Level;
 /**
  * Makes land ahead of the player for Hytale Horizon, out of the seed of their own solo world. It does nothing until
  * Horizon asks, nothing on a server, and nothing once the world is open to other players. The land is only made to be
- * looked at: no chunk of the world is loaded, changed or saved.
+ * looked at: no chunk of the world is loaded, changed or saved. Whereabouts tells other mods which biome that is.
  */
 public final class LandAhead extends JavaPlugin {
     private static final int FAILURES = 5; // in a row, after which it gives up
     private volatile boolean stops, told;
     private final Privacy privacy = new Privacy();
-    private Thread worker;
+    private Thread worker, teller;
+    private Whereabouts whereabouts;
     private final Looks looks = new Looks();
 
     public LandAhead(JavaPluginInit init) {
@@ -42,11 +43,18 @@ public final class LandAhead extends JavaPlugin {
         }
         getEventRegistry().<SingleplayerRequestAccessEvent>registerGlobal(SingleplayerRequestAccessEvent.class,
             e -> privacy.note(e.getAccess()));
-        worker = new Thread(this::run, "Horizon land ahead");
-        worker.setDaemon(true);
-        worker.setPriority(Thread.MIN_PRIORITY);
-        worker.start();
+        whereabouts = new Whereabouts(getDataDirectory());
+        worker = begin(this::run, "Horizon land ahead");
+        teller = begin(this::tell, "Horizon whereabouts"); // not the same: one area of land takes a while
         getLogger().at(Level.INFO).log("Land ahead waits for what Horizon asks");
+    }
+
+    private static Thread begin(Runnable what, String name) {
+        Thread thread = new Thread(what, name);
+        thread.setDaemon(true);
+        thread.setPriority(Thread.MIN_PRIORITY);
+        thread.start();
+        return thread;
     }
 
     @Override
@@ -54,16 +62,45 @@ public final class LandAhead extends JavaPlugin {
         stops = true;
         if (worker != null) {
             worker.interrupt();
+            teller.interrupt();
+            whereabouts.end();
         }
     }
 
-    private boolean isAlone() {
+    private synchronized boolean isAlone() {
         boolean alone = privacy.isAlone();
         if (privacy.whyShared() != null && !told) {
             told = true;
             getLogger().at(Level.INFO).log("Land ahead stops in this world: %s", privacy.whyShared());
         }
         return alone;
+    }
+
+    /** Until others may join, which ends it for good. */
+    private void tell() {
+        int failures = 0;
+        while (!stops && failures < FAILURES && privacy.whyShared() == null) {
+            try {
+                if (isAlone()) {
+                    whereabouts.tell();
+                }
+                failures = 0;
+            } catch (InterruptedException e) {
+                return;
+            } catch (Throwable e) {
+                if (stops) {
+                    return;
+                }
+                failures++;
+                getLogger().at(Level.WARNING).log("Whereabouts: %s", describe(e));
+            }
+            try {
+                Thread.sleep(1000);
+            } catch (InterruptedException e) {
+                return;
+            }
+        }
+        whereabouts.end();
     }
 
     private void run() {

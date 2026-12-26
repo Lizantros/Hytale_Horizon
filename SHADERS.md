@@ -126,3 +126,19 @@ Distant Horizons for Minecraft gives shader packs programs of their own for its 
 (`dh_terrain`, `dh_water`), its depth, and a define that tells they are there. Here the land is
 already drawn when the lighting begins, so a pack does not draw it, and gets color, normal, light and
 place of each pixel instead. `HORIZON` is that define.
+
+## The biome around the player
+
+In a solo world Horizon's add-on writes, once a second, where the player is. A mod that called `HorizonRegisterMod` gets
+this even when the player did not choose land ahead; then no land is made. The file is
+`<save>/mods/Horizon_LandAhead/<world>/land.txt`, one line:
+
+```
+Env_Zone1_Swamps 1720.2 96.7 -2996.0 1798297242
+```
+
+These are the name of the environment in the game's data, or `-` where a place has none, then x, y, z, and the seconds
+since 1970. Caves have names of their own. The file is replaced as a whole, and deleted when the player leaves that
+world. One that is more than about five seconds old was left by a crash: take the biome as unknown then, and also when
+there is no file. That is always so in multiplayer, in a world open to others, and when the player switched the add-on
+off in the world's list of mods. On Windows read it at once and close it, and allow others to delete it meanwhile.

@@ -5,12 +5,17 @@ import com.hypixel.hytale.server.core.io.ServerManager;
 import com.hypixel.hytale.server.core.modules.singleplayer.SingleplayerModule;
 import com.hypixel.hytale.server.core.plugin.JavaPluginInit;
 import com.hypixel.hytale.server.core.plugin.PluginBase;
+import com.hypixel.hytale.server.core.universe.PlayerRef;
 import com.hypixel.hytale.server.core.universe.Universe;
+import com.hypixel.hytale.server.core.universe.world.World;
+import com.hypixel.hytale.server.core.universe.world.chunk.section.EnvironmentSection;
+import com.hypixel.hytale.server.core.universe.world.storage.ChunkGrid;
 import com.hypixel.hytale.server.core.universe.world.storage.ChunkStore;
 import com.hypixel.hytale.server.core.universe.world.worldgen.GeneratedBlockChunk;
 import com.hypixel.hytale.server.core.universe.world.worldgen.GeneratedChunk;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import org.joml.Vector3d;
 
 /** The whole add-on in a stand-in for the game: it works in a world of one player, and ends once others may join. */
 public final class AddonTest {
@@ -38,6 +43,40 @@ public final class AddonTest {
         addon.shutdown();
     }
 
+    /** The first words of land.txt after a while, "" without it, and never an old one. */
+    private static String told(Path world) throws Exception {
+        Thread.sleep(2200);
+        if (!Files.exists(world.resolve("land.txt"))) return "";
+        String line = Files.readString(world.resolve("land.txt"));
+        int last = line.lastIndexOf(' ');
+        if (Math.abs(System.currentTimeMillis() / 1000 - Long.parseLong(line.substring(last + 1).trim())) > 2) throw new AssertionError("old: " + line);
+        return line.substring(0, last);
+    }
+
+    private static void whereabouts(Path folder, LandAhead addon) throws Exception {
+        World world = Universe.get().getWorlds().get("default");
+        PlayerRef player = new PlayerRef();
+        check(told(folder).isEmpty(), addon, "nobody is there yet");
+        world.here.add(player);
+        check(told(folder).equals("Env_Zone3_Swamps -40.0 97.5 1720.3"), addon, "the place of the player: " + told(folder));
+        check(ChunkGrid.ASKED.getLast().equals("-41 97 1720"), addon, "the block they are in");
+        ChunkGrid.loaded = false;
+        player.transform.position = new Vector3d(1, 500, 2);
+        check(told(folder).startsWith("Env_Zone3_Swamps -40.0"), addon, "the last place until the land is loaded");
+        ChunkGrid.loaded = true;
+        EnvironmentSection.here = 0;
+        check(told(folder).equals("- 1.0 500.0 2.0"), addon, "a place without an environment, high above the land");
+        world.paused = true;
+        EnvironmentSection.here = 4;
+        check(told(folder).equals("- 1.0 500.0 2.0"), addon, "the same in a pause");
+        world.paused = false;
+        check(told(folder).startsWith("Env_Zone4_Swamps"), addon, "and it goes on");
+        world.here.clear();
+        check(told(folder).isEmpty(), addon, "the player has left");
+        world.here.add(player);
+        check(!told(folder).isEmpty(), addon, "and is back");
+    }
+
     public static void main(String[] args) throws Exception {
         PluginBase.folder = Path.of(args[0]);
         Path world = Files.createDirectories(PluginBase.folder.resolve("default"));
@@ -54,8 +93,10 @@ public final class AddonTest {
         Universe.get().players = 1;
         for (int i = 0; i < 100 && !Files.exists(world.resolve("done.txt")); i++) Thread.sleep(100);
         check(Files.exists(world.resolve("done.txt")) && Files.exists(world.resolve("v0.0.0.bin")), addon, "land in a solo world");
+        whereabouts(world, addon);
         SingleplayerModule.ONLY.requested = Access.Friend;
         Thread.sleep(1500);
+        check(!Files.exists(world.resolve("land.txt")), addon, "no whereabouts once others may join");
         int made = ChunkStore.MADE.get();
         SingleplayerModule.ONLY.requested = Access.Private;
         try (var files = Files.newDirectoryStream(world, "v0.*")) {

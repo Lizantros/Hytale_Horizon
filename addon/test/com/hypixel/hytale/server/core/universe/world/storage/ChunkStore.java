@@ -7,7 +7,7 @@ import com.hypixel.hytale.server.core.work.WorkItem;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** With a generator of nothing but air. */
-public class ChunkStore {
+public class ChunkStore extends ChunkGrid {
     public static final AtomicInteger MADE = new AtomicInteger();
     public IWorldGen getGenerator() {
         return (seed, index, x, z) -> {

@@ -109,7 +109,7 @@ each world, even where the list of mods says "off": after that, what the list sa
 The add-on lets the world's generator work out chunks at low priority, two at a time, and throws them away once it has
 written what shows of them: nothing is loaded, changed or saved in the world. The files are those of level 0 of
 `world.c`, for 8 by 8 chunks. `take_ahead` in `world.c` puts them where nothing was recorded, and deletes them.
-`ahead.h` tells which files both sides share.
+`ahead.h` tells which files both sides share. `Whereabouts.java` tells other mods which biome the player is in.
 
 **Never in multiplayer.** `place.c` names no folder for a server or a passing dimension, so nothing is asked for. The
 add-on does nothing on a server, and stops for good once a solo world is opened to others. Caves are left out: whatever

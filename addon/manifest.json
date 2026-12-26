@@ -2,7 +2,7 @@
   "Group": "Horizon",
   "Name": "LandAhead",
   "Version": "1.0.0",
-  "Description": "Makes land ahead of you for Hytale Horizon, in solo worlds alone. Does nothing until you choose it in Horizon's menu.",
+  "Description": "For Hytale Horizon, in solo worlds alone. Makes land ahead of you if you choose it in Horizon's menu, and tells shader mods which biome you are in.",
   "Authors": [{"Name": "Hytale Horizon"}],
   "Website": "https://github.com/Lizantros/Hytale_Horizon",
   "ServerVersion": "*",
