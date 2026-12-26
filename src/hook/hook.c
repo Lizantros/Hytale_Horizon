@@ -209,6 +209,7 @@ EXPORT bool SDL_GL_SwapWindow(void *target)
 // beside the one of this menu. See menu_register for what the two functions may do. Returns 1 when the button is drawn here.
 EXPORT int HorizonRegisterMod(const char *name, void (*open)(void), int (*is_open)(void))
 {
+    addon_for_companion();
     int fits = setting[SET_HOOK] && setting[SET_OVERLAY] && menu_register(name, open, is_open);
     log_line("the mod %.31s asks for a button on the settings page: %s", name ? name : "?", fits ? "yes" : "no room");
     return fits;

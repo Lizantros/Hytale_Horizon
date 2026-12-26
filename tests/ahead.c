@@ -74,6 +74,20 @@ int main(int argc, char **argv)
     write_text(path, "{\"Mods\": {}}");
     addon_follow();
     assert(!tell); // not chosen
+    companion = 1; // but another mod wants to know where the player is, even without any distant terrain
+    addon_follow();
+    assert(tell);
+    tell(path);
+    size_t length;
+    char *shared = read_all(path, &length);
+    assert(shared && !strcmp(shared, "{\"Mods\": {" ENTRY "}}"));
+    free(shared);
+    write_text(path, "{\"Mods\": {}}");
+    companion = 0;
+    tell(path); // without one, and without a choice, nothing
+    shared = read_all(path, &length);
+    assert(shared && !strcmp(shared, "{\"Mods\": {}}"));
+    free(shared);
     setting[SET_AHEAD] = 32, setting[SET_TERRAIN] = 2;
     addon_follow();
     tell(path);

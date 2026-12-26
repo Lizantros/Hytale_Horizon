@@ -143,10 +143,12 @@ static int was_offered(const char *config, char path[PATH_MAX])
     return found || !access(path, F_OK);
 }
 
+static int companion; // another mod is there, which reads where the player is
+
 // The game has just written the settings of a world, and starts its server half a second later.
 static void opening(const char *config)
 {
-    if (!setting[SET_AHEAD] || setting[SET_TERRAIN] != 2 || strlen(config) > PATH_MAX - 64) return;
+    if (!((setting[SET_AHEAD] && setting[SET_TERRAIN] == 2) || companion) || strlen(config) > PATH_MAX - 64) return;
     size_t size = 0;
     char *text = NULL, *changed = NULL, mark[PATH_MAX];
     const int offered = was_offered(config, mark);
@@ -160,10 +162,12 @@ static void opening(const char *config)
     free(changed);
 }
 
+void addon_for_companion(void) { companion = 1; }
+
 void addon_follow(void)
 {
     static int following;
-    if (!setting[SET_AHEAD]) return;
+    if (!setting[SET_AHEAD] && !companion) return;
     if (!following++) hp_on_opening(opening);
     hp_poll(); // in the menus of the game too, where nothing else asks
 }
