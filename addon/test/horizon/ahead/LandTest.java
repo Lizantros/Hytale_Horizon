@@ -11,6 +11,7 @@ import java.util.concurrent.CompletableFuture;
 /** Land of a made-up generator, from the wish to the files. Argument: a new folder, where they stay for tests/ahead.sh. */
 public final class LandTest {
     private static int made;
+    private static long room = Land.SPARE;
 
     private static Look look(Look.Kind kind, float r, float g, float b) {
         Look look = new Look(kind);
@@ -164,12 +165,15 @@ public final class LandTest {
             made++;
             return CompletableFuture.supplyAsync(() -> hills(x, z));
         };
-        Land land = new Land(folder, generator);
+        Land land = new Land(folder, generator, () -> room);
         land.listen();
         check(land.asked() == 0 && !land.work(), "nothing without a wish");
         ask(folder, 4, 4, 12, 7);
         land.listen();
-        check(land.asked() == 7 && land.work(), "the first area");
+        room--;
+        check(!land.work() && land.isCramped() && made == 0, "nothing on a disk that is nearly full");
+        room++;
+        check(land.asked() == 7 && land.work() && !land.isCramped(), "the first area");
         check(files(folder).equals(Set.of("v0.0.0.bin")), "the nearest first");
         int first = made;
         check(first == 96, "with the chunks around it, but not the corners: " + first);
@@ -180,7 +184,7 @@ public final class LandTest {
 
         // The player clears the terrain just after it began: the same areas are made again.
         Path cleared = Files.createDirectories(folder.resolve("cleared"));
-        Land twice = new Land(cleared, generator);
+        Land twice = new Land(cleared, generator, () -> room);
         ask(cleared, 4, 4, 12, 1);
         twice.listen();
         check(twice.work(), "an area to clear");
@@ -192,7 +196,7 @@ public final class LandTest {
 
         // Another session goes on where this one ended, and a wish for nothing ends it.
         int already = made;
-        Land later = new Land(folder, generator);
+        Land later = new Land(folder, generator, () -> room);
         ask(folder, 4, 4, 12, 8);
         later.listen();
         check(!later.work() && made == already, "nothing twice");

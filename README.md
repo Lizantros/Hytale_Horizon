@@ -114,8 +114,10 @@ The menu is in English, and can be switched to French.
 - **Land ahead**, on the first page of the menu, shows land you have not been to yet in your own solo worlds: 16 to 128
   chunks around you, made by the game out of the seed. It is off until you choose it, and begins the next time you open
   the world. Horizon then adds a small mod, **LandAhead**, to that world; you can switch it off in the world's list of
-  mods. It never works in multiplayer, and stops when you open your world to others. With the shader mod Mizue the
-  small mod is added in any case: it tells Mizue which biome you are in, and makes no land unless you chose it.
+  mods. A full circle of 128 chunks takes about 2 GB of disk space in each world, and more as you travel; it waits while
+  your disk has less than 5 GB left. It never works in multiplayer, and stops when you open your world to others. With
+  the shader mod Mizue the small mod is added in any case: it tells Mizue which biome you are in, and makes no land
+  unless you chose it.
 - Distant terrain costs graphics power. If the game gets slow, choose a shorter distance in the
   menu, set **Distant detail** to Low on its page **Looks**, or lower the view distance of the game.
   High and Ultra show more detail and cost more. **Automatic detail** lowers it only while the game

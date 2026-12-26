@@ -25,7 +25,7 @@ import java.util.logging.Level;
  */
 public final class LandAhead extends JavaPlugin {
     private static final int FAILURES = 5; // in a row, after which it gives up
-    private volatile boolean stops, told;
+    private volatile boolean stops, told, toldRoom;
     private final Privacy privacy = new Privacy();
     private Thread worker, teller;
     private Whereabouts whereabouts;
@@ -113,6 +113,10 @@ public final class LandAhead extends JavaPlugin {
                 if (isAlone()) {
                     Land land = wanted(lands);
                     worked = land != null && land.work();
+                    if (land != null && land.isCramped() && !toldRoom) {
+                        toldRoom = true;
+                        getLogger().at(Level.WARNING).log("Land ahead waits: the disk has less than %s GB left", Land.SPARE >> 30);
+                    }
                 }
                 failures = 0;
                 pause = worked ? 0 : 1000;
@@ -158,7 +162,8 @@ public final class LandAhead extends JavaPlugin {
             if (!world.isAlive() || !Files.isDirectory(folder)) {
                 continue;
             }
-            Land land = lands.computeIfAbsent(world.getName(), name -> new Land(folder, (x, z) -> make(world, x, z)));
+            Land land = lands.computeIfAbsent(world.getName(), name -> new Land(folder, (x, z) -> make(world, x, z),
+                () -> Files.getFileStore(folder).getUsableSpace()));
             land.listen();
             if (land.asked() > (latest == null ? 0 : latest.asked())) {
                 latest = land;

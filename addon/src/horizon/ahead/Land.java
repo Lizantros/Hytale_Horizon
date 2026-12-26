@@ -25,10 +25,17 @@ final class Land {
         CompletableFuture<Column> make(int x, int z);
     }
 
+    /** How many bytes the disk still has. */
+    interface Room {
+        long left() throws IOException;
+    }
+
     private static final int SIDE = AreaFile.SIDE, RING = SIDE + 2;
     private static final int AT_ONCE = 2;  // chunks, so that the game keeps the processor
     private static final int KNOWN = 160;   // chunks kept in memory
     private static final int WAITING = 16; // files that Horizon has not taken yet
+    /** What land ahead leaves free on the disk: a full circle of it takes about two gigabytes. */
+    static final long SPARE = 5L << 30;
     private static final long SLOW = 60;   // seconds for one chunk
     /** The first line of the list of what was made. Another number when land comes to look different: all is made again. */
     private static final String LOOK = "look 2";
@@ -37,15 +44,18 @@ final class Land {
 
     private final Path folder;
     private final Generator generator;
+    private final Room room;
+    private boolean cramped;
     private Wish wish = Wish.NONE;
     private final Set<Area> done = new HashSet<>();
     private List<Area> left = new ArrayList<>(); // the nearest last
     private int all;
     private final Map<Area, Surface> known = new LinkedHashMap<>(); // chunks around areas that are done, the oldest first
 
-    Land(Path folder, Generator generator) {
+    Land(Path folder, Generator generator, Room room) {
         this.folder = folder;
         this.generator = generator;
+        this.room = room;
     }
 
     long asked() {
@@ -120,9 +130,18 @@ final class Land {
         return waiting >= WAITING;
     }
 
+    /** Whether it waits because the disk is nearly full. */
+    boolean isCramped() {
+        return cramped;
+    }
+
     /** Makes one area. Returns whether it did: there may be nothing to do, or Horizon may be busy or gone. */
     boolean work() throws IOException, InterruptedException {
         if (left.isEmpty() || isFull()) {
+            return false;
+        }
+        cramped = room.left() < SPARE;
+        if (cramped) {
             return false;
         }
         Area area = left.getLast();
