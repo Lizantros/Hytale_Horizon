@@ -16,8 +16,9 @@ int first_row(int page)
 int row_index(int which)
 {
     const Setting *info = &settingInfo[which];
+    const int last = row_last(which);
     for (int i = 0; i < info->count; i++)
-        if (info->value[i] == setting[which]) return i;
+        if (info->value[i] == setting[which]) return i < last ? i : last;
     return 0;
 }
 

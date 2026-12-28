@@ -200,6 +200,11 @@ int main(int argc, char **argv)
     settle(1920, 1080);
     tap(79); tap(79);
     assert(setting[SET_FRAMEGEN] == 1);
+    setting[SET_FRAMEGEN] = 5; // chosen with another card: it counts as the most that this one can do
+    assert(row_index(SET_FRAMEGEN) == 1);
+    tap(80);
+    assert(setting[SET_FRAMEGEN] == 0);
+    tap(79);
     facts.generated = 5;
     settle(1920, 1080);
     tap(79);
