@@ -22,4 +22,4 @@ double wide(const char *text);
 // One line centred on `y`, in a room of `w`, shortened when it does not fit. Returns its width.
 double write_line(const char *text, double x, double y, double w, double size, int weight, unsigned color, int side);
 void paint_image(const Image *image, double x, double y, double w, double h, double side, double top); // its borders keep their size
-void write_lines(const char *text, double x, double y, double w, int lines, double size, unsigned color);
+int write_lines(const char *text, double x, double y, double w, int lines, double size, unsigned color); // returns 0 when not all of it fits

@@ -7,7 +7,7 @@
 #include "menu/rows.h"
 
 enum { MENU_W = 800, MENU_H = 640, TOP = 24, RAIL = 62, RADIUS = 31, STEP = 118, PANEL = 136, PANEL_W = 636, PANEL_H = 548,
-       ROWS = TOP + 92, ROW = 50, FACT_ROW = 36, CONTROL_W = 240, FOOT = TOP + 396, CLOSE = PANEL + PANEL_W - 38, KEYBAR = TOP + PANEL_H + 12 };
+       HELP_LINES = 3, ROWS = TOP + 92, ROW = 50, FACT_ROW = 36, CONTROL_W = 240, FOOT = TOP + 396, CLOSE = PANEL + PANEL_W - 38, KEYBAR = TOP + PANEL_H + 12 };
 
 enum { HIT_NONE, HIT_CLOSE, HIT_PAGE, HIT_ROW, HIT_LESS, HIT_MORE };
 typedef struct {

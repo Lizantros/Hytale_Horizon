@@ -106,11 +106,11 @@ static void draw_act(const Row *it, const MenuFacts *facts, double x, double w)
                                              : "Its distant terrain (%s) is deleted for good. It only comes back where you go again.",
                  facts->here < 0 ? "…" : size);
         write_line(title, x, FOOT + 24, w, 16, 700, RED, LEFT_OF);
-        write_lines(help, x, FOOT + 50, w, 3, 14, INK);
+        write_lines(help, x, FOOT + 50, w, HELP_LINES, 14, INK);
         return;
     }
     write_line(SAY(it->name), x, FOOT + 24, w, 16, 700, INK, LEFT_OF);
-    write_lines(SAY(it->help), x, FOOT + 50, w, 3, 14, MUTED);
+    write_lines(SAY(it->help), x, FOOT + 50, w, HELP_LINES, 14, MUTED);
     const char *news = "";
     if (menu.did == it->which && !menu.well) news = french() ? "Cela n'a pas fonctionné." : "That did not work.";
     else if (menu.did == ACT_COPY && it->which == ACT_COPY) news = french() ? "Copié : vous pouvez le coller." : "Copied: you can paste it now.";
@@ -181,7 +181,7 @@ static void draw_foot(const MenuFacts *facts)
     box(PANEL + 16, FOOT, PANEL_W - 32, 1, 0, LINE, 1);
     if (it->kind == ACTION) { draw_act(it, facts, x, w); return; }
     write_line(SAY(it->name), x, FOOT + 24, w, 16, 700, INK, LEFT_OF);
-    write_lines(SAY(it->help), x, FOOT + 50, w, 3, 14, MUTED);
+    write_lines(SAY(it->help), x, FOOT + 50, w, HELP_LINES, 14, MUTED);
     unsigned color = MUTED;
     int standard = 0;
     while (settingInfo[it->which].value[standard] != settingInfo[it->which].standard) standard++;

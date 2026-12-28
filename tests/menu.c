@@ -169,6 +169,18 @@ int main(int argc, char **argv)
     // F9 hides distant terrain and Ctrl+F9 compares, with the menu open or not; the game sees neither.
     assert(key(66, 1) && key(66, 0) && menu_hides() && !menu_compares() && key(66, 1) && key(66, 0) && !menu_hides());
 
+    // Each help text has room, in both languages, and a little more: other computers have wider fonts.
+    assert(wide("a") > 1); // while something is drawn on
+    for (int language = 1; language <= 2; language++) {
+        setting[SET_LANGUAGE] = language;
+        for (int row = 0; row < ROWS_COUNT; row++) {
+            if (rows[row].kind == FACT || write_lines(SAY(rows[row].help), PANEL + 32, FOOT + 50, (PANEL_W - 64) * 0.92, HELP_LINES, 14, MUTED)) continue;
+            fprintf(stderr, "too long: %s\n", SAY(rows[row].help));
+            assert(0);
+        }
+    }
+    setting[SET_LANGUAGE] = 1;
+
     // The mouse: arrows of a choice, a page, a switch.
     settle(1920, 1080);
     double middle = PANEL + PANEL_W - 32 - CONTROL_W / 2.0, distance = ROWS + ROW * 1.5;

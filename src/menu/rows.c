@@ -18,9 +18,9 @@ const Row rows[ROWS_COUNT] = {
      {{"1,024 blocks", "1 024 blocs"}, {"2,048 blocks", "2 048 blocs"}, {"4,096 blocks", "4 096 blocs"}, {"8,192 blocks", "8 192 blocs"}}},
     {PAGE_TERRAIN, CHOICE, SET_AHEAD, {"Land ahead (solo)", "Terrain d'avance (solo)"},
      {"Makes land you have not seen yet out of the seed of your solo world, this many chunks around you. Adds a small part "
-      "to the world's own server, from the next time you open the world. 128 can take 1 GB of the disk. Never in multiplayer.",
-      "Crée depuis la graine de votre monde solo le terrain que vous n'avez pas encore vu, sur ce nombre de tronçons autour de "
-      "vous. Ajoute un petit module au serveur du monde, dès sa prochaine ouverture. 128 peut prendre 1 Go sur le disque. Jamais en multijoueur."},
+      "to the world's own server, from the next time you open the world. 128 takes 2 GB or more of the disk. Never in multiplayer.",
+      "Crée le terrain pas encore vu de votre monde solo depuis sa graine, sur ce nombre de tronçons autour de vous. Ajoute "
+      "un petit module au serveur du monde, dès sa prochaine ouverture. 128 prend 2 Go ou plus. Jamais en multijoueur."},
      {{"Off", "Désactivé"}, {"16 chunks", "16 tronçons"}, {"32 chunks", "32 tronçons"}, {"64 chunks", "64 tronçons"}, {"128 chunks", "128 tronçons"}}},
     {PAGE_TERRAIN, FACT, FACT_AHEAD, {"Land ahead", "Terrain d'avance"}, SAME(""), {SAME("")}},
     {PAGE_TERRAIN, FACT, FACT_WORLD, {"World", "Monde"}, SAME(""), {SAME("")}},

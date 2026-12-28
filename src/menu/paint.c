@@ -177,7 +177,7 @@ double write_line(const char *text, double x, double y, double w, double size, i
     return width;
 }
 
-void write_lines(const char *text, double x, double y, double w, int lines, double size, unsigned color)
+int write_lines(const char *text, double x, double y, double w, int lines, double size, unsigned color)
 {
     font(size, 400);
     while (*text && lines--) {
@@ -198,4 +198,5 @@ void write_lines(const char *text, double x, double y, double w, int lines, doub
         text += fits;
         while (*text == ' ') text++;
     }
+    return !*text;
 }
