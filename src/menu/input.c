@@ -237,6 +237,7 @@ static int event_locked(const Event *event)
                 press((int)key);
             return 1;
         }
+        if (event->key.repeat) return menu.open && !menu.lent; // of a key that went down for the game: its release is too
         if (key == (unsigned)setting[SET_KEY]) {
             menu.keys[key] = 1;
             open_menu(!menu.open);

@@ -157,6 +157,15 @@ int main(int argc, char **argv)
     assert(keys[W] && !keys[CTRL] && settle(1920, 1080).alpha < 0.5f);
     assert(key(CTRL, 0) && menu_captures() && !key(W, 0));
 
+    // A key that the game has seen go down stays the game's when Ctrl is let go first, or the menu opens meanwhile: it
+    // sees none of the repeats, but the release.
+    Any repeats = {.event = {.type = KEY_DOWN, .key = {.code = W, .down = 1, .repeat = 1}}};
+    assert(key(CTRL, 1) && !key(W, 1) && !menu_event(&repeats) && key(CTRL, 0) && menu_event(&repeats) && !key(W, 0));
+    tap(HOME);
+    assert(!key(W, 1) && !menu_event(&repeats));
+    tap(HOME);
+    assert(menu_captures() && menu_event(&repeats) && !key(W, 0));
+
     // F9 hides distant terrain and Ctrl+F9 compares, with the menu open or not; the game sees neither.
     assert(key(66, 1) && key(66, 0) && menu_hides() && !menu_compares() && key(66, 1) && key(66, 0) && !menu_hides());
 
