@@ -95,7 +95,7 @@ public final class AddonTest {
         check(Files.exists(world.resolve("done.txt")) && Files.exists(world.resolve("v0.0.0.bin")), addon, "land in a solo world");
         whereabouts(world, addon);
         SingleplayerModule.ONLY.requested = Access.Friend;
-        Thread.sleep(1500);
+        for (int i = 0; i < 50 && Files.exists(world.resolve("land.txt")); i++) Thread.sleep(100); // it looks once a second
         check(!Files.exists(world.resolve("land.txt")), addon, "no whereabouts once others may join");
         int made = ChunkStore.MADE.get();
         SingleplayerModule.ONLY.requested = Access.Private;
