@@ -5,6 +5,7 @@
 
 #define STILL 20.0 // seconds in one place before it counts
 #define GONE 10.0  // seconds in plain view without its light before it does not
+#define FAR 512.0f // blocks away, where the game neither lists it nor sends the land around it
 
 typedef struct {
     HzLamp lamp;
@@ -24,6 +25,21 @@ static float apart(const float a[3], const float b[3])
 static float dot(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 static int is_steady(const Lamp *l) { return l->last && l->moved && l->last - l->first >= STILL; }
 
+// The place of the farthest one that stands still, if it is far away. The land there keeps its light.
+static Lamp *farthest(const float eye[3], double now)
+{
+    Lamp *found = NULL;
+    float most = FAR;
+    for (int i = 0; i < LAMPS; i++) {
+        float far = apart(lamps[i].lamp.at, eye);
+        if (far > most && now - lamps[i].last > 2) {
+            most = far;
+            found = &lamps[i];
+        }
+    }
+    return found;
+}
+
 static void see_one(const HzLamp *seen, const float eye[3], const float way[3], double now)
 {
     if (apart(seen->at, eye) < 3) return; // in the player's own hand
@@ -42,7 +58,7 @@ static void see_one(const HzLamp *seen, const float eye[3], const float way[3], 
         // The place of one that is long out of sight, unless it is known to stand still.
         if (!l->last || (!is_steady(l) && now - l->last > 2 && (!room || (room->last && l->last < room->last)))) room = l;
     }
-    if (!room) return;
+    if (!room && !(room = farthest(eye, now))) return;
     *room = (Lamp){.lamp = *seen, .first = now, .last = now};
     memcpy(room->eye, eye, sizeof room->eye);
     memcpy(room->way, way, sizeof room->way);

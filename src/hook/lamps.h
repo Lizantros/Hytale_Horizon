@@ -4,7 +4,7 @@
 #pragma once
 #include "horizons/horizons.h"
 
-enum { LAMPS = 64 }; // that are kept in mind
+enum { LAMPS = 64 }; // that are kept in mind; those far away make room for new ones
 // All lights of a frame, with the eye and the direction it looks in, a few times each second.
 void lamps_see(const HzLamp *seen, int count, const float eye[3], const float way[3], double now);
 int lamps_steady(HzLamp out[LAMPS]); // how many, brought up to date by the above
