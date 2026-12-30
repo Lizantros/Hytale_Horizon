@@ -6,11 +6,13 @@
 #include "horizons/view.h"
 
 enum { WORDS = WINDOW / 32, CELLS = WINDOW * WINDOW };
+enum { AGAIN = 8 }; // pictures until the known land is gathered again
 static const double OPENING = 1.5; // seconds until the fog is gone from new land
 
 static struct {
     uint32_t known[WINDOW][WORDS]; // chunks of the window
     int x, z, count;               // chunk at its corner
+    int looked;                    // picture in which they were gathered
     // Repeating every WINDOW chunks, so that a value stays in its place when the window moves.
     uint8_t target[CELLS], shown[CELLS];
     uint32_t corners[CELLS]; // each with those to the south, east and southeast: the shader needs all four
@@ -136,7 +138,9 @@ void reach_update(void)
         gl.CreateTextures(GL_TEXTURE_BUFFER, 1, &reach.texture);
         gl.TextureBuffer(reach.texture, GL_RGBA8, reach.buffer);
     }
-    if (hz.rendered % 8 == 0) {
+    // Not every picture comes here, so their numbers may well never be a multiple of anything.
+    if (hz.rendered - reach.looked >= AGAIN) {
+        reach.looked = hz.rendered;
         static uint32_t known[WINDOW][WORDS];
         int x = view.x / 32, z = view.z / 32;
         memset(known, 0, sizeof known);
@@ -163,6 +167,7 @@ void reach_reset(void)
     memset(reach.target, 0, sizeof reach.target);
     memset(reach.shown, 0, sizeof reach.shown);
     reach.count = reach.settled = 0;
+    reach.looked = -AGAIN;
     if (reach.buffer)
         upload(0, WINDOW);
 }

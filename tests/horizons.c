@@ -536,6 +536,15 @@ int main(int argc, char **argv)
     assert(render() && count_pixels() == 1 && !error());
     clear(depth, W, H, GL_RED, GL_FLOAT, &one);
 
+    // It is found whichever pictures choose the nodes: here every fourth, from four different ones on.
+    frame += 4 - frame % 4;
+    for (int first = 0; first < 4; first++) {
+        frame += 4 + 1;
+        reach_reset();
+        for (int i = 0; i < 4; i++, frame += 3)
+            render();
+        assert(reach_known() == TILES * TILES);
+    }
     // Known land lies open up to its end, about 640 blocks away, and what is beyond stays in the fog.
     for (double from = seconds(); seconds() - from < 2.5;)
         render();

@@ -251,8 +251,11 @@ void view_choose(const float *scene, int height, int nativeRadius, int farRadius
     hw_unlock();
     native_note();
     native_bare(bare >= 3 ? (float)bareNear : 0); // fewer may only be on their way to the graphics card
-    if (bare && hz.rendered % 3000 == 0)
+    static int told; // the picture; not every one comes here
+    if (bare && hz.rendered - told >= 3000) {
+        told = hz.rendered;
         hz.log("horizons: Hytale leaves out the leaves of %d chunks, the nearest %d blocks away", bare, bareNear);
+    }
     if (hz.plain)
         return;
     gl.NamedBufferSubData(hz.buffer[NODES], 0, view.nodes * 16, view.node);
