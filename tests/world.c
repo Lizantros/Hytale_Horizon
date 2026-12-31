@@ -245,6 +245,24 @@ static void statue(const char *path)
     puts("statue: shines on the land around it, and no longer than it stands there");
 }
 
+// Land that is far away by now and cannot be saved is not tried again and again, and is there once it can be.
+static void full_disk(const char *path, const char *away)
+{
+    begin(path);
+    for (int i = 0; i < 6; i++) give(i, 3, 0);
+    assert(hw_flush(60) && !problems && !rename(path, away));
+    hw_focus(200000, 200000, 96, 4096, 320);
+    for (double from = seconds(); seconds() - from < 1; usleep(1000))
+        give(0, 3, 0); // each wakes the worker
+    assert(hw_flush(60));
+    int failed = problems;
+    printf("%d files could not be saved\n", failed);
+    assert(failed > 0 && failed <= 2 * HW_LEVELS && !rename(away, path));
+    hw_stop(0);
+    assert(problems == failed && known(path) == 6);
+    problems = 0;
+}
+
 // Changes the version in the head of every file, to that of an earlier version of the mod.
 static int age(const char *path, int version)
 {
@@ -325,6 +343,7 @@ int main(int argc, char **argv)
     gap(in(root, "gap"));
     woods(in(root, "woods"));
     statue(in(root, "statue"));
+    full_disk(in(root, "full"), in(root, "away"));
 
     // Three chunks, saved and read again.
     begin(world);

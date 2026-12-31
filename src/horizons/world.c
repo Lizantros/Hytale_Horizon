@@ -39,7 +39,7 @@ typedef struct {
 // A file: 8x8 columns of nodes of one level.
 typedef struct {
     int level, x, z, unsaved;
-    double changed;
+    double changed, failed; // failed: when it could not be saved, 0 once it was
 } Block;
 
 typedef struct {
@@ -228,7 +228,7 @@ static int in_block(const HwNode *n, const Block *b)
 static void not_saved(Block *b, const char *path)
 {
     hw.log(PROBLEM "horizons: cannot save %s: %s", strrchr(path, '/') + 1, strerror(errno));
-    b->changed = seconds(); // try again later
+    b->changed = b->failed = seconds(); // try again later
 }
 
 static void save_block(Block *b)
@@ -266,6 +266,7 @@ static void save_block(Block *b)
     ok = fclose(f) == 0 && ok;
     if (ok && rename(temp, path) == 0) {
         b->unsaved = 0;
+        b->failed = 0;
         double took = seconds() - from;
         pthread_mutex_lock(&hw.lock);
         hw.saved.files++;
@@ -870,7 +871,7 @@ static void unload_far(void)
         Block *b = &hw.blocks[i];
         if (block_distance(b->level, b->x, b->z) < (float)(load_radius(b->level) + (128 << b->level)))
             continue;
-        if (b->unsaved)
+        if (b->unsaved && (!b->failed || seconds() - b->failed > SAVE_SECONDS)) // or a full disk gets no rest
             save_block(b);
         if (b->unsaved)
             continue;
